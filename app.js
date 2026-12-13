@@ -9,6 +9,7 @@
     exams: [],
     models: [],
     serverKeyConfigured: false,
+    staticHostMode: false,
     currentSyllabus: null,
     currentAnalysis: null,
     currentGrounding: null,
@@ -1059,20 +1060,31 @@
     el.fetchSyllabusBtn.disabled = true;
 
     try {
-      const resp = await fetch("/api/syllabus", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
+      let json;
+      if (state.staticHostMode) {
+        json = await window.EXAMPOINT_BROWSER_CLIENT.fetchSyllabusBrowser({
           exam,
           subject,
           appearingYear,
           model,
           apiKey: getSavedApiKey(),
-        }),
-      });
-      const json = await resp.json();
-      if (!resp.ok) {
-        throw new Error(json.error || `HTTP ${resp.status}`);
+        });
+      } else {
+        const resp = await fetch("./api/syllabus", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            exam,
+            subject,
+            appearingYear,
+            model,
+            apiKey: getSavedApiKey(),
+          }),
+        });
+        json = await resp.json();
+        if (!resp.ok) {
+          throw new Error(json.error || `HTTP ${resp.status}`);
+        }
       }
 
       state.currentSyllabus = json.syllabus;
@@ -1112,10 +1124,9 @@
     el.analyzeBtn.disabled = true;
 
     try {
-      const resp = await fetch("/api/analyze", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
+      let json;
+      if (state.staticHostMode) {
+        json = await window.EXAMPOINT_BROWSER_CLIENT.analyzePyqsBrowser({
           exam,
           subject,
           years,
@@ -1124,11 +1135,26 @@
           customFocus,
           model,
           apiKey: getSavedApiKey(),
-        }),
-      });
-      const json = await resp.json();
-      if (!resp.ok) {
-        throw new Error(json.error || `HTTP ${resp.status}`);
+        });
+      } else {
+        const resp = await fetch("./api/analyze", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            exam,
+            subject,
+            years,
+            appearingYear,
+            syllabusContext: state.currentSyllabus,
+            customFocus,
+            model,
+            apiKey: getSavedApiKey(),
+          }),
+        });
+        json = await resp.json();
+        if (!resp.ok) {
+          throw new Error(json.error || `HTTP ${resp.status}`);
+        }
       }
 
       state.currentMode = "live";
@@ -1186,28 +1212,34 @@
     el.quickGenerateBtn.disabled = true;
 
     try {
-      const resp = await fetch("/api/generate-papers", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          exam,
-          subject,
-          years,
-          appearingYear,
-          paperMode,
-          difficulty,
-          paperCount,
-          questionCount: questionCountRaw === "board-standard" ? "board-standard" : Number(questionCountRaw),
-          maxMcqs: maxMcqsRaw === "board-standard" ? "board-standard" : Number(maxMcqsRaw),
-          model,
-          syllabusContext: state.currentSyllabus,
-          analysisContext: state.currentAnalysis,
-          apiKey: getSavedApiKey(),
-        }),
-      });
-      const json = await resp.json();
-      if (!resp.ok) {
-        throw new Error(json.error || `HTTP ${resp.status}`);
+      const reqPayload = {
+        exam,
+        subject,
+        years,
+        appearingYear,
+        paperMode,
+        difficulty,
+        paperCount,
+        questionCount: questionCountRaw === "board-standard" ? "board-standard" : Number(questionCountRaw),
+        maxMcqs: maxMcqsRaw === "board-standard" ? "board-standard" : Number(maxMcqsRaw),
+        model,
+        syllabusContext: state.currentSyllabus,
+        analysisContext: state.currentAnalysis,
+        apiKey: getSavedApiKey(),
+      };
+      let json;
+      if (state.staticHostMode) {
+        json = await window.EXAMPOINT_BROWSER_CLIENT.generateMultiplePapersBrowser(reqPayload);
+      } else {
+        const resp = await fetch("./api/generate-papers", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(reqPayload),
+        });
+        json = await resp.json();
+        if (!resp.ok) {
+          throw new Error(json.error || `HTTP ${resp.status}`);
+        }
       }
 
       state.currentMode = "live";
@@ -1267,19 +1299,25 @@
     hideBanner();
     el.exportDocxBtn.disabled = true;
     try {
-      const resp = await fetch("/api/export-docx", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          papers: state.papers,
-          includeSolutions: el.includeMarkingSchemeToggle?.checked ?? true,
-        }),
-      });
-      if (!resp.ok) {
-        const err = await resp.json().catch(() => ({}));
-        throw new Error(err.error || `HTTP ${resp.status}`);
+      const includeSolutions = el.includeMarkingSchemeToggle?.checked ?? true;
+      let blob;
+      if (state.staticHostMode) {
+        blob = window.EXAMPOINT_BROWSER_CLIENT.buildDocxBlobBrowser(state.papers, includeSolutions);
+      } else {
+        const resp = await fetch("./api/export-docx", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            papers: state.papers,
+            includeSolutions,
+          }),
+        });
+        if (!resp.ok) {
+          const err = await resp.json().catch(() => ({}));
+          throw new Error(err.error || `HTTP ${resp.status}`);
+        }
+        blob = await resp.blob();
       }
-      const blob = await resp.blob();
       const first = state.papers[0];
       const safeSlug = `${first.exam}_${first.subject}`.toLowerCase().replace(/[^a-z0-9]+/g, "_");
       const url = URL.createObjectURL(blob);
@@ -1386,15 +1424,21 @@
     loadHistory();
 
     try {
-      const [healthRes, examsRes] = await Promise.all([fetch("/api/health"), fetch("/api/exams")]);
+      const [healthRes, examsRes] = await Promise.all([fetch("./api/health"), fetch("./api/exams")]);
+      if (!healthRes.ok || !examsRes.ok) {
+        throw new Error("Static host detected");
+      }
       const health = await healthRes.json();
       const examsData = await examsRes.json();
+      state.staticHostMode = false;
       state.serverKeyConfigured = Boolean(health.serverKeyConfigured);
       state.models = health.models || [];
       state.exams = examsData.exams || [];
-    } catch (err) {
-      showBanner(`Could not reach backend server: ${err.message}`, "error");
-      return;
+    } catch (_) {
+      state.staticHostMode = true;
+      state.serverKeyConfigured = false;
+      state.models = window.EXAMPOINT_STATIC_CATALOG?.models || [];
+      state.exams = window.EXAMPOINT_STATIC_CATALOG?.exams || [];
     }
 
     populateModelSelect();
@@ -1451,7 +1495,7 @@
       closeApiModal();
       showBanner(
         hasLiveKey()
-          ? "Gemini API key saved! Click 'Fetch & Analyze 10-Yr Papers' to run live internet-grounded analysis."
+          ? "Gemini API key saved! Click 'Fetch & Analyze 15-Yr Papers' to run live analysis."
           : "API key cleared; running in Preview Mode.",
         "success"
       );

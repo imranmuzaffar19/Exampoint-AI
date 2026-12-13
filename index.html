@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/styles.css" />
+  <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
   <div class="app-shell">
@@ -380,13 +380,13 @@
 
       <div class="modal-body">
         <div class="info-box">
-          <strong>How it works:</strong> Your key is sent only to your local Python server (<code>127.0.0.1</code>) to call Google's <code>generativelanguage.googleapis.com</code> API with <strong>Google Search Grounding</strong> enabled. You can get a free or pay-as-you-go key at
+          <strong>How it works:</strong> Your Gemini API key is stored locally in your browser's <code>localStorage</code> and used to call Google's <code>generativelanguage.googleapis.com</code> API (directly from the browser on GitHub Pages, or via your local Python server if running locally). Get a key at
           <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">Google AI Studio</a>.
         </div>
 
         <div class="field">
           <label for="apiKeyInput">Gemini API Key</label>
-          <input id="apiKeyInput" type="password" placeholder="AIza..." autocomplete="off" />
+          <input id="apiKeyInput" type="password" placeholder="AQ... or AIza..." autocomplete="off" />
         </div>
 
         <div id="serverKeyNote" class="muted small hidden">
@@ -401,7 +401,8 @@
     </div>
   </div>
 
-  <script src="/demo_data.js"></script>
-  <script src="/app.js"></script>
+  <script src="./demo_data.js"></script>
+  <script src="./gemini_client.js"></script>
+  <script src="./app.js"></script>
 </body>
 </html>

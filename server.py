@@ -25,8 +25,15 @@ import urllib.request
 import docx_exporter
 
 BASE_DIR = Path(__file__).resolve().parent
-PUBLIC_DIR = BASE_DIR / "public"
+PUBLIC_DIR = BASE_DIR
 ENV_PATH = BASE_DIR / ".env"
+ALLOWED_STATIC_FILES = {
+    "index.html",
+    "styles.css",
+    "app.js",
+    "demo_data.js",
+    "gemini_client.js",
+}
 
 DEFAULT_MODEL = "gemini-3.1-flash-lite"
 
@@ -1360,6 +1367,10 @@ class ExampointHandler(BaseHTTPRequestHandler):
 
     def _serve_static(self, raw_path: str) -> None:
         rel_path = raw_path.lstrip("/") or "index.html"
+        if rel_path not in ALLOWED_STATIC_FILES:
+            self.send_error(403 if ".." in rel_path or rel_path.startswith(".") else 404, "Not found")
+            return
+
         target = (PUBLIC_DIR / rel_path).resolve()
 
         # Prevent path traversal outside PUBLIC_DIR
@@ -1368,9 +1379,6 @@ class ExampointHandler(BaseHTTPRequestHandler):
         except ValueError:
             self.send_error(403, "Forbidden")
             return
-
-        if target.is_dir():
-            target = target / "index.html"
 
         if not target.is_file():
             self.send_error(404, "File not found")

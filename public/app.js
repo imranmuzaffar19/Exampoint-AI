@@ -1,0 +1,1471 @@
+(() => {
+  "use strict";
+
+  const STORAGE_KEY_API = "exampoint_gemini_api_key";
+  const STORAGE_KEY_THEME = "exampoint_theme";
+  const STORAGE_KEY_HISTORY = "exampoint_history_v1";
+
+  const state = {
+    exams: [],
+    models: [],
+    serverKeyConfigured: false,
+    currentSyllabus: null,
+    currentAnalysis: null,
+    currentGrounding: null,
+    papers: [],
+    activePaperIndex: 0,
+    currentMode: "preview",
+    quizAnswers: {},
+    history: [],
+  };
+
+  // DOM References
+  const el = {
+    examSelect: document.getElementById("examSelect"),
+    customExamField: document.getElementById("customExamField"),
+    customExamInput: document.getElementById("customExamInput"),
+    subjectSelect: document.getElementById("subjectSelect"),
+    customSubjectField: document.getElementById("customSubjectField"),
+    customSubjectInput: document.getElementById("customSubjectInput"),
+    appearingYearSelect: document.getElementById("appearingYearSelect"),
+    yearsSelect: document.getElementById("yearsSelect"),
+    modelSelect: document.getElementById("modelSelect"),
+    customFocusInput: document.getElementById("customFocusInput"),
+    examMetaStrip: document.getElementById("examMetaStrip"),
+    fetchSyllabusBtn: document.getElementById("fetchSyllabusBtn"),
+    analyzeBtn: document.getElementById("analyzeBtn"),
+    quickGenerateBtn: document.getElementById("quickGenerateBtn"),
+    bannerArea: document.getElementById("bannerArea"),
+
+    apiStatusBtn: document.getElementById("apiStatusBtn"),
+    apiStatusDot: document.getElementById("apiStatusDot"),
+    apiStatusText: document.getElementById("apiStatusText"),
+    themeToggleBtn: document.getElementById("themeToggleBtn"),
+
+    tabs: document.querySelectorAll(".tab"),
+    tabPanels: document.querySelectorAll(".tab-panel"),
+    analysisBadge: document.getElementById("analysisBadge"),
+    paperBadge: document.getElementById("paperBadge"),
+    historyBadge: document.getElementById("historyBadge"),
+
+    analysisLoading: document.getElementById("analysisLoading"),
+    loadingTitle: document.getElementById("loadingTitle"),
+    loadingSubtitle: document.getElementById("loadingSubtitle"),
+    analysisContent: document.getElementById("analysisContent"),
+    kpiGrid: document.getElementById("kpiGrid"),
+    insightBanner: document.getElementById("insightBanner"),
+    syllabusCard: document.getElementById("syllabusCard"),
+    syllabusCardTitle: document.getElementById("syllabusCardTitle"),
+    syllabusCardSubtitle: document.getElementById("syllabusCardSubtitle"),
+    syllabusYearPill: document.getElementById("syllabusYearPill"),
+    syllabusBody: document.getElementById("syllabusBody"),
+    yearRangePill: document.getElementById("yearRangePill"),
+    chapterWeightageChart: document.getElementById("chapterWeightageChart"),
+    trendSvgWrap: document.getElementById("trendSvgWrap"),
+    trendDetailBox: document.getElementById("trendDetailBox"),
+    questionTypeWrap: document.getElementById("questionTypeWrap"),
+    repeatedConceptsWrap: document.getElementById("repeatedConceptsWrap"),
+    predictionsWrap: document.getElementById("predictionsWrap"),
+    sourcesCard: document.getElementById("sourcesCard"),
+    sourcesWrap: document.getElementById("sourcesWrap"),
+
+    paperModeSelect: document.getElementById("paperModeSelect"),
+    difficultySelect: document.getElementById("difficultySelect"),
+    paperCountSelect: document.getElementById("paperCountSelect"),
+    questionsPerPaperSelect: document.getElementById("questionsPerPaperSelect"),
+    maxMcqSelect: document.getElementById("maxMcqSelect"),
+    generatePaperBtn: document.getElementById("generatePaperBtn"),
+    practiceModeToggle: document.getElementById("practiceModeToggle"),
+    showAllSolutionsToggle: document.getElementById("showAllSolutionsToggle"),
+    includeMarkingSchemeToggle: document.getElementById("includeMarkingSchemeToggle"),
+    quizScorePill: document.getElementById("quizScorePill"),
+    exportDocxBtn: document.getElementById("exportDocxBtn"),
+    exportMdBtn: document.getElementById("exportMdBtn"),
+    exportJsonBtn: document.getElementById("exportJsonBtn"),
+    printPaperBtn: document.getElementById("printPaperBtn"),
+    paperLoading: document.getElementById("paperLoading"),
+    paperLoadingTitle: document.getElementById("paperLoadingTitle"),
+    paperLoadingSubtitle: document.getElementById("paperLoadingSubtitle"),
+    paperSyllabusStrip: document.getElementById("paperSyllabusStrip"),
+    paperSwitcher: document.getElementById("paperSwitcher"),
+    paperSheet: document.getElementById("paperSheet"),
+
+    historyList: document.getElementById("historyList"),
+    clearHistoryBtn: document.getElementById("clearHistoryBtn"),
+
+    apiModal: document.getElementById("apiModal"),
+    closeModalBtn: document.getElementById("closeModalBtn"),
+    apiKeyInput: document.getElementById("apiKeyInput"),
+    serverKeyNote: document.getElementById("serverKeyNote"),
+    saveKeyBtn: document.getElementById("saveKeyBtn"),
+    removeKeyBtn: document.getElementById("removeKeyBtn"),
+  };
+
+  function escapeHtml(value) {
+    return String(value ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
+  function safeHttpUrl(rawUrl) {
+    try {
+      const parsed = new URL(String(rawUrl));
+      if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+        return parsed.href;
+      }
+    } catch (_) {
+      return null;
+    }
+    return null;
+  }
+
+  function getSavedApiKey() {
+    return (localStorage.getItem(STORAGE_KEY_API) || "").trim();
+  }
+
+  function hasLiveKey() {
+    return Boolean(getSavedApiKey() || state.serverKeyConfigured);
+  }
+
+  function showBanner(message, type = "info") {
+    el.bannerArea.textContent = message;
+    el.bannerArea.className = `banner no-print ${type}`;
+    el.bannerArea.classList.remove("hidden");
+  }
+
+  function hideBanner() {
+    el.bannerArea.classList.add("hidden");
+  }
+
+  function updateApiStatusUI() {
+    const live = hasLiveKey();
+    el.apiStatusDot.classList.toggle("live", live);
+    if (getSavedApiKey()) {
+      el.apiStatusText.textContent = "Live Gemini Search Ready (Key Saved)";
+    } else if (state.serverKeyConfigured) {
+      el.apiStatusText.textContent = "Live Gemini Search Ready (.env Key)";
+    } else {
+      el.apiStatusText.textContent = "Preview Mode — Add Gemini API Key";
+    }
+    el.serverKeyNote.classList.toggle("hidden", !state.serverKeyConfigured);
+  }
+
+  function getSelectedExamMeta() {
+    return state.exams.find((ex) => ex.id === el.examSelect.value) || state.exams[0];
+  }
+
+  function getEffectiveExamName() {
+    const meta = getSelectedExamMeta();
+    if (meta && meta.id === "custom") {
+      return el.customExamInput.value.trim() || "Custom Exam";
+    }
+    return meta ? meta.name : "JEE Main";
+  }
+
+  function getEffectiveSubjectName() {
+    if (el.subjectSelect.value === "__custom__") {
+      return el.customSubjectInput.value.trim() || "Full Syllabus";
+    }
+    return el.subjectSelect.value || "Physics";
+  }
+
+  function populateExamSelect() {
+    const groups = new Map();
+    for (const exam of state.exams) {
+      const cat = exam.category || "Other";
+      if (!groups.has(cat)) groups.set(cat, []);
+      groups.get(cat).push(exam);
+    }
+
+    el.examSelect.innerHTML = "";
+    for (const [category, items] of groups.entries()) {
+      const optgroup = document.createElement("optgroup");
+      optgroup.label = category;
+      for (const item of items) {
+        const opt = document.createElement("option");
+        opt.value = item.id;
+        opt.textContent = item.name;
+        optgroup.appendChild(opt);
+      }
+      el.examSelect.appendChild(optgroup);
+    }
+    onExamChanged();
+  }
+
+  function populateModelSelect() {
+    el.modelSelect.innerHTML = "";
+    for (const m of state.models) {
+      const opt = document.createElement("option");
+      opt.value = m.id;
+      opt.textContent = m.label;
+      el.modelSelect.appendChild(opt);
+    }
+  }
+
+  function onExamChanged() {
+    const meta = getSelectedExamMeta();
+    if (!meta) return;
+
+    const isCustomExam = meta.id === "custom";
+    el.customExamField.classList.toggle("hidden", !isCustomExam);
+
+    el.subjectSelect.innerHTML = "";
+    for (const subj of meta.subjects || ["General"]) {
+      const opt = document.createElement("option");
+      opt.value = subj;
+      opt.textContent = subj;
+      el.subjectSelect.appendChild(opt);
+    }
+    const customOpt = document.createElement("option");
+    customOpt.value = "__custom__";
+    customOpt.textContent = "Other / Custom Subject...";
+    el.subjectSelect.appendChild(customOpt);
+
+    // Default to Physics when available so demo matches cleanly
+    if ((meta.subjects || []).includes("Physics")) {
+      el.subjectSelect.value = "Physics";
+    }
+    onSubjectChanged();
+
+    el.examMetaStrip.innerHTML = `
+      <span><strong>Body:</strong> ${escapeHtml(meta.conductingBody)}</span>
+      <span><strong>Blueprint:</strong> ${escapeHtml(meta.defaultMarks)} Marks · ${escapeHtml(meta.durationMinutes)} min</span>
+      <span><strong>Marking:</strong> ${escapeHtml(meta.markingScheme)}</span>
+      <span>${escapeHtml(meta.notes)}</span>
+    `;
+
+    state.currentSyllabus = null;
+    renderSyllabus();
+
+    // If user switches among built-in demo exams without running live query yet, load preview automatically
+    const demo = window.EXAMPOINT_DEMO_DATA?.[meta.id];
+    if (demo && state.currentMode === "preview") {
+      loadDemoForExam(meta.id);
+    }
+  }
+
+  function onSubjectChanged() {
+    const isCustomSubject = el.subjectSelect.value === "__custom__";
+    el.customSubjectField.classList.toggle("hidden", !isCustomSubject);
+    state.currentSyllabus = null;
+    renderSyllabus();
+  }
+
+  function onAppearingYearChanged() {
+    state.currentSyllabus = null;
+    renderSyllabus();
+  }
+
+  function loadDemoForExam(examId) {
+    const demo = window.EXAMPOINT_DEMO_DATA?.[examId] || window.EXAMPOINT_DEMO_DATA?.["jee-main"];
+    if (!demo) return;
+
+    state.currentMode = "preview";
+    state.currentAnalysis = structuredClone(demo.analysis);
+    state.currentGrounding = {
+      searchQueries: [
+        `${demo.analysis.exam} ${demo.analysis.subject} authentic previous year question papers last 15 years`,
+        `${demo.analysis.exam} official syllabus pattern marking scheme 2026 2027`,
+      ],
+      webSources: [],
+    };
+    renderAnalysis();
+
+    if (demo.paper) {
+      state.papers = buildFivePreviewPapers(demo.analysis, demo.paper);
+    } else {
+      state.papers = buildFivePreviewPapers(demo.analysis, null);
+    }
+    state.activePaperIndex = 0;
+    state.quizAnswers = {};
+    renderPaper();
+  }
+
+  function buildFivePreviewPapers(analysis, primaryDemoPaper) {
+    const sets = [
+      { setLabel: "Paper 1 (Set A)", focusTitle: "High-Yield Core Mock" },
+      { setLabel: "Paper 2 (Set B)", focusTitle: "Most Repeated PYQ Archetypes" },
+      { setLabel: "Paper 3 (Set C)", focusTitle: "Conceptual & Competency Focus" },
+      { setLabel: "Paper 4 (Set D)", focusTitle: "Numerical & Multi-Step Drill" },
+      { setLabel: "Paper 5 (Set E)", focusTitle: "Rank-Booster Challenge Mock" },
+    ];
+    const chapters = analysis.chapterWeightage || [];
+    const concepts = analysis.mostRepeatedConcepts || [];
+
+    return sets.map((s, setIdx) => {
+      if (setIdx === 0 && primaryDemoPaper) {
+        return {
+          ...structuredClone(primaryDemoPaper),
+          setLabel: s.setLabel,
+          focusTitle: s.focusTitle,
+        };
+      }
+
+      const shiftedChapters = chapters.length
+        ? chapters.map((_, i) => chapters[(i + setIdx) % chapters.length])
+        : [];
+
+      const questions = shiftedChapters.slice(0, 4).map((ch, idx) => ({
+        number: idx + 1,
+        type: setIdx === 2 ? "Conceptual / Case-Study" : setIdx === 3 ? "Numerical" : "High-Yield Concept",
+        marks: analysis.exam.includes("JEE") || analysis.exam.includes("NEET") ? 4 : 3,
+        negativeMarks: analysis.exam.includes("JEE") || analysis.exam.includes("NEET") ? 1 : 0,
+        chapter: ch.chapter,
+        difficulty: setIdx === 4 ? "Hard" : idx === 0 ? "Easy" : "Medium",
+        probabilityTag: `${Math.min(96, 82 + ((4 - idx + setIdx) % 5) * 3)}% High-Yield Match`,
+        pyqReference: `${s.focusTitle} · Weightage: ${ch.weightagePercent}%`,
+        questionText:
+          `${s.setLabel} Preview (${ch.chapter}): Solve a ${s.focusTitle.toLowerCase()} question on ${(ch.highYieldSubtopics || ["Core Concept"])[idx % Math.max(1, (ch.highYieldSubtopics || []).length)]} for ${analysis.exam}.` +
+          `\n\n(Click "Generate 5 Sample Papers" to generate full, original Gemini-powered questions for all 5 sets.)`,
+        options: [],
+        correctAnswer: `Key subtopics: ${(ch.highYieldSubtopics || []).join(", ")}`,
+        stepByStepSolution: concepts[(idx + setIdx) % Math.max(1, concepts.length)]?.tip || "Apply standard 10-year PYQ formula variations.",
+      }));
+
+      return {
+        paperTitle: `${s.setLabel}: ${s.focusTitle} — ${analysis.exam} (${analysis.subject})`,
+        setLabel: s.setLabel,
+        focusTitle: s.focusTitle,
+        exam: analysis.exam,
+        subject: analysis.subject,
+        difficulty: setIdx === 4 ? "Tough / Rank-Booster" : "Balanced PYQ Match",
+        paperMode: s.focusTitle,
+        durationMinutes: analysis.examSummary?.durationMinutes || 180,
+        maxMarks: analysis.examSummary?.totalMarks || 100,
+        generalInstructions: [
+          `Preview blueprint for ${s.setLabel} (${s.focusTitle}).`,
+          "Click 'Generate 5 Sample Papers' to synthesize complete solvable papers via Google Gemini + Search Grounding.",
+        ],
+        sections: [
+          {
+            sectionName: `${s.focusTitle} Section`,
+            description: "Grounded in 10-year chapter weightage.",
+            questions,
+          },
+        ],
+      };
+    });
+  }
+
+  function switchTab(tabName) {
+    el.tabs.forEach((t) => t.classList.toggle("active", t.dataset.tab === tabName));
+    el.tabPanels.forEach((p) => p.classList.toggle("active", p.id === `tab-${tabName}`));
+  }
+
+  // Rendering: 10-Year Analysis
+  function renderAnalysis() {
+    const data = state.currentAnalysis;
+    if (!data) return;
+
+    const summary = data.examSummary || {};
+    const chapters = data.chapterWeightage || [];
+    const topChapter = chapters[0];
+    const trends = data.yearByYearTrend || [];
+    const avgDiff =
+      trends.length > 0
+        ? (trends.reduce((acc, t) => acc + Number(t.difficultyScore || 0), 0) / trends.length).toFixed(1)
+        : "N/A";
+
+    el.analysisBadge.textContent = state.currentMode === "live" ? "Live AI + Search" : "Preview";
+    el.yearRangePill.textContent = data.yearRange || "2017–2026";
+
+    el.kpiGrid.innerHTML = `
+      <div class="kpi-card">
+        <div class="kpi-label">Exam &amp; Subject</div>
+        <div class="kpi-value">${escapeHtml(data.exam)}</div>
+        <div class="kpi-sub">${escapeHtml(data.subject)} · ${escapeHtml(summary.conductingBody || "")}</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Paper Blueprint</div>
+        <div class="kpi-value">${escapeHtml(summary.totalMarks ?? "—")} Marks</div>
+        <div class="kpi-sub">${escapeHtml(summary.durationMinutes ?? "—")} mins · ${escapeHtml(summary.markingScheme || "")}</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">#1 High-Yield Chapter</div>
+        <div class="kpi-value">${escapeHtml(topChapter ? `${topChapter.weightagePercent}%` : "—")}</div>
+        <div class="kpi-sub">${escapeHtml(topChapter ? topChapter.chapter : "N/A")}</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">15-Yr Avg Difficulty</div>
+        <div class="kpi-value">${escapeHtml(avgDiff)} / 10</div>
+        <div class="kpi-sub">${trends.length} years analyzed (${escapeHtml(data.yearRange || "")})</div>
+      </div>
+    `;
+
+    el.insightBanner.innerHTML = `
+      <strong>Pattern Evolution:</strong> ${escapeHtml(summary.paperPatternOverview || "")}
+      <div style="margin-top:0.45rem;"><strong>Strategic Takeaway:</strong> ${escapeHtml(summary.keyTakeaway || "")}</div>
+    `;
+
+    renderChapterWeightage(chapters);
+    renderTrendSvg(trends);
+    renderQuestionTypes(data.questionTypeBreakdown || []);
+    renderRepeatedConcepts(data.mostRepeatedConcepts || []);
+    renderPredictions(data.predictedFocusNextExam || []);
+    renderSources(state.currentGrounding);
+  }
+
+  function renderChapterWeightage(chapters) {
+    if (!chapters.length) {
+      el.chapterWeightageChart.innerHTML = `<p class="muted">No chapter data returned.</p>`;
+      return;
+    }
+
+    const maxWeight = Math.max(...chapters.map((c) => Number(c.weightagePercent || 0)), 1);
+    el.chapterWeightageChart.innerHTML = chapters
+      .map((ch) => {
+        const w = Number(ch.weightagePercent || 0);
+        const mix = ch.difficultyMix || { easy: 33, medium: 34, hard: 33 };
+        const trend = String(ch.trend || "stable").toLowerCase();
+        const trendClass =
+          trend === "rising" ? "trend-rising" : trend === "declining" ? "trend-declining" : "trend-stable";
+        const barWidth = Math.max(12, Math.round((w / maxWeight) * 100));
+        const subtopics = (ch.highYieldSubtopics || [])
+          .map((s) => `<span class="subtopic-chip">${escapeHtml(s)}</span>`)
+          .join("");
+
+        return `
+          <div class="chapter-item">
+            <div class="chapter-top">
+              <div>
+                <div class="chapter-title">${escapeHtml(ch.chapter)}</div>
+                <div class="chapter-unit">${escapeHtml(ch.unit || "")}</div>
+              </div>
+              <div class="chapter-metrics">
+                <span>${w.toFixed(1)}%</span>
+                <span class="muted">(${escapeHtml(ch.avgQuestionsPerYear ?? "—")} Qs/yr)</span>
+                <span class="trend-tag ${trendClass}">${escapeHtml(trend)}</span>
+              </div>
+            </div>
+            <div class="bar-track" style="width:${barWidth}%" title="Difficulty mix: Easy ${mix.easy}% / Medium ${mix.medium}% / Hard ${mix.hard}%">
+              <div class="seg-easy" style="width:${Number(mix.easy || 0)}%"></div>
+              <div class="seg-medium" style="width:${Number(mix.medium || 0)}%"></div>
+              <div class="seg-hard" style="width:${Number(mix.hard || 0)}%"></div>
+            </div>
+            <div class="subtopics-row">${subtopics}</div>
+          </div>
+        `;
+      })
+      .join("");
+  }
+
+  function renderTrendSvg(trends) {
+    if (!trends.length) {
+      el.trendSvgWrap.innerHTML = `<p class="muted">No yearly trend data available.</p>`;
+      el.trendDetailBox.innerHTML = "";
+      return;
+    }
+
+    const width = 520;
+    const height = 195;
+    const padL = 34;
+    const padR = 18;
+    const padT = 18;
+    const padB = 30;
+    const plotW = width - padL - padR;
+    const plotH = height - padT - padB;
+
+    const points = trends.map((t, idx) => {
+      const x = trends.length === 1 ? padL + plotW / 2 : padL + (idx / (trends.length - 1)) * plotW;
+      const score = Math.max(1, Math.min(10, Number(t.difficultyScore || 5)));
+      const y = padT + ((10 - score) / 9) * plotH;
+      return { x, y, score, data: t, idx };
+    });
+
+    const linePath = points.map((p, i) => `${i === 0 ? "M" : "L"}${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ");
+    const areaPath = `${linePath} L${points[points.length - 1].x.toFixed(1)},${(padT + plotH).toFixed(1)} L${points[0].x.toFixed(1)},${(padT + plotH).toFixed(1)} Z`;
+
+    const gridLines = [3, 5, 7, 9]
+      .map((val) => {
+        const gy = padT + ((10 - val) / 9) * plotH;
+        return `
+          <line x1="${padL}" y1="${gy.toFixed(1)}" x2="${width - padR}" y2="${gy.toFixed(1)}" stroke="rgba(148,163,184,0.18)" stroke-dasharray="3 3" />
+          <text x="6" y="${(gy + 4).toFixed(1)}" fill="#94a3b8" font-size="10">${val}</text>
+        `;
+      })
+      .join("");
+
+    const dots = points
+      .map(
+        (p) => `
+          <g class="trend-node" data-idx="${p.idx}" style="cursor:pointer;">
+            <circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="6" fill="#6366f1" stroke="#eef2ff" stroke-width="2" />
+            <text x="${p.x.toFixed(1)}" y="${height - 8}" text-anchor="middle" fill="#94a3b8" font-size="10">${escapeHtml(p.data.year)}</text>
+          </g>
+        `
+      )
+      .join("");
+
+    el.trendSvgWrap.innerHTML = `
+      <svg viewBox="0 0 ${width} ${height}" role="img" aria-label="10-Year Difficulty Chart">
+        <defs>
+          <linearGradient id="trendAreaGrad" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#6366f1" stop-opacity="0.38" />
+            <stop offset="100%" stop-color="#6366f1" stop-opacity="0.02" />
+          </linearGradient>
+        </defs>
+        ${gridLines}
+        <path d="${areaPath}" fill="url(#trendAreaGrad)" />
+        <path d="${linePath}" fill="none" stroke="#6366f1" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" />
+        ${dots}
+      </svg>
+    `;
+
+    const showYearDetail = (idx) => {
+      const item = trends[idx];
+      if (!item) return;
+      el.trendDetailBox.innerHTML = `
+        <div><strong>${escapeHtml(item.year)}</strong> · Difficulty: <strong>${escapeHtml(item.difficultyScore)} / 10</strong></div>
+        <div class="muted" style="margin-top:0.2rem;"><strong>Dominant Chapters:</strong> ${escapeHtml((item.dominantChapters || []).join(", "))}</div>
+        <div style="margin-top:0.25rem;">${escapeHtml(item.notableShift || "")}</div>
+      `;
+    };
+
+    showYearDetail(trends.length - 1);
+
+    el.trendSvgWrap.querySelectorAll(".trend-node").forEach((node) => {
+      node.addEventListener("mouseenter", () => showYearDetail(Number(node.dataset.idx)));
+      node.addEventListener("click", () => showYearDetail(Number(node.dataset.idx)));
+    });
+  }
+
+  function renderQuestionTypes(types) {
+    if (!types.length) {
+      el.questionTypeWrap.innerHTML = `<p class="muted">No breakdown available.</p>`;
+      return;
+    }
+
+    el.questionTypeWrap.innerHTML = types
+      .map(
+        (qt) => `
+          <div class="qtype-row">
+            <div>
+              <strong>${escapeHtml(qt.type)}</strong>
+              <span class="muted">(${escapeHtml(qt.marksPerQuestion || "")})</span>
+            </div>
+            <strong>${escapeHtml(qt.percentage)}%</strong>
+            <div class="qtype-bar-bg">
+              <div class="qtype-bar-fill" style="width:${Math.min(100, Number(qt.percentage || 0))}%"></div>
+            </div>
+          </div>
+        `
+      )
+      .join("");
+  }
+
+  function renderRepeatedConcepts(concepts) {
+    if (!concepts.length) {
+      el.repeatedConceptsWrap.innerHTML = `<p class="muted">No concepts listed.</p>`;
+      return;
+    }
+
+    el.repeatedConceptsWrap.innerHTML = concepts
+      .map(
+        (c) => `
+          <div class="concept-item">
+            <div class="concept-head">
+              <strong>${escapeHtml(c.concept)}</strong>
+              <span class="freq-badge">${escapeHtml(c.frequencyCount)}/${escapeHtml(c.totalYearsAnalyzed || 10)} yrs</span>
+            </div>
+            <div class="muted">${escapeHtml(c.chapter)} · Last asked: ${escapeHtml(c.lastAskedYear || "Recent")}</div>
+            <div class="small" style="margin-top:0.35rem;"><strong>Tip:</strong> ${escapeHtml(c.tip || "")}</div>
+          </div>
+        `
+      )
+      .join("");
+  }
+
+  function renderPredictions(preds) {
+    if (!preds.length) {
+      el.predictionsWrap.innerHTML = `<p class="muted">No predictions generated.</p>`;
+      return;
+    }
+
+    el.predictionsWrap.innerHTML = preds
+      .map(
+        (p) => `
+          <div class="prediction-item">
+            <div class="prediction-head">
+              <strong>${escapeHtml(p.topic)}</strong>
+              <span class="pill">${escapeHtml(p.confidencePercent)}% confidence</span>
+            </div>
+            <div class="qtype-bar-bg" style="margin:0.35rem 0;">
+              <div class="qtype-bar-fill" style="width:${Math.min(100, Number(p.confidencePercent || 0))}%"></div>
+            </div>
+            <div class="muted">${escapeHtml(p.reason || "")}</div>
+          </div>
+        `
+      )
+      .join("");
+  }
+
+  function renderSources(grounding) {
+    const queries = grounding?.searchQueries || [];
+    const links = grounding?.webSources || [];
+    const fallbackNote = grounding?.fallbackNote || "";
+
+    if (!queries.length && !links.length && !fallbackNote) {
+      el.sourcesCard.classList.add("hidden");
+      return;
+    }
+
+    el.sourcesCard.classList.remove("hidden");
+
+    const noteHtml = fallbackNote
+      ? `<div class="info-box small">${escapeHtml(fallbackNote)}</div>`
+      : "";
+
+    const queriesHtml = queries.length
+      ? `<div><div class="small muted" style="margin-bottom:0.35rem;">Google Search Queries Executed:</div><div class="query-chips">${queries
+        .map((q) => `<span class="pill">${escapeHtml(q)}</span>`)
+        .join("")}</div></div>`
+      : "";
+
+    const validLinks = links
+      .map((src) => ({ title: src.title, href: safeHttpUrl(src.url) }))
+      .filter((s) => Boolean(s.href));
+
+    const linksHtml = validLinks.length
+      ? `<div><div class="small muted" style="margin-bottom:0.35rem;">Verified Grounding Sources (${validLinks.length}):</div><div class="source-links">${validLinks
+        .map(
+          (s) =>
+            `<a class="source-link-card" href="${escapeHtml(s.href)}" target="_blank" rel="noopener noreferrer" title="${escapeHtml(s.href)}">${escapeHtml(s.title)}</a>`
+        )
+        .join("")}</div></div>`
+      : `<div class="small muted">${state.currentMode === "live"
+        ? fallbackNote
+          ? ""
+          : "Gemini grounded this response internally; no external chunk URLs were returned."
+        : "Preview mode active — connect a Gemini API key to fetch and display live Google Search web sources."
+      }</div>`;
+
+    el.sourcesWrap.innerHTML = `${noteHtml}${queriesHtml}${linksHtml}`;
+  }
+
+  function getActivePaper() {
+    if (!state.papers.length) return null;
+    const idx = Math.max(0, Math.min(state.activePaperIndex, state.papers.length - 1));
+    return state.papers[idx];
+  }
+
+  function getActiveQuizAnswers() {
+    if (!state.quizAnswers[state.activePaperIndex]) {
+      state.quizAnswers[state.activePaperIndex] = {};
+    }
+    return state.quizAnswers[state.activePaperIndex];
+  }
+
+  function renderPaperSwitcher() {
+    if (state.papers.length <= 1) {
+      el.paperSwitcher.classList.add("hidden");
+      el.paperSwitcher.innerHTML = "";
+      return;
+    }
+
+    el.paperSwitcher.classList.remove("hidden");
+    el.paperSwitcher.innerHTML = state.papers
+      .map((p, idx) => {
+        const qTotal = (p.sections || []).reduce((acc, s) => acc + (s.questions || []).length, 0);
+        const label = p.setLabel || `Paper ${idx + 1}`;
+        const sub = p.focusTitle || p.paperMode || `${qTotal} Questions`;
+        return `
+          <button type="button" class="paper-pill-btn ${idx === state.activePaperIndex ? "active" : ""}" data-paper-idx="${idx}">
+            <span class="paper-pill-title">${escapeHtml(label)}</span>
+            <span class="paper-pill-sub">${escapeHtml(sub)} · ${qTotal} Qs</span>
+          </button>
+        `;
+      })
+      .join("");
+
+    el.paperSwitcher.querySelectorAll(".paper-pill-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.activePaperIndex = Number(btn.dataset.paperIdx);
+        renderPaper();
+      });
+    });
+  }
+
+  // Rendering: Sample Paper Studio
+  function renderPaper() {
+    renderPaperSwitcher();
+    const paper = getActivePaper();
+    if (!paper) {
+      el.paperSheet.innerHTML = `<p class="muted">No sample paper generated yet.</p>`;
+      return;
+    }
+
+    const practiceOn = el.practiceModeToggle.checked;
+    const showAllSolutions = el.showAllSolutionsToggle.checked;
+    const answers = getActiveQuizAnswers();
+    el.paperBadge.textContent =
+      state.currentMode === "live" ? `${state.papers.length} AI Sets` : `${state.papers.length} Preview Sets`;
+
+    const instructionsHtml = (paper.generalInstructions || [])
+      .map((inst) => `<li>${escapeHtml(inst)}</li>`)
+      .join("");
+
+    const sectionsHtml = (paper.sections || [])
+      .map((sec) => {
+        const questionsHtml = (sec.questions || [])
+          .map((q) => {
+            const qKey = `q_${q.number}`;
+            const options = q.options || [];
+            const selectedOpt = answers[qKey];
+            const isMcq = options.length > 0;
+
+            const optionsHtml = isMcq
+              ? `<div class="options-grid">${options
+                .map((opt, idx) => {
+                  const letter = String.fromCharCode(65 + idx);
+                  let cls = "option-btn";
+                  if (practiceOn && selectedOpt !== undefined) {
+                    const isCorrect =
+                      opt.trim().toLowerCase() === String(q.correctAnswer || "").trim().toLowerCase() ||
+                      String(q.correctAnswer || "").trim().toLowerCase().startsWith(letter.toLowerCase() + ")");
+                    if (selectedOpt === opt) {
+                      cls += isCorrect ? " selected-correct" : " selected-wrong";
+                    } else if (isCorrect) {
+                      cls += " selected-correct";
+                    }
+                  }
+                  return `<button type="button" class="${cls}" data-qkey="${escapeHtml(qKey)}" data-opt="${escapeHtml(opt)}"><strong>${letter}.</strong> ${escapeHtml(opt)}</button>`;
+                })
+                .join("")}</div>`
+              : "";
+
+            const shouldShowSolution = showAllSolutions || (practiceOn && selectedOpt !== undefined);
+            const orQ = q.orQuestion && q.orQuestion.questionText ? q.orQuestion : null;
+
+            return `
+              <div class="question-card" id="card-${escapeHtml(qKey)}">
+                <div class="q-meta">
+                  <div class="q-tags">
+                    <strong>Q${escapeHtml(q.number)}.</strong>
+                    <span class="pill">${escapeHtml(q.type || "Question")}</span>
+                    <span class="pill">${escapeHtml(q.chapter || "")}</span>
+                    <span class="pill">${escapeHtml(q.difficulty || "")}</span>
+                    ${q.probabilityTag ? `<span class="freq-badge">${escapeHtml(q.probabilityTag)}</span>` : ""}
+                  </div>
+                  <div class="muted">[${escapeHtml(q.marks ?? 1)} Mark${Number(q.marks ?? 1) === 1 ? "" : "s"}${q.negativeMarks ? ` | -${escapeHtml(q.negativeMarks)}` : ""}]</div>
+                </div>
+                ${q.pyqReference ? `<div class="small muted no-print" style="margin-bottom:0.45rem;">PYQ Trace: ${escapeHtml(q.pyqReference)}</div>` : ""}
+                <div class="q-body">${escapeHtml(q.questionText)}</div>
+                ${optionsHtml}
+                ${orQ
+                ? `<div class="or-divider">OR</div>
+                       <div class="or-block">${escapeHtml(orQ.questionText)}</div>`
+                : ""
+              }
+                <div class="no-print" style="display:flex; gap:0.5rem; align-items:center;">
+                  <button type="button" class="btn btn-ghost toggle-sol-btn" data-target="sol-${escapeHtml(qKey)}" style="padding:0.35rem 0.7rem; font-size:0.8rem;">
+                    ${shouldShowSolution ? "Hide Solution" : "Show Answer & Solution"}
+                  </button>
+                </div>
+                <div id="sol-${escapeHtml(qKey)}" class="solution-box ${shouldShowSolution ? "" : "hidden"}">
+                  <strong>Answer:</strong> ${escapeHtml(q.correctAnswer || "")}
+                  <div style="margin-top:0.35rem;"><strong>Marking Scheme / Solution:</strong>\n${escapeHtml(q.stepByStepSolution || "")}</div>
+                  ${orQ
+                ? `<div style="margin-top:0.55rem; padding-top:0.45rem; border-top:1px dashed rgba(16,185,129,0.4);"><strong>OR Answer:</strong> ${escapeHtml(orQ.correctAnswer || "")}\n<strong>Marking Scheme:</strong> ${escapeHtml(orQ.stepByStepSolution || "")}</div>`
+                : ""
+              }
+                </div>
+              </div>
+            `;
+          })
+          .join("");
+
+        return `
+          <div class="section-block">
+            <div class="section-banner">
+              <h3>${escapeHtml(sec.sectionName)}</h3>
+              ${sec.description ? `<p class="muted">${escapeHtml(sec.description)}</p>` : ""}
+            </div>
+            ${questionsHtml}
+          </div>
+        `;
+      })
+      .join("");
+
+    const includeMarking = el.includeMarkingSchemeToggle?.checked ?? true;
+    const markingSchemeHtml = (paper.sections || [])
+      .map((sec) => {
+        const items = (sec.questions || [])
+          .map((q) => {
+            const orQ = q.orQuestion && q.orQuestion.questionText ? q.orQuestion : null;
+            return `
+              <div style="margin-bottom:0.55rem;">
+                <div><strong>Q${escapeHtml(q.number)}.</strong> ${escapeHtml(q.correctAnswer || "")}</div>
+                <div class="small">${escapeHtml(q.stepByStepSolution || "")}</div>
+                ${orQ
+                ? `<div class="small" style="margin-top:0.2rem;"><em>(OR)</em> <strong>${escapeHtml(orQ.correctAnswer || "")}</strong> — ${escapeHtml(orQ.stepByStepSolution || "")}</div>`
+                : ""
+              }
+              </div>
+            `;
+          })
+          .join("");
+        return `<h3>${escapeHtml(sec.sectionName)}</h3>${items}`;
+      })
+      .join("");
+
+    el.paperSheet.innerHTML = `
+      <div class="paper-header">
+        <div class="board-official-strip">
+          <span><strong>Roll No.:</strong> ___________________</span>
+          <span><strong>QP / Set Code:</strong> ${escapeHtml(paper.qpCode || paper.setLabel || "SET-A")}</span>
+          <span><strong>Session:</strong> ${escapeHtml(paper.appearingYear || el.appearingYearSelect.value)}</span>
+        </div>
+        <h1>${escapeHtml(paper.paperTitle || `${paper.exam} Sample Paper`)}</h1>
+        <div class="paper-meta-row">
+          <span><strong>Exam:</strong> ${escapeHtml(paper.exam)}</span>
+          <span><strong>Subject:</strong> ${escapeHtml(paper.subject)}</span>
+          <span><strong>Time Allowed:</strong> ${escapeHtml(paper.durationMinutes ?? 180)} Mins</span>
+          <span><strong>Maximum Marks:</strong> ${escapeHtml(paper.maxMarks ?? 70)}</span>
+          ${paper.compositionStats
+        ? `<span class="freq-badge no-print">${escapeHtml(paper.compositionStats.totalQuestions)} Qs (${escapeHtml(paper.compositionStats.mcqCount)} MCQs · ${escapeHtml(paper.compositionStats.subjectiveCount)} Subjective)</span>`
+        : ""
+      }
+        </div>
+        ${instructionsHtml
+        ? `<div class="instructions-box"><strong>General Instructions:</strong><ul>${instructionsHtml}</ul></div>`
+        : ""
+      }
+      </div>
+      ${sectionsHtml}
+      <div class="print-only-marking ${includeMarking ? "include-marking" : ""}">
+        <div class="paper-header">
+          <h1>OFFICIAL MARKING SCHEME &amp; SOLUTIONS (${escapeHtml(paper.qpCode || paper.setLabel || "SET-A")})</h1>
+          <div class="paper-meta-row">
+            <span><strong>${escapeHtml(paper.exam)} — ${escapeHtml(paper.subject)}</strong></span>
+            <span><strong>Maximum Marks:</strong> ${escapeHtml(paper.maxMarks ?? 70)}</span>
+          </div>
+        </div>
+        ${markingSchemeHtml}
+      </div>
+    `;
+
+    updateQuizScore();
+
+    // Wire MCQ option clicks
+    el.paperSheet.querySelectorAll(".option-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        if (!el.practiceModeToggle.checked) return;
+        const qKey = btn.dataset.qkey;
+        const activeAnswers = getActiveQuizAnswers();
+        if (activeAnswers[qKey] !== undefined) return;
+        activeAnswers[qKey] = btn.dataset.opt;
+        renderPaper();
+      });
+    });
+
+    // Wire individual solution toggles
+    el.paperSheet.querySelectorAll(".toggle-sol-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const box = document.getElementById(btn.dataset.target);
+        if (!box) return;
+        const willHide = !box.classList.contains("hidden");
+        box.classList.toggle("hidden", willHide);
+        btn.textContent = willHide ? "Show Answer & Solution" : "Hide Solution";
+      });
+    });
+  }
+
+  function updateQuizScore() {
+    const paper = getActivePaper();
+    if (!paper || !el.practiceModeToggle.checked) {
+      el.quizScorePill.classList.add("hidden");
+      return;
+    }
+
+    const answers = getActiveQuizAnswers();
+    let totalMcqMarks = 0;
+    let earnedMarks = 0;
+    let answered = 0;
+
+    for (const sec of paper.sections || []) {
+      for (const q of sec.questions || []) {
+        if ((q.options || []).length > 0) {
+          const marks = Number(q.marks ?? 4);
+          const neg = Number(q.negativeMarks ?? 0);
+          totalMcqMarks += marks;
+          const chosen = answers[`q_${q.number}`];
+          if (chosen !== undefined) {
+            answered += 1;
+            const correct = chosen.trim().toLowerCase() === String(q.correctAnswer || "").trim().toLowerCase();
+            earnedMarks += correct ? marks : -neg;
+          }
+        }
+      }
+    }
+
+    if (totalMcqMarks > 0) {
+      el.quizScorePill.textContent = `MCQ Score: ${earnedMarks} / ${totalMcqMarks} (${answered} answered)`;
+      el.quizScorePill.classList.remove("hidden");
+    } else {
+      el.quizScorePill.classList.add("hidden");
+    }
+  }
+
+  // History persistence
+  function loadHistory() {
+    try {
+      state.history = JSON.parse(localStorage.getItem(STORAGE_KEY_HISTORY) || "[]");
+    } catch (_) {
+      state.history = [];
+    }
+    renderHistory();
+  }
+
+  function saveToHistory(entry) {
+    state.history.unshift({
+      id: `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      createdAt: new Date().toLocaleString(),
+      ...entry,
+    });
+    state.history = state.history.slice(0, 20);
+    localStorage.setItem(STORAGE_KEY_HISTORY, JSON.stringify(state.history));
+    renderHistory();
+  }
+
+  function renderHistory() {
+    el.historyBadge.textContent = String(state.history.length);
+    if (!state.history.length) {
+      el.historyList.innerHTML = `<p class="muted">No saved live analyses or sample papers yet. Run an analysis or generate a paper to save it here automatically.</p>`;
+      return;
+    }
+
+    el.historyList.innerHTML = state.history
+      .map(
+        (item) => `
+          <div class="history-item">
+            <div style="display:flex; justify-content:space-between; gap:0.5rem;">
+              <strong>${escapeHtml(item.exam)} — ${escapeHtml(item.subject)}</strong>
+              <span class="pill">${escapeHtml(item.kind === "paper" ? `${(item.papers || []).length || 1} Sample Paper(s)` : "10-Yr Analysis")}</span>
+            </div>
+            <div class="small muted">${escapeHtml(item.createdAt)} · ${escapeHtml(item.model || "")}</div>
+            <div style="display:flex; gap:0.5rem; margin-top:0.25rem;">
+              <button type="button" class="btn btn-secondary load-history-btn" data-id="${escapeHtml(item.id)}" style="padding:0.4rem 0.75rem; font-size:0.82rem;">Open</button>
+              <button type="button" class="btn btn-ghost delete-history-btn" data-id="${escapeHtml(item.id)}" style="padding:0.4rem 0.75rem; font-size:0.82rem;">Delete</button>
+            </div>
+          </div>
+        `
+      )
+      .join("");
+
+    el.historyList.querySelectorAll(".load-history-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const found = state.history.find((h) => h.id === btn.dataset.id);
+        if (!found) return;
+        state.currentMode = "live";
+        state.currentSyllabus = found.syllabus || null;
+        renderSyllabus();
+        if (found.analysis) {
+          state.currentAnalysis = found.analysis;
+          state.currentGrounding = found.grounding || null;
+          renderAnalysis();
+        }
+        if (found.papers && found.papers.length) {
+          state.papers = found.papers;
+          state.activePaperIndex = 0;
+          state.quizAnswers = {};
+          renderPaper();
+        } else if (found.paper) {
+          state.papers = [found.paper];
+          state.activePaperIndex = 0;
+          state.quizAnswers = {};
+          renderPaper();
+        }
+        switchTab(found.kind === "paper" ? "paper" : "analysis");
+      });
+    });
+
+    el.historyList.querySelectorAll(".delete-history-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.history = state.history.filter((h) => h.id !== btn.dataset.id);
+        localStorage.setItem(STORAGE_KEY_HISTORY, JSON.stringify(state.history));
+        renderHistory();
+      });
+    });
+  }
+
+  function renderSyllabus() {
+    const syl = state.currentSyllabus;
+    if (!syl) {
+      el.syllabusCard.classList.add("hidden");
+      el.paperSyllabusStrip.classList.add("hidden");
+      return;
+    }
+
+    el.syllabusCard.classList.remove("hidden");
+    el.syllabusCardTitle.textContent = syl.syllabusTitle || `Official Syllabus — ${syl.exam} (${syl.subject})`;
+    el.syllabusCardSubtitle.textContent = syl.effectiveBoardNotice || "Prescribed units and deleted topics";
+    el.syllabusYearPill.textContent = syl.appearingYear || el.appearingYearSelect.value;
+
+    const unitsHtml = (syl.includedUnits || [])
+      .map((u) => {
+        const chHtml = (u.chapters || [])
+          .map(
+            (c) =>
+              `<div class="small" style="margin-top:0.25rem;"><strong>${escapeHtml(c.chapter)}:</strong> ${escapeHtml((c.includedTopics || []).join(", "))}</div>`
+          )
+          .join("");
+        return `
+          <div class="chapter-item" style="margin-bottom:0.55rem;">
+            <div class="chapter-top">
+              <span class="chapter-title">${escapeHtml(u.unit)}</span>
+              <span class="pill">${escapeHtml(u.marksWeightage || "Prescribed")}</span>
+            </div>
+            ${chHtml}
+          </div>
+        `;
+      })
+      .join("");
+
+    const deleted = syl.deletedOrExcludedTopics || [];
+    const deletedHtml = deleted.length
+      ? `<div class="info-box small" style="margin-top:0.6rem;"><strong>Excluded / Deleted for ${escapeHtml(syl.appearingYear || "")} (Filtered out of Sample Papers):</strong> ${escapeHtml(deleted.join(" · "))}</div>`
+      : `<div class="small muted" style="margin-top:0.5rem;">No deleted topics flagged for this academic year.</div>`;
+
+    el.syllabusBody.innerHTML = `${unitsHtml}${deletedHtml}`;
+
+    el.paperSyllabusStrip.classList.remove("hidden");
+    el.paperSyllabusStrip.innerHTML = `
+      <strong>Syllabus Locked (${escapeHtml(syl.appearingYear || "")}):</strong> ${escapeHtml(syl.syllabusTitle || `${syl.exam} ${syl.subject}`)}
+      ${deleted.length ? `<div class="small muted" style="margin-top:0.25rem;">Excluded topics omitted from all 5 papers: ${escapeHtml(deleted.slice(0, 5).join(", "))}</div>` : ""}
+    `;
+  }
+
+  // Live API Calls
+  async function runFetchSyllabus() {
+    hideBanner();
+    if (!hasLiveKey()) {
+      openApiModal();
+      showBanner("Add your Google Gemini API key to fetch the official syllabus for your appearing year.", "error");
+      return;
+    }
+
+    const exam = getEffectiveExamName();
+    const subject = getEffectiveSubjectName();
+    const appearingYear = el.appearingYearSelect.value;
+    const model = el.modelSelect.value;
+
+    switchTab("analysis");
+    el.loadingTitle.textContent = `Fetching ${appearingYear} syllabus for ${exam} (${subject})...`;
+    el.loadingSubtitle.textContent = `Retrieving prescribed chapters and deleted/excluded topics via ${model}.`;
+    el.analysisLoading.classList.remove("hidden");
+    el.fetchSyllabusBtn.disabled = true;
+
+    try {
+      const resp = await fetch("/api/syllabus", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          exam,
+          subject,
+          appearingYear,
+          model,
+          apiKey: getSavedApiKey(),
+        }),
+      });
+      const json = await resp.json();
+      if (!resp.ok) {
+        throw new Error(json.error || `HTTP ${resp.status}`);
+      }
+
+      state.currentSyllabus = json.syllabus;
+      if (json.grounding) {
+        state.currentGrounding = json.grounding;
+        renderSources(state.currentGrounding);
+      }
+      renderSyllabus();
+      showBanner(`Fetched ${appearingYear} syllabus for ${exam} (${subject}). Sample papers will strictly follow this syllabus.`, "success");
+    } catch (err) {
+      showBanner(`Syllabus fetch failed: ${err.message}`, "error");
+    } finally {
+      el.analysisLoading.classList.add("hidden");
+      el.fetchSyllabusBtn.disabled = false;
+    }
+  }
+
+  async function runAnalysis() {
+    hideBanner();
+    if (!hasLiveKey()) {
+      openApiModal();
+      showBanner("Add your Google Gemini API key to fetch real-time 10-year papers across the internet.", "error");
+      return;
+    }
+
+    const exam = getEffectiveExamName();
+    const subject = getEffectiveSubjectName();
+    const years = Number(el.yearsSelect.value || 15);
+    const appearingYear = el.appearingYearSelect.value;
+    const model = el.modelSelect.value;
+    const customFocus = el.customFocusInput.value.trim();
+
+    switchTab("analysis");
+    el.loadingTitle.textContent = `Searching ${years}-year papers & ${appearingYear} syllabus for ${exam} (${subject})...`;
+    el.loadingSubtitle.textContent = `Running analysis with ${model}. This typically takes 12–30 seconds.`;
+    el.analysisLoading.classList.remove("hidden");
+    el.analyzeBtn.disabled = true;
+
+    try {
+      const resp = await fetch("/api/analyze", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          exam,
+          subject,
+          years,
+          appearingYear,
+          syllabusContext: state.currentSyllabus,
+          customFocus,
+          model,
+          apiKey: getSavedApiKey(),
+        }),
+      });
+      const json = await resp.json();
+      if (!resp.ok) {
+        throw new Error(json.error || `HTTP ${resp.status}`);
+      }
+
+      state.currentMode = "live";
+      state.currentAnalysis = json.analysis;
+      state.currentGrounding = json.grounding;
+      renderAnalysis();
+
+      saveToHistory({
+        kind: "analysis",
+        exam,
+        subject,
+        model: json.grounding?.effectiveModel || json.model,
+        analysis: json.analysis,
+        syllabus: state.currentSyllabus,
+        grounding: json.grounding,
+      });
+
+      showBanner(
+        `Live ${years}-year analysis complete for ${exam} (${subject}, ${appearingYear}) using ${json.grounding?.effectiveModel || json.model}.`,
+        "success"
+      );
+    } catch (err) {
+      showBanner(`Analysis failed: ${err.message}`, "error");
+    } finally {
+      el.analysisLoading.classList.add("hidden");
+      el.analyzeBtn.disabled = false;
+    }
+  }
+
+  async function runGeneratePaper() {
+    hideBanner();
+    if (!hasLiveKey()) {
+      openApiModal();
+      showBanner("Add your Google Gemini API key to generate custom AI-predicted sample papers.", "error");
+      return;
+    }
+
+    const exam = getEffectiveExamName();
+    const subject = getEffectiveSubjectName();
+    const years = Number(el.yearsSelect.value || 15);
+    const appearingYear = el.appearingYearSelect.value;
+    const model = el.modelSelect.value;
+    const paperMode = el.paperModeSelect.value;
+    const difficulty = el.difficultySelect.value;
+    const paperCount = Number(el.paperCountSelect.value || 5);
+    const questionCountRaw = el.questionsPerPaperSelect.value || "board-standard";
+    const maxMcqsRaw = el.maxMcqSelect.value ?? "board-standard";
+    const qDesc = questionCountRaw === "board-standard" ? "official board-standard questions & sections" : `${questionCountRaw} questions each`;
+
+    switchTab("paper");
+    el.paperLoadingTitle.textContent = `Fetching ${appearingYear} syllabus & generating ${paperCount} Board-Standard Sample Paper${paperCount > 1 ? "s" : ""}...`;
+    el.paperLoadingSubtitle.textContent = `Grounded in authentic ${years}-year PYQs (${2026 - years + 1}–2026), creating ${paperCount} sets (${qDesc}) locked to ${exam} ${appearingYear} syllabus.`;
+    el.paperLoading.classList.remove("hidden");
+    el.generatePaperBtn.disabled = true;
+    el.quickGenerateBtn.disabled = true;
+
+    try {
+      const resp = await fetch("/api/generate-papers", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          exam,
+          subject,
+          years,
+          appearingYear,
+          paperMode,
+          difficulty,
+          paperCount,
+          questionCount: questionCountRaw === "board-standard" ? "board-standard" : Number(questionCountRaw),
+          maxMcqs: maxMcqsRaw === "board-standard" ? "board-standard" : Number(maxMcqsRaw),
+          model,
+          syllabusContext: state.currentSyllabus,
+          analysisContext: state.currentAnalysis,
+          apiKey: getSavedApiKey(),
+        }),
+      });
+      const json = await resp.json();
+      if (!resp.ok) {
+        throw new Error(json.error || `HTTP ${resp.status}`);
+      }
+
+      state.currentMode = "live";
+      state.papers = json.papers || [];
+      state.activePaperIndex = 0;
+      state.quizAnswers = {};
+      if (json.syllabus) {
+        state.currentSyllabus = json.syllabus;
+        renderSyllabus();
+      }
+      if (json.grounding) {
+        state.currentGrounding = json.grounding;
+        renderSources(state.currentGrounding);
+      }
+      renderPaper();
+
+      saveToHistory({
+        kind: "paper",
+        exam,
+        subject,
+        model: json.grounding?.effectiveModel || json.model,
+        analysis: state.currentAnalysis,
+        syllabus: state.currentSyllabus,
+        grounding: state.currentGrounding,
+        papers: state.papers,
+      });
+
+      const firstStats = state.papers[0]?.compositionStats;
+      showBanner(
+        `Generated ${state.papers.length} official-standard sample papers${firstStats ? ` (${firstStats.totalQuestions} Qs/paper)` : ""} for ${exam} (${subject}, ${appearingYear})!`,
+        "success"
+      );
+    } catch (err) {
+      showBanner(`Sample paper generation failed: ${err.message}`, "error");
+    } finally {
+      el.paperLoading.classList.add("hidden");
+      el.generatePaperBtn.disabled = false;
+      el.quickGenerateBtn.disabled = false;
+    }
+  }
+
+  // Export Helpers
+  function downloadFile(filename, content, mimeType) {
+    const blob = new Blob([content], { type: mimeType });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  }
+
+  async function exportPaperDocx() {
+    if (!state.papers.length) return;
+    hideBanner();
+    el.exportDocxBtn.disabled = true;
+    try {
+      const resp = await fetch("/api/export-docx", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          papers: state.papers,
+          includeSolutions: el.includeMarkingSchemeToggle?.checked ?? true,
+        }),
+      });
+      if (!resp.ok) {
+        const err = await resp.json().catch(() => ({}));
+        throw new Error(err.error || `HTTP ${resp.status}`);
+      }
+      const blob = await resp.blob();
+      const first = state.papers[0];
+      const safeSlug = `${first.exam}_${first.subject}`.toLowerCase().replace(/[^a-z0-9]+/g, "_");
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `${safeSlug}_${state.papers.length}_board_sample_papers.docx`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      showBanner(`DOCX export failed: ${err.message}`, "error");
+    } finally {
+      el.exportDocxBtn.disabled = false;
+    }
+  }
+
+  function exportPaperMarkdown() {
+    if (!state.papers.length) return;
+    const first = state.papers[0];
+    const includeSolutions = el.includeMarkingSchemeToggle?.checked ?? true;
+    const lines = [];
+
+    state.papers.forEach((p, idx) => {
+      if (idx > 0) lines.push("\n---\n");
+      lines.push(
+        `# ${p.paperTitle || `${p.exam} Sample Paper ${idx + 1}`}`,
+        `- **Exam:** ${p.exam} | **Subject:** ${p.subject} | **QP Code:** ${p.qpCode || p.setLabel || "SET-A"}`,
+        `- **Time Allowed:** ${p.durationMinutes} mins | **Maximum Marks:** ${p.maxMarks}`,
+        "",
+        "## General Instructions",
+        ...(p.generalInstructions || []).map((i) => `- ${i}`),
+        ""
+      );
+
+      for (const sec of p.sections || []) {
+        lines.push(`## ${sec.sectionName}`);
+        if (sec.description) lines.push(`_${sec.description}_`, "");
+        for (const q of sec.questions || []) {
+          lines.push(`**Q${q.number}.** ${q.questionText} **[${q.marks} Mark${Number(q.marks) === 1 ? "" : "s"}]**`, "");
+          if ((q.options || []).length) {
+            q.options.forEach((opt, i) => lines.push(`- **(${String.fromCharCode(65 + i)})** ${opt}`));
+            lines.push("");
+          }
+          if (q.orQuestion && q.orQuestion.questionText) {
+            lines.push(`**OR**`, "", `${q.orQuestion.questionText} **[${q.marks} Mark${Number(q.marks) === 1 ? "" : "s"}]**`, "");
+          }
+        }
+      }
+
+      if (includeSolutions) {
+        lines.push("", `## Official Marking Scheme & Solutions (${p.qpCode || p.setLabel || "SET-A"})`, "");
+        for (const sec of p.sections || []) {
+          for (const q of sec.questions || []) {
+            lines.push(`- **Q${q.number}:** ${q.correctAnswer} — ${q.stepByStepSolution}`);
+            if (q.orQuestion && q.orQuestion.correctAnswer) {
+              lines.push(`  - **OR:** ${q.orQuestion.correctAnswer} — ${q.orQuestion.stepByStepSolution}`);
+            }
+          }
+        }
+      }
+    });
+
+    const safeSlug = `${first.exam}_${first.subject}`.toLowerCase().replace(/[^a-z0-9]+/g, "_");
+    downloadFile(`${safeSlug}_${state.papers.length}_board_sample_papers.md`, lines.join("\n"), "text/markdown;charset=utf-8");
+  }
+
+  function exportPaperJson() {
+    if (!state.papers.length) return;
+    const first = state.papers[0];
+    const safeSlug = `${first.exam}_${first.subject}`.toLowerCase().replace(/[^a-z0-9]+/g, "_");
+    downloadFile(
+      `${safeSlug}_${state.papers.length}_sample_papers.json`,
+      JSON.stringify({ papers: state.papers }, null, 2),
+      "application/json;charset=utf-8"
+    );
+  }
+
+  // Modal & Theme
+  function openApiModal() {
+    el.apiKeyInput.value = getSavedApiKey();
+    el.apiModal.classList.remove("hidden");
+  }
+
+  function closeApiModal() {
+    el.apiModal.classList.add("hidden");
+  }
+
+  function initTheme() {
+    const saved = localStorage.getItem(STORAGE_KEY_THEME) || "dark";
+    document.documentElement.setAttribute("data-theme", saved);
+  }
+
+  function toggleTheme() {
+    const current = document.documentElement.getAttribute("data-theme") || "dark";
+    const next = current === "dark" ? "light" : "dark";
+    document.documentElement.setAttribute("data-theme", next);
+    localStorage.setItem(STORAGE_KEY_THEME, next);
+  }
+
+  // Bootstrap
+  async function init() {
+    initTheme();
+    loadHistory();
+
+    try {
+      const [healthRes, examsRes] = await Promise.all([fetch("/api/health"), fetch("/api/exams")]);
+      const health = await healthRes.json();
+      const examsData = await examsRes.json();
+      state.serverKeyConfigured = Boolean(health.serverKeyConfigured);
+      state.models = health.models || [];
+      state.exams = examsData.exams || [];
+    } catch (err) {
+      showBanner(`Could not reach backend server: ${err.message}`, "error");
+      return;
+    }
+
+    populateModelSelect();
+    populateExamSelect();
+    updateApiStatusUI();
+    loadDemoForExam(el.examSelect.value);
+
+    // Event bindings
+    el.examSelect.addEventListener("change", onExamChanged);
+    el.subjectSelect.addEventListener("change", onSubjectChanged);
+    el.appearingYearSelect.addEventListener("change", onAppearingYearChanged);
+    el.fetchSyllabusBtn.addEventListener("click", runFetchSyllabus);
+    el.analyzeBtn.addEventListener("click", runAnalysis);
+    el.quickGenerateBtn.addEventListener("click", runGeneratePaper);
+    el.generatePaperBtn.addEventListener("click", runGeneratePaper);
+
+    el.paperCountSelect.addEventListener("change", () => {
+      const n = Number(el.paperCountSelect.value || 5);
+      el.generatePaperBtn.textContent = n === 1 ? "Generate 1 Sample Paper" : `Generate ${n} Sample Papers`;
+    });
+
+    el.tabs.forEach((tab) => {
+      tab.addEventListener("click", () => switchTab(tab.dataset.tab));
+    });
+
+    el.practiceModeToggle.addEventListener("change", renderPaper);
+    el.showAllSolutionsToggle.addEventListener("change", renderPaper);
+    el.includeMarkingSchemeToggle.addEventListener("change", renderPaper);
+    el.exportDocxBtn.addEventListener("click", exportPaperDocx);
+    el.exportMdBtn.addEventListener("click", exportPaperMarkdown);
+    el.exportJsonBtn.addEventListener("click", exportPaperJson);
+    el.printPaperBtn.addEventListener("click", () => window.print());
+
+    el.clearHistoryBtn.addEventListener("click", () => {
+      state.history = [];
+      localStorage.removeItem(STORAGE_KEY_HISTORY);
+      renderHistory();
+    });
+
+    el.apiStatusBtn.addEventListener("click", openApiModal);
+    el.closeModalBtn.addEventListener("click", closeApiModal);
+    el.apiModal.addEventListener("click", (e) => {
+      if (e.target === el.apiModal) closeApiModal();
+    });
+
+    el.saveKeyBtn.addEventListener("click", () => {
+      const val = el.apiKeyInput.value.trim();
+      if (val) {
+        localStorage.setItem(STORAGE_KEY_API, val);
+      } else {
+        localStorage.removeItem(STORAGE_KEY_API);
+      }
+      updateApiStatusUI();
+      closeApiModal();
+      showBanner(
+        hasLiveKey()
+          ? "Gemini API key saved! Click 'Fetch & Analyze 10-Yr Papers' to run live internet-grounded analysis."
+          : "API key cleared; running in Preview Mode.",
+        "success"
+      );
+    });
+
+    el.removeKeyBtn.addEventListener("click", () => {
+      localStorage.removeItem(STORAGE_KEY_API);
+      el.apiKeyInput.value = "";
+      updateApiStatusUI();
+      closeApiModal();
+    });
+
+    el.themeToggleBtn.addEventListener("click", toggleTheme);
+  }
+
+  document.addEventListener("DOMContentLoaded", init);
+})();

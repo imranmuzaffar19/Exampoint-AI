@@ -1,0 +1,407 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Exampoint AI — 15-Year Authentic PYQ Analyzer &amp; Sample Paper Studio</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Header -->
+    <header class="topbar no-print">
+      <div class="brand">
+        <div class="brand-logo" aria-hidden="true">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
+            <path d="M12 2L20 6.5V17.5L12 22L4 17.5V6.5L12 2Z" stroke="currentColor" stroke-width="2" />
+            <path d="M8.5 11.5L11 14L15.8 8.8" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+        </div>
+        <div>
+          <span class="brand-name">Exampoint AI</span>
+          <span class="brand-tag">15-Year Authentic PYQ Intelligence &amp; Sample Paper Studio</span>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <button id="apiStatusBtn" class="status-pill" type="button" title="Configure Google Gemini API Key">
+          <span class="status-dot" id="apiStatusDot"></span>
+          <span id="apiStatusText">Checking API...</span>
+        </button>
+
+        <button id="themeToggleBtn" class="icon-btn" type="button" title="Toggle light/dark theme" aria-label="Toggle theme">
+          <svg id="themeIcon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="12" cy="12" r="5" />
+            <path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42" />
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Exam Selector & Control Bar -->
+    <section class="control-panel no-print" aria-label="Exam configuration">
+      <div class="control-grid">
+        <div class="field">
+          <label for="examSelect">Target Exam</label>
+          <select id="examSelect"></select>
+        </div>
+
+        <div class="field hidden" id="customExamField">
+          <label for="customExamInput">Custom Exam Name</label>
+          <input id="customExamInput" type="text" placeholder="e.g. BITSAT, CLAT, 12th Maharashtra Board" />
+        </div>
+
+        <div class="field">
+          <label for="subjectSelect">Subject / Paper</label>
+          <select id="subjectSelect"></select>
+        </div>
+
+        <div class="field hidden" id="customSubjectField">
+          <label for="customSubjectInput">Custom Subject</label>
+          <input id="customSubjectInput" type="text" placeholder="e.g. Organic Chemistry, Physical Education" />
+        </div>
+
+        <div class="field">
+          <label for="appearingYearSelect">Appearing Academic Year</label>
+          <select id="appearingYearSelect">
+            <option value="2026-27 (Appearing 2027)" selected>2026–27 (Appearing 2027)</option>
+            <option value="2025-26 (Appearing 2026)">2025–26 (Appearing 2026)</option>
+            <option value="2024-25 (Appearing 2025)">2024–25 (Appearing 2025)</option>
+            <option value="2027-28 (Appearing 2028)">2027–28 (Appearing 2028)</option>
+            <option value="2023-24 (Appearing 2024)">2023–24 (Appearing 2024)</option>
+          </select>
+        </div>
+
+        <div class="field">
+          <label for="yearsSelect">Authentic PYQ Archive Window</label>
+          <select id="yearsSelect">
+            <option value="15" selected>Last 15 Years (2012–2026)</option>
+            <option value="10">Last 10 Years (2017–2026)</option>
+            <option value="5">Last 5 Years (2022–2026)</option>
+          </select>
+        </div>
+
+        <div class="field">
+          <label for="modelSelect">Gemini Model</label>
+          <select id="modelSelect"></select>
+        </div>
+      </div>
+
+      <div class="control-footer">
+        <div class="focus-input-wrap">
+          <input
+            id="customFocusInput"
+            type="text"
+            placeholder="Optional focus (e.g. Focus on numericals, NCERT rationalized syllabus, Electrostatics & Optics)"
+          />
+        </div>
+
+        <div class="primary-actions">
+          <button id="fetchSyllabusBtn" class="btn btn-secondary" type="button">
+            <span>Fetch Year Syllabus</span>
+          </button>
+
+          <button id="analyzeBtn" class="btn btn-primary" type="button">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+              <circle cx="11" cy="11" r="8" />
+              <path d="M21 21l-4.35-4.35" />
+            </svg>
+            <span>Fetch &amp; Analyze 15-Yr Papers</span>
+          </button>
+
+          <button id="quickGenerateBtn" class="btn btn-accent" type="button">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+              <path d="M14 2v6h6M9 15h6M9 11h6" />
+            </svg>
+            <span>Generate 5 Sample Papers</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="exam-meta-strip" id="examMetaStrip"></div>
+    </section>
+
+    <!-- Error / Status Banner -->
+    <div id="bannerArea" class="banner hidden no-print" role="status"></div>
+
+    <!-- Navigation Tabs -->
+    <nav class="tabs no-print" aria-label="Workspace Views">
+      <button class="tab active" data-tab="analysis" type="button">
+        <span>15-Year Analysis</span>
+        <span class="tab-badge" id="analysisBadge">Preview</span>
+      </button>
+      <button class="tab" data-tab="paper" type="button">
+        <span>Sample Papers (5 Sets)</span>
+        <span class="tab-badge" id="paperBadge">Ready</span>
+      </button>
+      <button class="tab" data-tab="history" type="button">
+        <span>Saved Archive</span>
+        <span class="tab-badge" id="historyBadge">0</span>
+      </button>
+    </nav>
+
+    <!-- Main Content -->
+    <main class="workspace">
+      <!-- TAB 1: 10-YEAR ANALYSIS -->
+      <section id="tab-analysis" class="tab-panel active">
+        <div id="analysisLoading" class="loading-card hidden">
+          <div class="spinner"></div>
+          <div>
+            <h3 id="loadingTitle">Querying Google Search via Gemini API...</h3>
+            <p id="loadingSubtitle">Analyzing 10 years of PYQ weightage, blueprint shifts, and recurring concepts.</p>
+          </div>
+        </div>
+
+        <div id="analysisContent">
+          <!-- KPI Row -->
+          <div class="kpi-grid" id="kpiGrid"></div>
+
+          <!-- Strategic Takeaway -->
+          <div class="insight-banner" id="insightBanner"></div>
+
+          <!-- Official Syllabus Scope for Appearing Year -->
+          <article class="card hidden" id="syllabusCard">
+            <div class="card-head">
+              <div>
+                <h2 id="syllabusCardTitle">Official Prescribed Syllabus</h2>
+                <p class="muted" id="syllabusCardSubtitle">Fetched for your selected appearing academic year</p>
+              </div>
+              <span class="pill" id="syllabusYearPill">2026–27</span>
+            </div>
+            <div id="syllabusBody"></div>
+          </article>
+
+          <!-- Charts Row -->
+          <div class="two-col">
+            <article class="card">
+              <div class="card-head">
+                <div>
+                  <h2>Chapter-Wise Weightage &amp; Difficulty</h2>
+                  <p class="muted">Average marks share &amp; Easy / Medium / Hard distribution across 15 years</p>
+                </div>
+                <span class="pill" id="yearRangePill">2012–2026</span>
+              </div>
+              <div id="chapterWeightageChart" class="chapter-list"></div>
+            </article>
+
+            <div class="stack-col">
+              <article class="card">
+                <div class="card-head">
+                  <div>
+                    <h2>15-Year Difficulty Trajectory</h2>
+                    <p class="muted">Click or hover a year to inspect authentic paper shifts</p>
+                  </div>
+                </div>
+                <div id="trendSvgWrap" class="trend-svg-wrap"></div>
+                <div id="trendDetailBox" class="trend-detail-box"></div>
+              </article>
+
+              <article class="card">
+                <div class="card-head">
+                  <div>
+                    <h2>Question Type Blueprint</h2>
+                    <p class="muted">Distribution by format &amp; cognitive level</p>
+                  </div>
+                </div>
+                <div id="questionTypeWrap" class="qtype-wrap"></div>
+              </article>
+            </div>
+          </div>
+
+          <!-- Repeated Concepts & Predictions -->
+          <div class="two-col">
+            <article class="card">
+              <div class="card-head">
+                <div>
+                  <h2>Most Repeated Concepts (15-Year High-Frequency)</h2>
+                  <p class="muted">Core concepts tested repeatedly across authentic past papers</p>
+                </div>
+              </div>
+              <div id="repeatedConceptsWrap" class="concept-list"></div>
+            </article>
+
+            <article class="card">
+              <div class="card-head">
+                <div>
+                  <h2>Next Exam High-Probability Predictions</h2>
+                  <p class="muted">AI-ranked focus topics based on cycle gap &amp; syllabus shifts</p>
+                </div>
+              </div>
+              <div id="predictionsWrap" class="prediction-list"></div>
+            </article>
+          </div>
+
+          <!-- Grounding Sources -->
+          <article class="card" id="sourcesCard">
+            <div class="card-head">
+              <div>
+                <h2>Google Search Grounding &amp; Verified Sources</h2>
+                <p class="muted">Live web queries and pages retrieved by Gemini during analysis</p>
+              </div>
+            </div>
+            <div id="sourcesWrap" class="sources-wrap"></div>
+          </article>
+        </div>
+      </section>
+
+      <!-- TAB 2: SAMPLE PAPER STUDIO -->
+      <section id="tab-paper" class="tab-panel">
+        <div class="paper-toolbar card no-print">
+          <div class="paper-controls">
+            <div class="field">
+              <label for="paperModeSelect">Paper Blueprint Mode</label>
+              <select id="paperModeSelect">
+                <option value="High-Yield Predicted Mock">High-Yield Predicted Mock (10-Yr Weighted)</option>
+                <option value="Full Official Pattern Mock">Full Official Pattern Mock</option>
+                <option value="Most Repeated PYQ Patterns">Most Repeated PYQ Patterns</option>
+                <option value="Competency & Numerical Drill">Competency &amp; Numerical Drill</option>
+              </select>
+            </div>
+
+            <div class="field">
+              <label for="difficultySelect">Difficulty Target</label>
+              <select id="difficultySelect">
+                <option value="Balanced PYQ Match">Balanced PYQ Match</option>
+                <option value="Moderate / Score-Builder">Moderate / Score-Builder</option>
+                <option value="Tough / Rank-Booster">Tough / Rank-Booster</option>
+              </select>
+            </div>
+
+            <div class="field">
+              <label for="paperCountSelect">Papers to Generate</label>
+              <select id="paperCountSelect">
+                <option value="5" selected>5 Sample Papers (Sets A–E)</option>
+                <option value="3">3 Sample Papers (Sets A–C)</option>
+                <option value="1">1 Sample Paper (Single Set)</option>
+              </select>
+            </div>
+
+            <div class="field">
+              <label for="questionsPerPaperSelect">Questions Per Paper</label>
+              <select id="questionsPerPaperSelect">
+                <option value="board-standard" selected>Official Board Standard (Auto Qs &amp; Sections)</option>
+                <option value="33">33 Questions (CBSE 70M Science)</option>
+                <option value="38">38 Questions (CBSE 80M Maths)</option>
+                <option value="31">31 Questions (JKBOSE 70M Science)</option>
+                <option value="20">20 Questions (Focused Mock)</option>
+                <option value="15">15 Questions (Quick Drill)</option>
+              </select>
+            </div>
+
+            <div class="field">
+              <label for="maxMcqSelect">Question Type Mix</label>
+              <select id="maxMcqSelect">
+                <option value="board-standard" selected>Official Board Standard Mix</option>
+                <option value="3">At most 3 MCQs (Rest Subjective)</option>
+                <option value="0">0 MCQs (100% Subjective)</option>
+                <option value="5">At most 5 MCQs</option>
+              </select>
+            </div>
+
+            <div class="field btn-field">
+              <label>&nbsp;</label>
+              <button id="generatePaperBtn" class="btn btn-primary" type="button">
+                Generate 5 Sample Papers
+              </button>
+            </div>
+          </div>
+
+          <div class="paper-util-bar">
+            <div class="toggle-group">
+              <label class="switch-label">
+                <input type="checkbox" id="practiceModeToggle" checked />
+                <span>Interactive Quiz Mode</span>
+              </label>
+              <label class="switch-label">
+                <input type="checkbox" id="showAllSolutionsToggle" />
+                <span>Reveal All Solutions</span>
+              </label>
+              <label class="switch-label">
+                <input type="checkbox" id="includeMarkingSchemeToggle" checked />
+                <span>Include Marking Scheme in Export/PDF</span>
+              </label>
+            </div>
+
+            <div class="export-group">
+              <span id="quizScorePill" class="pill hidden">Score: 0 / 0</span>
+              <button id="exportDocxBtn" class="btn btn-accent" type="button">Export Board .DOCX</button>
+              <button id="printPaperBtn" class="btn btn-secondary" type="button">Print / Save Board PDF</button>
+              <button id="exportMdBtn" class="btn btn-ghost" type="button">Export .MD</button>
+              <button id="exportJsonBtn" class="btn btn-ghost" type="button">Export .JSON</button>
+            </div>
+          </div>
+        </div>
+
+        <div id="paperLoading" class="loading-card hidden no-print">
+          <div class="spinner"></div>
+          <div>
+            <h3 id="paperLoadingTitle">Generating 5 AI Sample Papers from 10-Year Trends...</h3>
+            <p id="paperLoadingSubtitle">Building Sets A–E in parallel using official blueprint, marking scheme, and high-yield chapters.</p>
+          </div>
+        </div>
+
+        <div id="paperSyllabusStrip" class="insight-banner no-print hidden"></div>
+
+        <div id="paperSwitcher" class="paper-switcher no-print hidden" aria-label="Select Sample Paper"></div>
+
+        <article id="paperSheet" class="paper-sheet card"></article>
+      </section>
+
+      <!-- TAB 3: SAVED ARCHIVE -->
+      <section id="tab-history" class="tab-panel no-print">
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <h2>Saved Analyses &amp; Sample Papers</h2>
+              <p class="muted">Stored locally in your browser for instant offline review</p>
+            </div>
+            <button id="clearHistoryBtn" class="btn btn-ghost" type="button">Clear Archive</button>
+          </div>
+          <div id="historyList" class="history-list"></div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Gemini API Key Modal -->
+  <div id="apiModal" class="modal-backdrop hidden no-print" role="dialog" aria-modal="true" aria-labelledby="apiModalTitle">
+    <div class="modal-card">
+      <div class="modal-head">
+        <div>
+          <h2 id="apiModalTitle">Google Gemini API Configuration</h2>
+          <p class="muted">Required for live internet search grounding &amp; custom exam paper generation</p>
+        </div>
+        <button id="closeModalBtn" class="icon-btn" type="button" aria-label="Close modal">&times;</button>
+      </div>
+
+      <div class="modal-body">
+        <div class="info-box">
+          <strong>How it works:</strong> Your key is sent only to your local Python server (<code>127.0.0.1</code>) to call Google's <code>generativelanguage.googleapis.com</code> API with <strong>Google Search Grounding</strong> enabled. You can get a free or pay-as-you-go key at
+          <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">Google AI Studio</a>.
+        </div>
+
+        <div class="field">
+          <label for="apiKeyInput">Gemini API Key</label>
+          <input id="apiKeyInput" type="password" placeholder="AIza..." autocomplete="off" />
+        </div>
+
+        <div id="serverKeyNote" class="muted small hidden">
+          A server-side <code>GEMINI_API_KEY</code> is already configured in your environment. Leaving this field blank uses the server key automatically.
+        </div>
+      </div>
+
+      <div class="modal-foot">
+        <button id="removeKeyBtn" class="btn btn-ghost" type="button">Clear Saved Key</button>
+        <button id="saveKeyBtn" class="btn btn-primary" type="button">Save &amp; Enable Live AI</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/demo_data.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>

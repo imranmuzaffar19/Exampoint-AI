@@ -696,8 +696,8 @@
         const verifiedBadge = p.auditMeta?.verified
           ? `<span style="color:#10b981; font-weight:700;">✓ Verified</span>`
           : state.currentMode === "live"
-          ? `<span style="color:#f59e0b;">Needs Audit</span>`
-          : `<span>Preview</span>`;
+            ? `<span style="color:#f59e0b;">Needs Audit</span>`
+            : `<span>Preview</span>`;
         return `
           <button type="button" class="paper-pill-btn ${idx === state.activePaperIndex ? "active" : ""}" data-paper-idx="${idx}">
             <span class="paper-pill-title">${escapeHtml(label)}</span>
@@ -801,9 +801,9 @@
                   <strong>Answer:</strong> ${escapeHtml(q.correctAnswer || "")}
                   <div style="margin-top:0.35rem;"><strong>Marking Scheme / Solution:</strong>\n${escapeHtml(q.stepByStepSolution || "")}</div>
                   ${orQ
-                ? `<div style="margin-top:0.55rem; padding-top:0.45rem; border-top:1px dashed rgba(16,185,129,0.4);"><strong>OR Answer:</strong> ${escapeHtml(orQ.correctAnswer || "")}\n<strong>Marking Scheme:</strong> ${escapeHtml(orQ.stepByStepSolution || "")}</div>`
-                : ""
-              }
+                  ? `<div style="margin-top:0.55rem; padding-top:0.45rem; border-top:1px dashed rgba(16,185,129,0.4);"><strong>OR Answer:</strong> ${escapeHtml(orQ.correctAnswer || "")}\n<strong>Marking Scheme:</strong> ${escapeHtml(orQ.stepByStepSolution || "")}</div>`
+                  : ""
+                }
                 </div>` : ""}
               </div>
             `;
@@ -1366,7 +1366,7 @@
         paperMode,
         difficulty,
         questionCount: questionCountRaw === "board-standard" ? "board-standard" : Number(questionCountRaw),
-        maxMcqs: maxMcqRaw === "board-standard" ? "board-standard" : Number(maxMcqsRaw),
+        maxMcqs: maxMcqsRaw === "board-standard" ? "board-standard" : Number(maxMcqsRaw),
         model,
         analysisContext: state.currentAnalysis,
         apiKey: getSavedApiKey(),

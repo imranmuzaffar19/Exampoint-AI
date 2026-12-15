@@ -112,12 +112,20 @@
             <span>Fetch &amp; Analyze 15-Yr Papers</span>
           </button>
 
+          <select id="quickPaperCountSelect" class="compact-select" aria-label="Choose 1 to 5 sample papers to generate" title="Select how many sample papers to generate (1 to 5)">
+            <option value="1">1 Sample Paper</option>
+            <option value="2">2 Sample Papers</option>
+            <option value="3">3 Sample Papers</option>
+            <option value="4">4 Sample Papers</option>
+            <option value="5" selected>5 Sample Papers</option>
+          </select>
+
           <button id="quickGenerateBtn" class="btn btn-accent" type="button">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
               <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
               <path d="M14 2v6h6M9 15h6M9 11h6" />
             </svg>
-            <span>Generate 5 Sample Papers</span>
+            <span id="quickGenerateLabel">Generate 5 Sample Papers</span>
           </button>
         </div>
       </div>
@@ -272,11 +280,13 @@
             </div>
 
             <div class="field">
-              <label for="paperCountSelect">Papers to Generate</label>
+              <label for="paperCountSelect">Papers to Generate (1-by-1)</label>
               <select id="paperCountSelect">
                 <option value="5" selected>5 Sample Papers (Sets A–E)</option>
+                <option value="4">4 Sample Papers (Sets A–D)</option>
                 <option value="3">3 Sample Papers (Sets A–C)</option>
-                <option value="1">1 Sample Paper (Single Set)</option>
+                <option value="2">2 Sample Papers (Sets A–B)</option>
+                <option value="1">1 Sample Paper (Set A Only)</option>
               </select>
             </div>
 
@@ -328,10 +338,18 @@
 
             <div class="export-group">
               <span id="quizScorePill" class="pill hidden">Score: 0 / 0</span>
-              <button id="verifyAllBtn" class="btn btn-secondary" type="button" title="Run independent math &amp; solvability audit across all 5 sets">Verify All 5 Sets</button>
-              <button id="printAllBtn" class="btn btn-primary" type="button">Download All 5 (PDF)</button>
+              <button id="verifyAllBtn" class="btn btn-secondary" type="button" title="Run independent math &amp; solvability audit across all sets">Verify All Sets</button>
+              <select id="downloadCountSelect" class="compact-select" aria-label="How many papers to include in bundle download" title="Choose 1, 2, 3, 4, or all 5 sets for combined PDF / DOCX">
+                <option value="all" selected>All Generated (5 Sets)</option>
+                <option value="1">1 Sample Paper</option>
+                <option value="2">2 Sample Papers</option>
+                <option value="3">3 Sample Papers</option>
+                <option value="4">4 Sample Papers</option>
+                <option value="5">All 5 Sample Papers</option>
+              </select>
+              <button id="printAllBtn" class="btn btn-primary" type="button">Download Bundle (PDF)</button>
               <button id="printSingleBtn" class="btn btn-secondary" type="button">Download Active (PDF)</button>
-              <button id="exportDocxBtn" class="btn btn-accent" type="button">All 5 (.DOCX)</button>
+              <button id="exportDocxBtn" class="btn btn-accent" type="button">Bundle (.DOCX)</button>
               <button id="exportSingleDocxBtn" class="btn btn-secondary" type="button">Active (.DOCX)</button>
               <button id="exportMdBtn" class="btn btn-ghost" type="button">.MD</button>
               <button id="exportJsonBtn" class="btn btn-ghost" type="button">.JSON</button>

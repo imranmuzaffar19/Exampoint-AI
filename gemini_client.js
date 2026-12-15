@@ -98,7 +98,11 @@
     s = s.replace(/\$([^$\n]+)\$/g, "$1");
     s = s.replace(/\\binom\s*\{([^{}]+)\}\s*\{([^{}]+)\}/g, "C($1, $2)");
 
-    // Convert \frac{a}{b}
+    // Convert braceless \frac12 / \frac 1 2 and \frac{a}{b}
+    s = s.replace(/\\frac\s+([A-Za-z0-9])\s+([A-Za-z0-9])(?![A-Za-z0-9])/g, "$1/$2");
+    s = s.replace(/\\frac\s*([0-9])\s*([0-9])(?![0-9])/g, "$1/$2");
+    s = s.replace(/\\frac\s*\{([^{}]+)\}\s*([A-Za-z0-9])(?![A-Za-z0-9])/g, "$1/$2");
+    s = s.replace(/\\frac\s*([A-Za-z0-9])\s*\{([^{}]+)\}/g, "$1/$2");
     for (let i = 0; i < 3; i += 1) {
       s = s.replace(/\\frac\s*\{([^{}]+)\}\s*\{([^{}]+)\}/g, (_, a, b) => {
         const simple = /^[A-Za-z0-9.π]+$/.test(a.trim()) && /^[A-Za-z0-9.π]+$/.test(b.trim());
@@ -106,11 +110,12 @@
       });
     }
 
-    // Convert \sqrt[n]{x} and \sqrt{x}
+    // Convert \sqrt[n]{x}, \sqrt{x}, and braceless \sqrt2
     s = s.replace(/\\sqrt\s*\[([^\]]+)\]\s*\{([^{}]+)\}/g, "($2)^(1/$1)");
     s = s.replace(/\\sqrt\s*\{([^{}]+)\}/g, (_, x) =>
       /^[A-Za-z0-9]+$/.test(x.trim()) ? `√${x}` : `√(${x})`
     );
+    s = s.replace(/\\sqrt\s*([A-Za-z0-9]+)/g, "√$1");
     s = s.replace(/\\(?:text|mathrm|mathbf|mathit|textbf|textit|operatorname|boxed)\s*\{([^{}]+)\}/g, "$1");
     s = s.replace(/\\vec\s*\{([^{}]+)\}/g, "$1⃗");
     s = s.replace(/\\hat\s*\{([^{}]+)\}/g, "$1̂");
@@ -147,35 +152,35 @@
       [/\\cap\b/g, "∩"],
       [/\\emptyset\b|\\varnothing\b/g, "∅"],
       [/\\triangle\b/g, "△"],
-      [/\\angle\b/g, "∠"],
-      [/\\perp\b/g, "⊥"],
-      [/\\parallel\b/g, "∥"],
-      [/\\cong\b/g, "≅"],
-      [/\\sim\b/g, "∼"],
-      [/\\pi\b/g, "π"],
-      [/\\theta\b/g, "θ"],
-      [/\\alpha\b/g, "α"],
-      [/\\beta\b/g, "β"],
-      [/\\gamma\b/g, "γ"],
-      [/\\delta\b/g, "δ"],
-      [/\\Delta\b/g, "Δ"],
-      [/\\lambda\b/g, "λ"],
-      [/\\mu\b/g, "μ"],
-      [/\\nu\b/g, "ν"],
-      [/\\rho\b/g, "ρ"],
-      [/\\sigma\b/g, "σ"],
-      [/\\varphi\b|\\phi\b/g, "φ"],
-      [/\\omega\b/g, "ω"],
-      [/\\Omega\b/g, "Ω"],
-      [/\\varepsilon\b|\\epsilon\b/g, "ε"],
-      [/\\tau\b/g, "τ"],
-      [/\\nabla\b/g, "∇"],
-      [/\\int\b/g, "∫"],
-      [/\\sum\b/g, "∑"],
-      [/\\partial\b/g, "∂"],
-      [/\\(sin|cos|tan|cot|sec|csc|log|ln|lim|max|min)\b/g, "$1"],
-      [/\\left\b|\\right\b/g, ""],
-      [/\\(?:quad|qquad)\b/g, "  "],
+      [/\\angle(?![A-Za-z])/g, "∠"],
+      [/\\perp(?![A-Za-z])/g, "⊥"],
+      [/\\parallel(?![A-Za-z])/g, "∥"],
+      [/\\cong(?![A-Za-z])/g, "≅"],
+      [/\\sim(?![A-Za-z])/g, "∼"],
+      [/\\pi(?![A-Za-z])/g, "π"],
+      [/\\theta(?![A-Za-z])/g, "θ"],
+      [/\\alpha(?![A-Za-z])/g, "α"],
+      [/\\beta(?![A-Za-z])/g, "β"],
+      [/\\gamma(?![A-Za-z])/g, "γ"],
+      [/\\delta(?![A-Za-z])/g, "δ"],
+      [/\\Delta(?![A-Za-z])/g, "Δ"],
+      [/\\lambda(?![A-Za-z])/g, "λ"],
+      [/\\mu(?![A-Za-z])/g, "μ"],
+      [/\\nu(?![A-Za-z])/g, "ν"],
+      [/\\rho(?![A-Za-z])/g, "ρ"],
+      [/\\sigma(?![A-Za-z])/g, "σ"],
+      [/\\(?:varphi|phi)(?![A-Za-z])/g, "φ"],
+      [/\\omega(?![A-Za-z])/g, "ω"],
+      [/\\Omega(?![A-Za-z])/g, "Ω"],
+      [/\\(?:varepsilon|epsilon)(?![A-Za-z])/g, "ε"],
+      [/\\tau(?![A-Za-z])/g, "τ"],
+      [/\\nabla(?![A-Za-z])/g, "∇"],
+      [/\\int(?![A-Za-z])/g, "∫"],
+      [/\\sum(?![A-Za-z])/g, "∑"],
+      [/\\partial(?![A-Za-z])/g, "∂"],
+      [/\\(sin|cos|tan|cot|sec|csc|log|ln|lim|max|min)(?![A-Za-z])/g, "$1"],
+      [/\\(?:left|right)(?![A-Za-z])/g, ""],
+      [/\\(?:qquad|quad)(?![A-Za-z])/g, "  "],
       [/\\[,;:!]/g, " "],
       [/\\%/g, "%"],
       [/\\&/g, "&"],
@@ -186,9 +191,11 @@
 
     s = s.replace(/\^\{([0-9+\-n]+)\}/g, (_, exp) => toSuperscript(exp));
     s = s.replace(/\^\{([^{}]+)\}/g, "^($1)");
-    s = s.replace(/\^(-?[0-9])(?![0-9])/g, (_, exp) => toSuperscript(exp));
+    s = s.replace(/\^(-?[0-9]+)\b/g, (_, exp) => toSuperscript(exp));
     s = s.replace(/_\{([0-9+\-]+)\}/g, (_, sub) => toSubscript(sub));
     s = s.replace(/_\{([A-Za-z0-9,]+)\}/g, "_$1");
+    s = s.replace(/_([0-9])(?![0-9A-Za-z])/g, (_, sub) => toSubscript(sub));
+    s = s.replace(/([∫∑])([₀-₉])([A-Za-zπ0-9]+)\/([0-9]+)/g, "$1$2^($3/$4)");
     s = s.replace(/\\(?:displaystyle|textstyle|limits|nolimits)\b/g, "");
     s = s.replace(/\\([A-Za-z]+)/g, "$1");
     s = s.replace(/[ \t]{2,}/g, " ");
@@ -367,9 +374,14 @@
     let lastError = null;
     let effectiveModel = safeModel;
     let fallbackNote = "";
+    const cooldowns = callGeminiWithSearch._cooldowns || (callGeminiWithSearch._cooldowns = new Map());
 
     for (let i = 0; i < attempts.length; i += 1) {
       const [candModel, candSearch, candTimeout] = attempts[i];
+      const cooledUntil = cooldowns.get(candModel) || 0;
+      const hasAlt = attempts.slice(i + 1).some(([m]) => m !== candModel && Date.now() >= (cooldowns.get(m) || 0));
+      if (Date.now() < cooledUntil && hasAlt) continue;
+
       for (let rateTry = 0; rateTry < 2; rateTry += 1) {
         try {
           responseJson = await postGenerateContent({
@@ -392,11 +404,20 @@
             throw err;
           }
           const isRate = lastError.includes("HTTP 429") || lastError.includes("RESOURCE_EXHAUSTED");
-          if (isRate && !candSearch && rateTry === 0) {
+          const isTransient = isRate || lastError.includes("HTTP 503") || /UNAVAILABLE|high demand|timed out/i.test(lastError);
+          const isDaily = isRate && /perday|per_day|requests per day|limit:\s*0/i.test(lastError);
+          if (isDaily) {
+            cooldowns.set(candModel, Date.now() + 600000);
+            break;
+          }
+          if (isTransient && !candSearch && rateTry === 0) {
             const m = lastError.match(/retry in (\d+(?:\.\d+)?)s/i);
-            const waitMs = Math.min((m ? Number(m[1]) + 1.5 : 12) * 1000, 28000);
+            const waitMs = isRate ? Math.min((m ? Number(m[1]) + 1.5 : 12) * 1000, 22000) : 4500;
             await new Promise((r) => setTimeout(r, waitMs));
             continue;
+          }
+          if (isRate && !candSearch) {
+            cooldowns.set(candModel, Date.now() + 180000);
           }
           break;
         }
@@ -1021,6 +1042,7 @@ Return ONLY valid JSON:
     const boardBp = resolveBoardBlueprint(exam, subject, syllabusCtx);
     const cbseWeightage = resolveOfficialCbseWeightage(exam, subject);
     const weightageBlock = formatWeightageConstraints(cbseWeightage, subject);
+    const deletedTopicsBlock = formatDeletedTopicsConstraint(exam, subject, appearingYear);
     const rawQ = payload.questionCount;
     const isBoardStandard = rawQ === undefined || rawQ === null || rawQ === "" || rawQ === "board-standard";
     const questionCount = isBoardStandard ? boardBp.totalQuestions : Math.max(5, Math.min(Number(rawQ), 90));
@@ -1050,13 +1072,23 @@ Return ONLY valid JSON:
       ? `ALL ${questionCount} questions MUST be subjective (0 MCQs; "options": [])`
       : `AT MOST ${maxMcqs} MCQs (with 4 options) AND at least ${questionCount - maxMcqs} SUBJECTIVE questions ("options": [])`;
 
+    const baseSetIndex = Math.max(0, Number(payload.setIndex || 0));
+    const totalPapersCtx = Math.max(paperCount, Number(payload.totalPapers || paperCount));
+    const avoidQuestions = Array.isArray(payload.avoidQuestions)
+      ? payload.avoidQuestions.map((x) => String(x || "").trim()).filter(Boolean).slice(0, 25)
+      : [];
+    const avoidBlock = avoidQuestions.length
+      ? `- ORIGINALITY RULE — DO NOT REPEAT ANY OF THESE QUESTIONS FROM PREVIOUS SETS:\n  * ${avoidQuestions.join("\n  * ")}`
+      : "";
+
     const generateOne = async (idx) => {
-      const bp = PAPER_SET_BLUEPRINTS[idx % PAPER_SET_BLUEPRINTS.length];
-      const setLabel = paperCount > 1 ? bp.setLabel : "Sample Paper";
-      const setLetter = String.fromCharCode(65 + (idx % 26));
+      const effectiveSetIdx = baseSetIndex + idx;
+      const bp = PAPER_SET_BLUEPRINTS[effectiveSetIdx % PAPER_SET_BLUEPRINTS.length];
+      const setLabel = totalPapersCtx > 1 ? bp.setLabel : "Sample Paper";
+      const setLetter = String.fromCharCode(65 + (effectiveSetIdx % 26));
       const qpCode = `${subject.toLowerCase().includes("physics") ? "55" : subject.toLowerCase().includes("chem") ? "56" : "65"}/1/${setLetter}`;
       const title =
-        paperCount > 1
+        totalPapersCtx > 1
           ? `${setLabel}: ${bp.focusTitle} — ${exam} (${subject}, ${appearingYear})`
           : `Official Standard Sample Paper — ${exam} (${subject}, ${appearingYear})`;
       const blueprintGuide = isBoardStandard
@@ -1080,8 +1112,10 @@ Return ONLY valid JSON:
 - Section & Question Structure: ${blueprintGuide}
 - Question Type Mix Rule: ${mcqRule}
 ${weightageBlock}
+${deletedTopicsBlock}
 ${syllabusBlock}
 ${contextLine}
+${avoidBlock}
 ${correction ? `CRITICAL CORRECTION FROM PREVIOUS ATTEMPT: ${correction}` : ""}
 
 Return ONLY a single valid JSON object:
@@ -1131,10 +1165,10 @@ Return ONLY a single valid JSON object:
 STRICT RULES:
 1. Number questions 1..${questionCount}. Total MUST equal ${questionCount}.
 2. Subjective questions MUST have "options": [].
-3. Include internal OR choices ("orQuestion": {"questionText": "...", "stepByStepSolution": "...", "correctAnswer": "..."} with ALL 3 non-empty fields) where standard for the board.
+3. Include internal OR choices ("orQuestion": {"questionText": "...", "stepByStepSolution": "...", "correctAnswer": "..."} with ALL 3 non-empty fields; NEVER put (OR) inline in questionText) where standard for the board.
 4. Count of MCQ questions MUST BE <= ${maxMcqs}.
-5. SOLVABILITY & ARITHMETIC ACCURACY (CRITICAL): Design numbers backward from clean exact results. Every required constant, value, and condition MUST appear in questionText. NEVER reference unseen diagrams. Double-check every +, -, ×, ÷, power, root, and unit conversion. For MCQs, correctAnswer MUST match ONE option verbatim and all 4 options must be distinct.
-6. NEVER include topics deleted/excluded for ${appearingYear}. Write math in plain Unicode (×, ÷, √, π, ±, ², ³, ⁻¹) — no raw $...$ or LaTeX backslashes.
+5. SOLVABILITY & ARITHMETIC ACCURACY (CRITICAL): Design numbers backward from clean exact results. Every required constant, value, condition, and "with replacement" / "without replacement" rule MUST appear in questionText. NEVER reference unseen diagrams. Double-check every +, -, ×, ÷, power, root, back-substitution, and unit conversion. For MCQs, correctAnswer MUST match ONE option verbatim and all 4 options must be distinct.
+6. NEVER include deleted/excluded topics for ${appearingYear} (including ALL Strictly Forbidden Deleted Topics above). Write clean NCERT/CBSE textbook steps in stepByStepSolution (no AI chatter/notes). For multi-part / Case Study questions with (i), (ii), state EVERY sub-part's answer in correctAnswer `(i) ...; (ii) ...` (never "See stepByStepSolution" or "Derivation steps shown" — always write the final derived formula/result!). Write math in plain Unicode (×, ÷, √, π, ±, ², ³, ⁻¹) — no raw $...$ or LaTeX backslashes.
 7. CHAPTER MARKS ALLOCATION: Distribute compulsory question marks across units/chapters so the sum of marks per unit strictly matches the Official CBSE Unit/Chapter Marks Weightage table above (total = ${boardBp.maxMarks} marks).`;
 
         try {
@@ -1143,8 +1177,9 @@ STRICT RULES:
             model,
             prompt,
             systemInstruction,
-            temperature: 0.32 + idx * 0.04,
+            temperature: 0.32 + effectiveSetIdx * 0.04,
             timeoutMs: 140000,
+            useSearch: false,
           });
           try {
             validateAndAnnotatePaper(
@@ -1344,16 +1379,90 @@ STRICT RULES:
     });
   }
 
+  const DELETED_CBSE_TOPICS = {
+    "12th cbse|physics": {
+      labels: [
+        "Cyclotron", "Van de Graaff generator", "Potentiometer", "Metre bridge",
+        "Carbon resistor colour code", "Earth's magnetism (dip/declination)",
+        "Davisson-Germer experiment", "Radioactivity / decay law / half-life / mean life",
+        "Transistors (amplifier/oscillator/switch)", "Zener diode as voltage regulator", "Logic gates",
+      ],
+      patterns: [
+        /\bcyclotron\b/i, /\bvan de graaff\b/i, /\bpotentiometer\b/i, /\bmet(?:re|er)\s+bridge\b/i,
+        /\bdavisson[\s-]+germer\b/i,
+        /\b(?:alpha|beta|gamma)\s+decay\b|\bhalf[\s-]+life\b|\bdecay\s+constant\b|\bradioactive\s+decay\s+law\b/i,
+        /\b(?:angle\s+of\s+dip|magnetic\s+declination|earth(?:'s)?\s+magnetism)\b/i,
+        /\bzener\s+diode\b|\bvoltage\s+regulator\b|\btransistor\b|\blogic\s+gates?\b|\b(?:and|or|nand|nor|not)\s+gate\b/i,
+      ],
+    },
+    "12th cbse|mathematics": {
+      labels: [
+        "Equations of Planes / angle between planes / distance of point from plane",
+        "Rolle's Theorem & Mean Value Theorem", "Tangents and Normals", "Approximations",
+        "Binary Operations", "Elementary row/column operations for inverse",
+        "Scalar Triple Product", "Bernoulli Trials & Binomial Distribution",
+      ],
+      patterns: [
+        /\b(?:equation\s+of\s+(?:a|the|two)\s+planes?|normal\s+vector\s+of\s+plane|angle\s+between\s+(?:two\s+)?planes?|coplanarity\s+of\s+(?:two\s+)?lines|distance\s+of\s+a\s+point\s+from\s+a\s+plane)\b/i,
+        /\brolle(?:'s)?\s+theorem\b|\blagrange(?:'s)?\s+mean\s+value\b|\bmean\s+value\s+theorem\b/i,
+        /\bequation\s+of\s+(?:the\s+)?tangent\b|\bequation\s+of\s+(?:the\s+)?normal\b|\btangents?\s+and\s+normals?\b/i,
+        /\bbinary\s+operation\b/i, /\belementary\s+(?:row|column)\s+(?:transformation|operation)s?\b/i,
+        /\bbernoulli\s+trials\b|\bbinomial\s+distribution\b/i, /\bscalar\s+triple\s+product\b/i,
+      ],
+    },
+    "12th cbse|chemistry": {
+      labels: ["Solid State", "Surface Chemistry", "Metallurgy", "p-Block Elements", "Polymers", "Chemistry in Everyday Life"],
+      patterns: [
+        /\bbragg(?:'s)?\s+equation\b|\bschottky\s+defect\b|\bfrenkel\s+defect\b|\bsolid\s+state\b/i,
+        /\bellingham\s+diagram\b|\bzone\s+refining\b|\bfroth\s+floatation\b/i,
+        /\bfreundlich\b|\bsurface\s+chemistry\b|\btyndall\s+effect\b/i,
+        /\b(?:bakelite|nylon[\s-]?6|buna[\s-]?s|teflon|polymeri[sz]ation)\b/i,
+        /\b(?:haber(?:'s)?\s+process|contact\s+process|ostwald\s+process|interhalogen|xenon\s+fluoride)\b/i,
+      ],
+    },
+    "10th cbse|science": {
+      labels: ["Periodic Classification of Elements", "Sources of Energy", "Management of Natural Resources", "Electric Motor & Generator"],
+      patterns: [/\bdobereiner\b|\bnewland(?:'s)?\s+octaves\b|\bmendeleev\b/i, /\belectric\s+motor\b|\belectric\s+generator\b|\bfleming(?:'s)?\s+right[\s-]+hand\b/i],
+    },
+    "10th cbse|mathematics": {
+      labels: ["Euclid's Division Lemma", "Cross-Multiplication Method", "Frustum of a Cone", "Ogive", "Geometrical Constructions"],
+      patterns: [/\beuclid(?:'s)?\s+division\s+lemma\b|\bfrustum\s+of\s+a\s+cone\b|\bcross[\s-]+multiplication\s+method\b|\bogive\b/i],
+    },
+  };
+
+  function resolveDeletedCbseTopics(exam, subject) {
+    const ex = String(exam || "").toLowerCase();
+    const sub = String(subject || "").toLowerCase();
+    if (!ex.includes("cbse")) return { labels: [], patterns: [] };
+    const bKey = ex.includes("12th") ? "12th cbse" : ex.includes("10th") ? "10th cbse" : "";
+    if (!bKey) return { labels: [], patterns: [] };
+    for (const [k, data] of Object.entries(DELETED_CBSE_TOPICS)) {
+      const [kb, ks] = k.split("|");
+      if (kb === bKey && (sub.includes(ks) || (ks === "mathematics" && sub.includes("math")))) return data;
+    }
+    return { labels: [], patterns: [] };
+  }
+
+  function formatDeletedTopicsConstraint(exam, subject, appearingYear) {
+    const data = resolveDeletedCbseTopics(exam, subject);
+    if (!data.labels.length) return "";
+    return `- STRICTLY FORBIDDEN DELETED ${exam.toUpperCase()} ${subject.toUpperCase()} TOPICS FOR ${appearingYear} (NEVER ask ANY question on these deleted topics): ${data.labels.join(", ")}.`;
+  }
+
   async function auditBatchBrowser({ apiKey, auditModel, exam, subject, appearingYear, batch }) {
+    const deletedBlock = formatDeletedTopicsConstraint(exam, subject, appearingYear);
     const systemInstruction =
-      "You are a senior CBSE/Board Exam Chief Moderator and Mathematician. Independently re-solve EVERY question from scratch before answering. Respond ONLY with valid JSON.";
-    const prompt = `Re-solve and verify EVERY question below for ${exam} ${subject} (${appearingYear}).
+      "You are a senior CBSE/Board Exam Chief Moderator and Mathematician. Independently re-solve and adversarially check EVERY question before emitting the answer key. Respond ONLY with valid JSON.";
+    const prompt = `Perform a strict zero-error moderation audit on EVERY question below for ${exam} ${subject} (${appearingYear}).
+${deletedBlock}
 
 For EACH question (and its orQuestion if present):
-1. SOLVABILITY CHECK: Verify ALL numerical values, constants, units, and boundary conditions are explicitly present in questionText (and orQuestion.questionText if present). If ANY question references an unseen figure/graph/diagram or lacks data to solve uniquely, rewrite fixedQuestionText (or fixedOrQuestion) to make it 100% self-contained and solvable.
-2. INDEPENDENT RE-SOLVE: Solve from scratch step-by-step. Double-check every +, -, ×, ÷, power, root, fraction, unit conversion, and sign. For Assertion-Reason MCQs, independently check whether Assertion (A) is True/False, whether Reason (R) is True/False, and whether R correctly explains A.
-3. MCQ INTEGRITY: If options is non-empty, ensure all 4 options are distinct, exactly ONE option is mathematically correct, and verifiedCorrectAnswer matches that option verbatim (provide fixedOptions if needed).
-4. OR QUESTION COMPLETION: Whenever orQuestion is non-null (or detectedIssues mentions OR question), re-solve it too and return fixedOrQuestion: {"questionText": "...", "stepByStepSolution": "...", "correctAnswer": "..."} with all three fields complete and non-empty if any field was missing, incomplete, or inaccurate.
+1. WRITE auditorCheck FIRST (private notes — NOT shown in student PDF): Check CBSE ${appearingYear} syllabus (replace deleted topics cleanly within same unit/chapter), solvability & explicit constants/with-without-replacement wording (rewrite broken/typo questions via fixedQuestionText instead of excusing them), and re-solve + BACK-SUBSTITUTE values back into equations.
+2. fixedQuestionText: Clean corrected question text if flawed/ambiguous/deleted-topic, else null.
+3. fixedOptions: 4 distinct mathematically sound MCQ options (check Assertion-Reason truth & explanation), else null.
+4. verifiedSolution: Write ONLY clean CBSE Marking Scheme textbook steps (zero AI chatter — NEVER write "Wait,", "Note:", "Original answer was wrong", or "The original solution was correct").
+5. verifiedCorrectAnswer (WRITTEN LAST — MUST MATCH verifiedSolution's exact result and verbatim MCQ option; cover all (i), (ii) sub-parts; NEVER "See stepByStepSolution").
+6. fixedOrQuestion: Complete verified {questionText, stepByStepSolution, correctAnswer} if orQuestion was incomplete/flawed, else null.
 
 Questions batch:
 ${JSON.stringify(batch)}
@@ -1363,18 +1472,19 @@ Return ONLY valid JSON:
   "results": [
     {
       "number": 1,
+      "auditorCheck": "step-by-step solve + back-substitution & syllabus check",
       "fixedQuestionText": null,
       "fixedOptions": null,
-      "verifiedCorrectAnswer": "exact verified answer or verbatim matching option",
-      "verifiedSolution": "clean verified step-by-step arithmetic & formula solution (2-4 lines)",
+      "verifiedSolution": "clean CBSE textbook Marking Scheme steps (NO meta-chatter)",
+      "verifiedCorrectAnswer": "exact final answer matching verifiedSolution and verbatim MCQ option",
       "fixedOrQuestion": null
     }
   ]
 }
 Rules:
 - Return one entry in results for EVERY question number in the batch.
-- Leave fixedQuestionText / fixedOptions / fixedOrQuestion as null ONLY if the original question, options, and ALL 3 orQuestion fields (questionText, stepByStepSolution, correctAnswer) were already 100% present, solvable, and accurate; otherwise provide the complete corrected object.
-- Use plain Unicode math symbols (×, ÷, √, π, ±, ≤, ≥, ≠, ∈, △, ∠, ², ³, ⁻¹) — NO LaTeX backslashes.`;
+- CRITICAL: If any item includes a non-empty detectedIssues field, you MUST NOT leave the faulty field as null — explicitly fix EVERY listed issue (e.g., for "Duplicate MCQ options", provide 4 strictly unique values in fixedOptions and copy the right one into verifiedCorrectAnswer).
+- Write math in plain Unicode (×, ÷, √, π, ±, ≤, ≥, ≠, ∈, △, ∠, ², ³, ⁻¹) — NO $ or LaTeX backslashes.`;
 
     const { parsed } = await callGeminiWithSearch({
       apiKey,
@@ -1388,11 +1498,87 @@ Rules:
     return parsed?.results || [];
   }
 
+  async function criticVerifyPaperBrowser({ apiKey, model, paper, appearingYear }) {
+    const auditModel = String(model || "").toLowerCase().includes("lite") ? DEFAULT_MODEL : model;
+    const exam = paper.exam || "";
+    const subject = paper.subject || "";
+    const deletedBlock = formatDeletedTopicsConstraint(exam, subject, appearingYear);
+    const flaggedMap = new Map(findIntegrityIssuesBrowser(paper).map((r) => [r.number, r.reasons.join("; ")]));
+    const compact = [];
+    for (const sec of paper?.sections || []) {
+      for (const q of sec?.questions || []) {
+        compact.push({
+          number: q.number,
+          unit: q.unit,
+          chapter: q.chapter,
+          type: q.type,
+          marks: q.marks,
+          flaggedWarnings: flaggedMap.get(q.number) || "",
+          questionText: q.questionText,
+          options: q.options || [],
+          correctAnswer: q.correctAnswer,
+          stepByStepSolution: q.stepByStepSolution,
+          orQuestion: q.orQuestion || null,
+        });
+      }
+    }
+    if (!compact.length) return [];
+    const prompt = `Inspect this complete ${exam} ${subject} (${appearingYear}) sample paper & marking scheme as a strict external critic.
+${deletedBlock}
+
+Check EVERY question for: (A) wrong answer or contradiction between stepByStepSolution and correctAnswer/options or failed back-substitution; (B) unsolvable/missing data/missing replacement rule/deleted CBSE topic/writing typo; (C) AI meta-chatter or missing (i),(ii) sub-part answers.
+
+Complete paper questions:
+${JSON.stringify(compact)}
+
+CRITICAL INSTRUCTION:
+1. First, in "checked", examine EVERY question Q1..QN one-by-one: extract the exact final value at the end of stepByStepSolution into "solFinal", compare against correctAnswer ("ans"), and set "ok": false for ANY mismatch (e.g., solution ends with "= C" while correctAnswer is "2C"), missing sub-part, deleted topic, ambiguity, or bad writing!
+2. Second, in "fixes", output a fix for EVERY question with "ok": false (or "fixes": [] ONLY if all "checked" items have "ok": true).
+
+Return ONLY valid JSON:
+{
+  "checked": [
+    {"n": 1, "solFinal": "final result from solution", "ans": "current correctAnswer", "ok": true}
+  ],
+  "fixes": [
+    {
+      "number": 1,
+      "auditorCheck": "defect and verified fix",
+      "fixedQuestionText": null,
+      "fixedOptions": null,
+      "verifiedSolution": "clean CBSE textbook steps (NO chatter)",
+      "verifiedCorrectAnswer": "exact answer matching verifiedSolution and all sub-parts / verbatim MCQ option",
+      "fixedOrQuestion": null
+    }
+  ]
+}`;
+    const { parsed } = await callGeminiWithSearch({
+      apiKey,
+      model: auditModel,
+      prompt,
+      systemInstruction: "You are an independent adversarial board-exam reviewer ensuring ZERO errors before PDF export. Respond ONLY with JSON.",
+      temperature: 0.0,
+      timeoutMs: 120000,
+      useSearch: false,
+    });
+    const fixes = parsed?.fixes || [];
+    const fixMap = new Map();
+    for (const f of fixes) if (f && f.number !== undefined && f.number !== null) fixMap.set(f.number, f);
+    if (fixMap.size) {
+      applyAuditItemsBrowser(paper, fixMap);
+      enforceMcqConsistency(paper);
+    }
+    return fixes;
+  }
+
   const UNSOLVABLE_FIGURE_RE = /\b(?:shown in (?:the )?(?:figure|diagram|graph)|(?:given|adjacent|following|above|below) (?:figure|diagram|graph)|figure (?:below|above|given)|refer to (?:the )?(?:figure|diagram|graph))\b/i;
   const RAW_LATEX_OR_CTRL_RE = /[\x08\x09\x0c\x0d]|\\[A-Za-z]+|\$/;
+  const CHATTER_RE = /\b(?:wait,|the original (?:solution|answer|question)|original (?:answer|solution|question) .{0,45}(?:incorrect|wrong|correct)|assuming .{0,45}was intended|underdetermined|typo in the|cannot be solved|note:\s*original|see stepbystepsolution|refer to solution|derivation steps shown|given in solution)\b/i;
+  const AMBIGUOUS_PROB_RE = /\b(?:balls|cards|marbles|items)\s+(?:are|is)\s+drawn\b/i;
 
   function findIntegrityIssuesBrowser(paper) {
     const issues = [];
+    const deleted = resolveDeletedCbseTopics(paper?.exam, paper?.subject);
     for (const sec of paper?.sections || []) {
       for (const q of sec?.questions || []) {
         const reasons = [];
@@ -1403,18 +1589,32 @@ Rules:
 
         if (!qText || !ans || !sol) reasons.push("Missing questionText, correctAnswer, or stepByStepSolution");
         if (UNSOLVABLE_FIGURE_RE.test(qText)) reasons.push("References unseen diagram/figure/graph");
+        if (CHATTER_RE.test(qText) || CHATTER_RE.test(ans) || CHATTER_RE.test(sol)) {
+          reasons.push("Contains meta-commentary or placeholder answer instead of clean CBSE textbook text");
+        }
+        if (AMBIGUOUS_PROB_RE.test(qText) && !/\b(?:with replacement|without replacement|simultaneously|one by one without|successively without)\b/i.test(qText)) {
+          reasons.push("Probability draw missing explicit replacement condition");
+        }
+        if (/\(i\)[\s\S]*\(ii\)/i.test(qText) && ans && !/\(i\)|;/i.test(ans)) {
+          reasons.push("Multi-part answer must cover every sub-part (i), (ii), etc.");
+        }
+        if (deleted.patterns.some((re) => re.test(qText))) {
+          reasons.push("References a deleted/rationalised CBSE syllabus topic");
+        }
         if (opts.length) {
           const normOpts = opts.map((o) => String(o).replace(/\s+/g, " ").trim().toLowerCase());
           if (new Set(normOpts).size < opts.length) reasons.push("Duplicate MCQ options");
           if (!opts.includes(ans)) reasons.push("MCQ correctAnswer does not match any option verbatim");
         }
         if (q?.orQuestion?.questionText) {
-          if (UNSOLVABLE_FIGURE_RE.test(String(q.orQuestion.questionText || ""))) {
-            reasons.push("OR question references unseen diagram/figure/graph");
-          }
-          if (!String(q.orQuestion.correctAnswer || "").trim() || !String(q.orQuestion.stepByStepSolution || "").trim()) {
-            reasons.push("OR question missing answer or solution");
-          }
+          const oqT = String(q.orQuestion.questionText || "");
+          const oqA = String(q.orQuestion.correctAnswer || "").trim();
+          const oqS = String(q.orQuestion.stepByStepSolution || "").trim();
+          if (UNSOLVABLE_FIGURE_RE.test(oqT)) reasons.push("OR question references unseen diagram/figure/graph");
+          if (!oqA || !oqS) reasons.push("OR question missing answer or solution");
+          if (CHATTER_RE.test(oqT) || CHATTER_RE.test(oqA) || CHATTER_RE.test(oqS)) reasons.push("OR question contains meta-commentary");
+          if (deleted.patterns.some((re) => re.test(oqT))) reasons.push("OR question references deleted CBSE topic");
+          if ([oqT, oqA, oqS].some((v) => RAW_LATEX_OR_CTRL_RE.test(v))) reasons.push("OR question contains unnormalized LaTeX/control chars");
         }
         for (const val of [qText, ans, sol, ...opts]) {
           if (RAW_LATEX_OR_CTRL_RE.test(String(val))) {
@@ -1475,6 +1675,8 @@ Rules:
       for (const q of sec?.questions || []) {
         compact.push({
           number: q.number,
+          unit: q.unit,
+          chapter: q.chapter,
           type: q.type,
           marks: q.marks,
           questionText: q.questionText,
@@ -1488,36 +1690,55 @@ Rules:
     if (!compact.length) return paper;
 
     const batches = [];
-    for (let i = 0; i < compact.length; i += 17) batches.push(compact.slice(i, i + 17));
+    for (let i = 0; i < compact.length; i += 11) batches.push(compact.slice(i, i + 11));
 
     const verifiedByNum = new Map();
     let batchesOk = 0;
-    await Promise.all(
-      batches.map(async (batch) => {
-        try {
-          const items = await auditBatchBrowser({
-            apiKey,
-            auditModel,
-            exam: paper.exam || "",
-            subject: paper.subject || "",
-            appearingYear,
-            batch,
-          });
-          batchesOk += 1;
-          for (const item of items) {
-            if (item && item.number !== undefined && item.number !== null) {
-              verifiedByNum.set(item.number, item);
+    for (let bIdx = 0; bIdx < batches.length; bIdx += 2) {
+      const slice = batches.slice(bIdx, bIdx + 2);
+      await Promise.all(
+        slice.map(async (batch) => {
+          for (let rTry = 0; rTry < 2; rTry += 1) {
+            try {
+              const items = await auditBatchBrowser({
+                apiKey,
+                auditModel,
+                exam: paper.exam || "",
+                subject: paper.subject || "",
+                appearingYear,
+                batch,
+              });
+              batchesOk += 1;
+              for (const item of items) {
+                if (item && item.number !== undefined && item.number !== null) {
+                  verifiedByNum.set(item.number, item);
+                }
+              }
+              break;
+            } catch (_) {
+              if (rTry === 0) await new Promise((r) => setTimeout(r, 1000));
             }
           }
-        } catch (_) {}
-      })
-    );
+        })
+      );
+    }
 
     let patchedCount = applyAuditItemsBrowser(paper, verifiedByNum);
     enforceMcqConsistency(paper);
 
+    let criticOk = false;
+    for (let cTry = 0; cTry < 2; cTry += 1) {
+      try {
+        const criticFixes = await criticVerifyPaperBrowser({ apiKey, model: auditModel, paper, appearingYear });
+        patchedCount += criticFixes.length;
+        criticOk = true;
+        break;
+      } catch (_) {}
+    }
+
     let remaining = findIntegrityIssuesBrowser(paper);
-    if (remaining.length) {
+    for (let rRound = 0; rRound < 2; rRound += 1) {
+      if (!remaining.length) break;
       const flaggedNums = new Set(remaining.map((r) => r.number));
       const reasonsByNum = new Map(remaining.map((r) => [r.number, r.reasons.join("; ")]));
       const flaggedBatch = [];
@@ -1526,6 +1747,8 @@ Rules:
           if (flaggedNums.has(q.number)) {
             flaggedBatch.push({
               number: q.number,
+              unit: q.unit,
+              chapter: q.chapter,
               type: q.type,
               marks: q.marks,
               detectedIssues: reasonsByNum.get(q.number) || "",
@@ -1554,11 +1777,14 @@ Rules:
         patchedCount += applyAuditItemsBrowser(paper, fixMap);
         enforceMcqConsistency(paper);
         remaining = findIntegrityIssuesBrowser(paper);
-      } catch (_) {}
+      } catch (_) {
+        break;
+      }
     }
 
     paper.auditMeta = {
-      verified: batchesOk === batches.length && remaining.length === 0,
+      verified: batchesOk === batches.length && criticOk && remaining.length === 0,
+      criticVerified: criticOk,
       auditedBatches: batchesOk,
       totalBatches: batches.length,
       patchedCount,
@@ -1632,7 +1858,10 @@ Rules:
         for (const q of sec.questions || []) {
           const mTag = q.marks !== undefined ? `  [${q.marks} Mark${String(q.marks) === "1" ? "" : "s"}]` : "";
           paras.push(docxP(`Q${q.number}. ${q.questionText || ""}${mTag}`, { sizeHalfPts: 22, spaceBefore: 80, spaceAfter: 60 }));
-          (q.options || []).forEach((opt, i) => paras.push(docxP(`    (${String.fromCharCode(65 + i)}) ${opt}`, { sizeHalfPts: 21, spaceAfter: 40 })));
+          (q.options || []).forEach((opt, i) => {
+            const cleanOpt = String(opt || "").replace(/^(?:\(?[A-Da-d][).:\-]\s*)+/, "").trim() || opt;
+            paras.push(docxP(`    (${String.fromCharCode(65 + i)}) ${cleanOpt}`, { sizeHalfPts: 21, spaceAfter: 40 }));
+          });
           if (q.orQuestion?.questionText) {
             paras.push(docxP("OR", { bold: true, align: "center", sizeHalfPts: 20, spaceBefore: 40, spaceAfter: 40 }));
             paras.push(docxP(`    ${q.orQuestion.questionText}${mTag}`, { sizeHalfPts: 22, spaceAfter: 80 }));
@@ -1699,9 +1928,20 @@ Rules:
     ]);
   }
 
+  async function generateSinglePaperBrowser(payload) {
+    const res = await generateMultiplePapersBrowser({ ...payload, paperCount: 1 });
+    return {
+      paper: (res.papers || [])[0],
+      syllabus: res.syllabus,
+      grounding: res.grounding,
+      model: res.model,
+    };
+  }
+
   window.EXAMPOINT_BROWSER_CLIENT = {
     fetchSyllabusBrowser,
     analyzePyqsBrowser,
+    generateSinglePaperBrowser,
     generateMultiplePapersBrowser,
     verifyPapersBundleBrowser,
     findIntegrityIssuesBrowser,

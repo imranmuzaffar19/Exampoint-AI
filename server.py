@@ -17,6 +17,7 @@ from pathlib import Path
 import re
 import ssl
 import sys
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -358,6 +359,23 @@ def extract_grounding_sources(response_json: dict) -> dict:
     }
 
 
+_PACE_LOCK = threading.Lock()
+_LAST_DISPATCH_TS = 0.0
+_ADAPTIVE_GAP = 2.2
+_MODEL_COOLDOWN: dict[str, float] = {}
+
+
+def _pace_gemini_dispatch() -> None:
+    """Space outgoing Gemini API calls smoothly; slows slightly after 429 to stay inside 15 RPM."""
+    global _LAST_DISPATCH_TS
+    with _PACE_LOCK:
+        now = time.monotonic()
+        wait_s = (_LAST_DISPATCH_TS + _ADAPTIVE_GAP) - now
+        if wait_s > 0:
+            time.sleep(wait_s)
+        _LAST_DISPATCH_TS = time.monotonic()
+
+
 def _post_generate_content(
     api_key: str,
     model: str,
@@ -368,6 +386,7 @@ def _post_generate_content(
     timeout: int,
 ) -> dict:
     """Execute a single Gemini generateContent HTTP request."""
+    _pace_gemini_dispatch()
     safe_model = validate_model_name(model)
     endpoint = (
         f"https://generativelanguage.googleapis.com/v1beta/models/"
@@ -441,6 +460,15 @@ def call_gemini_with_search(
 
     last_error = None
     for idx, (cand_model, cand_search, cand_timeout) in enumerate(attempts):
+        with _PACE_LOCK:
+            cooled_until = _MODEL_COOLDOWN.get(cand_model, 0.0)
+        has_alt = any(
+            m != cand_model and time.monotonic() >= _MODEL_COOLDOWN.get(m, 0.0)
+            for (m, _, _) in attempts[idx + 1 :]
+        )
+        if time.monotonic() < cooled_until and has_alt:
+            continue
+
         for rate_try in range(2):
             try:
                 response_json = _post_generate_content(
@@ -464,11 +492,26 @@ def call_gemini_with_search(
                 if "API_KEY_INVALID" in last_error or "HTTP 401" in last_error:
                     raise
                 is_rate_limit = "HTTP 429" in last_error or "RESOURCE_EXHAUSTED" in last_error
-                if is_rate_limit and not cand_search and rate_try == 0:
+                is_transient = "HTTP 503" in last_error or "UNAVAILABLE" in last_error or "high demand" in last_error.lower() or "timed out" in last_error.lower()
+                is_daily_exhausted = is_rate_limit and any(
+                    tok in last_error.lower() for tok in ("perday", "per_day", "requests per day", "limit: 0")
+                )
+                if is_daily_exhausted:
+                    with _PACE_LOCK:
+                        _MODEL_COOLDOWN[cand_model] = time.monotonic() + 600.0
+                    break
+                if is_rate_limit:
+                    global _ADAPTIVE_GAP
+                    with _PACE_LOCK:
+                        _ADAPTIVE_GAP = 4.2
+                if (is_rate_limit or is_transient) and not cand_search and rate_try == 0:
                     m_delay = re.search(r"retry in (\d+(?:\.\d+)?)s", last_error, re.IGNORECASE)
-                    wait_s = min(float(m_delay.group(1)) + 1.5, 28.0) if m_delay else 12.0
+                    wait_s = min(float(m_delay.group(1)) + 1.5, 22.0) if (is_rate_limit and m_delay) else (12.0 if is_rate_limit else 4.5)
                     time.sleep(wait_s)
                     continue
+                if is_rate_limit and not cand_search:
+                    with _PACE_LOCK:
+                        _MODEL_COOLDOWN[cand_model] = time.monotonic() + 180.0
                 break
         if response_json is not None:
             break
@@ -824,6 +867,101 @@ def resolve_official_cbse_weightage(exam: str, subject: str) -> list[dict]:
     return []
 
 
+DELETED_CBSE_TOPICS = {
+    ("12th cbse", "physics"): {
+        "labels": [
+            "Cyclotron", "Van de Graaff generator", "Potentiometer", "Metre bridge",
+            "Carbon resistor colour code", "Earth's magnetism (angle of dip/declination)",
+            "Davisson-Germer experiment", "Radioactivity / α-β-γ decay law / half-life / mean life",
+            "Transistors (amplifier/oscillator/switch)", "Zener diode as voltage regulator", "Logic gates",
+        ],
+        "patterns": [
+            r"\bcyclotron\b", r"\bvan de graaff\b", r"\bpotentiometer\b",
+            r"\bmet(?:re|er)\s+bridge\b", r"\bdavisson[\s\-]+germer\b",
+            r"\b(?:alpha|beta|gamma)\s+decay\b|\bhalf[\s\-]+life\b|\bdecay\s+constant\b|\bradioactive\s+decay\s+law\b",
+            r"\b(?:angle\s+of\s+dip|magnetic\s+declination|earth(?:'s)?\s+magnetism)\b",
+            r"\bzener\s+diode\b|\bvoltage\s+regulator\b|\btransistor\b|\blogic\s+gates?\b|\b(?:and|or|nand|nor|not)\s+gate\b",
+        ],
+    },
+    ("12th cbse", "mathematics"): {
+        "labels": [
+            "Equations of Planes / angle between planes / distance of point from plane",
+            "Rolle's Theorem & Lagrange's Mean Value Theorem",
+            "Tangents and Normals", "Approximations using differentials",
+            "Binary Operations", "Elementary row/column transformations for matrix inverse",
+            "Scalar Triple Product", "Bernoulli Trials & Binomial Distribution",
+        ],
+        "patterns": [
+            r"\b(?:equation\s+of\s+(?:a|the|two)\s+planes?|normal\s+vector\s+of\s+plane|angle\s+between\s+(?:two\s+)?planes?|coplanarity\s+of\s+(?:two\s+)?lines|distance\s+of\s+a\s+point\s+from\s+a\s+plane)\b",
+            r"\brolle(?:'s)?\s+theorem\b|\blagrange(?:'s)?\s+mean\s+value\b|\bmean\s+value\s+theorem\b",
+            r"\bequation\s+of\s+(?:the\s+)?tangent\b|\bequation\s+of\s+(?:the\s+)?normal\b|\btangents?\s+and\s+normals?\b",
+            r"\bbinary\s+operation\b",
+            r"\belementary\s+(?:row|column)\s+(?:transformation|operation)s?\b",
+            r"\bbernoulli\s+trials\b|\bbinomial\s+distribution\b",
+            r"\bscalar\s+triple\s+product\b",
+        ],
+    },
+    ("12th cbse", "chemistry"): {
+        "labels": [
+            "Solid State", "Surface Chemistry", "Metallurgy / Extraction of Metals",
+            "p-Block Elements (Groups 15-18)", "Polymers", "Chemistry in Everyday Life",
+        ],
+        "patterns": [
+            r"\bbragg(?:'s)?\s+equation\b|\bschottky\s+defect\b|\bfrenkel\s+defect\b|\bsolid\s+state\b",
+            r"\bellingham\s+diagram\b|\bzone\s+refining\b|\bfroth\s+floatation\b",
+            r"\bfreundlich\b|\bsurface\s+chemistry\b|\btyndall\s+effect\b",
+            r"\b(?:bakelite|nylon[\s\-]?6|buna[\s\-]?s|teflon|polymeri[sz]ation)\b",
+            r"\b(?:haber(?:'s)?\s+process|contact\s+process|ostwald\s+process|interhalogen|xenon\s+fluoride)\b",
+        ],
+    },
+    ("10th cbse", "science"): {
+        "labels": [
+            "Periodic Classification of Elements", "Sources of Energy",
+            "Management of Natural Resources", "Electric Motor & Electric Generator (EMI)",
+        ],
+        "patterns": [
+            r"\bdobereiner\b|\bnewland(?:'s)?\s+octaves\b|\bmendeleev\b",
+            r"\belectric\s+motor\b|\belectric\s+generator\b|\bfleming(?:'s)?\s+right[\s\-]+hand\b",
+        ],
+    },
+    ("10th cbse", "mathematics"): {
+        "labels": [
+            "Euclid's Division Lemma", "Cross-Multiplication Method",
+            "Frustum of a Cone", "Ogive / Cumulative Frequency Graph", "Geometrical Constructions",
+        ],
+        "patterns": [
+            r"\beuclid(?:'s)?\s+division\s+lemma\b|\bfrustum\s+of\s+a\s+cone\b|\bcross[\s\-]+multiplication\s+method\b|\bogive\b",
+        ],
+    },
+}
+
+
+def resolve_deleted_cbse_topics(exam: str, subject: str) -> dict:
+    ex = str(exam or "").lower()
+    sub = str(subject or "").lower()
+    if "cbse" not in ex:
+        return {"labels": [], "patterns": []}
+    board_key = "12th cbse" if "12th" in ex else "10th cbse" if "10th" in ex else ""
+    if not board_key:
+        return {"labels": [], "patterns": []}
+    for (b_key, s_key), data in DELETED_CBSE_TOPICS.items():
+        if b_key == board_key and (s_key in sub or (s_key == "mathematics" and "math" in sub)):
+            return data
+    return {"labels": [], "patterns": []}
+
+
+def format_deleted_topics_constraint(exam: str, subject: str, appearing_year: str) -> str:
+    data = resolve_deleted_cbse_topics(exam, subject)
+    if not data["labels"]:
+        return ""
+    return (
+        f"- STRICTLY FORBIDDEN DELETED {exam.upper()} {subject.upper()} TOPICS FOR {appearing_year} "
+        f"(NEVER ask ANY question on these rationalised/deleted chapters/topics): "
+        + ", ".join(data["labels"])
+        + "."
+    )
+
+
 def build_question_slot_schedule(weightage_table: list[dict], subject: str = "") -> list[str]:
     """Build exact Q-number -> unit slot lines when allocations sum to a complete board paper."""
     if not weightage_table or not all(u.get("allocation") for u in weightage_table):
@@ -1069,6 +1207,7 @@ def build_paper_prompt(
         else f"- Ground in the highest-weightage chapters from authentic {exam} papers of the last {years} years ({start_year}–2026) within the {appearing_year} syllabus."
     )
     syllabus_block = format_syllabus_constraints(active_syllabus, appearing_year)
+    deleted_topics_block = format_deleted_topics_constraint(exam, subject, appearing_year)
 
     title_prefix = (
         f"{set_label}: {focus_title} — {exam} ({subject}, {appearing_year})"
@@ -1078,6 +1217,13 @@ def build_paper_prompt(
 
     blueprint_guide = board_bp["sectionsGuide"] if is_board_standard else (
         f"Organize {question_count} questions into official-style sections matching {exam} ({mcq_mode_label})."
+    )
+    avoid_questions = [str(x).strip() for x in (payload.get("avoidQuestions") or []) if str(x).strip()][:25]
+    avoid_block = (
+        "- ORIGINALITY RULE — DO NOT REPEAT ANY OF THESE QUESTIONS FROM PREVIOUS SETS IN THIS SERIES:\n  * "
+        + "\n  * ".join(avoid_questions)
+        if avoid_questions
+        else ""
     )
 
     prompt = f"""Generate an authentic, official board-standard sample question paper + separate official marking scheme grounded in authentic PYQs from the last {years} years ({start_year}–2026):
@@ -1094,8 +1240,10 @@ def build_paper_prompt(
 - Section & Question Structure: {blueprint_guide}
 - Question Type Mix Rule: {mcq_mode_label}
 {weightage_block}
+{deleted_topics_block}
 {syllabus_block}
 {context_line}
+{avoid_block}
 {f"CRITICAL CORRECTION FROM PREVIOUS ATTEMPT: {correction_note}" if correction_note else ""}
 
 Return ONLY a single valid JSON object with this exact schema:
@@ -1146,13 +1294,13 @@ STRICT RULES (DO NOT VIOLATE):
 1. Number questions sequentially from 1 to {question_count}. Total questions across all sections MUST equal EXACTLY {question_count}.
 2. Match the official board section structure, marks per question (so total marks across compulsory questions = {board_bp["maxMarks"]}), and standard rigor.
 3. For subjective questions (Very Short Answer, Short Answer, Case Study, Long Answer, Numerical), set `"options": []`.
-4. Include internal choice (`"orQuestion": {{"questionText": "...", "stepByStepSolution": "...", "correctAnswer": "..."}}` with ALL 3 non-empty fields) in Long Answer (Section D/E) and select Short Answer questions exactly where the board provides OR choices; otherwise set `"orQuestion": null`.
+4. Include internal choice (`"orQuestion": {{"questionText": "...", "stepByStepSolution": "...", "correctAnswer": "..."}}` with ALL 3 non-empty fields) in Long Answer (Section D/E) and select Short Answer questions — NEVER put `(OR)` inline inside `questionText`; otherwise set `"orQuestion": null`.
 5. Count of MCQ / Assertion-Reason questions with non-empty `"options"` MUST BE <= {max_mcqs}.
-6. SOLVABILITY & ARITHMETIC ACCURACY (CRITICAL): Design numbers backward from clean exact results so every calculation works cleanly. Every required constant, value, and condition MUST appear in `questionText`. NEVER reference unseen diagrams ("shown in figure below" without full coordinates/values). Double-check every `+`, `-`, `×`, `÷`, power, root, and unit conversion. For every MCQ, `correctAnswer` MUST match ONE of the 4 `options` verbatim and all 4 options must be distinct.
-7. ONLY include topics present in the {appearing_year} syllabus; NEVER ask deleted/excluded topics.
-8. Keep each `stepByStepSolution` concise and mathematically complete (2-4 lines with mark-breakup like [1] + [1]) so all {question_count} questions fit cleanly without truncation.
-9. Write math in plain readable Unicode (`×`, `÷`, `√`, `π`, `Δ`, `θ`, `Ω`, `→`, `≤`, `≥`, `±`, `²`, `³`, `⁻¹`) — do NOT use raw `$...$` or LaTeX backslash commands.
-10. CHAPTER MARKS ALLOCATION: Distribute compulsory question marks across units/chapters so the sum of marks per unit strictly matches the Official CBSE Unit/Chapter Marks Weightage table above (and total marks across all compulsory questions = {board_bp["maxMarks"]}).
+6. SOLVABILITY & ARITHMETIC ACCURACY (CRITICAL): Design numbers backward from clean exact results so every calculation works cleanly. Every required constant, value, condition, and replacement rule ("with replacement" or "without replacement" for probability draws) MUST appear in `questionText`. NEVER reference unseen diagrams ("shown in figure below" without full coordinates/values). Double-check every `+`, `-`, `×`, `÷`, power, root, derivative/integral, matrix/system back-substitution, and unit conversion. For every MCQ, `correctAnswer` MUST match ONE of the 4 `options` verbatim and all 4 options must be distinct.
+7. ONLY include topics present in the {appearing_year} syllabus; NEVER ask deleted/excluded topics (including ALL topics listed in the Strictly Forbidden Deleted Topics block above).
+8. Write clean NCERT/CBSE textbook Marking Scheme text in `stepByStepSolution` (2-4 lines with mark-breakup like [1] + [1]) — NEVER write self-talk/notes to yourself. For multi-part / Case Study questions with `(i)`, `(ii)`, etc., `correctAnswer` MUST state EVERY sub-part's answer `(i) ...; (ii) ...` (NEVER write placeholders like `"See stepByStepSolution"` or `"Derivation steps shown"` — state the final derived equation/expression!).
+9. Write math in plain readable Unicode (`×`, `÷`, `√`, `π`, `Δ`, `θ`, `Ω`, `→`, `≤`, `≥`, `±`, `²`, `³`, `⁻¹`) — do NOT use raw `$...$` or LaTeX backslash commands, and do NOT put `(A)`/`A.` prefixes inside `options` strings if plain option text is sufficient.
+10. CHAPTER MARKS ALLOCATION: Distribute compulsory question marks strictly according to the Official CBSE Unit/Chapter Marks Weightage table above (and total marks across all compulsory questions = {board_bp["maxMarks"]}).
 """
     return system_instruction, prompt
 
@@ -1209,18 +1357,28 @@ def _audit_question_batch(
     appearing_year: str,
     batch: list[dict],
 ) -> list[dict]:
-    """Independently re-solve a small batch of 8 questions at T=0 and return verified answers."""
+    """Independently re-solve a batch of questions at T=0 with internal scratchpad + back-substitution."""
+    deleted_block = format_deleted_topics_constraint(exam, subject, appearing_year)
     sys_inst = (
         "You are a senior CBSE/Board Exam Chief Moderator and Mathematician. "
-        "Independently re-solve EVERY question from scratch before answering. Respond ONLY with valid JSON."
+        "Independently re-solve and adversarially check EVERY question before emitting the answer key. Respond ONLY with valid JSON."
     )
-    prompt = f"""Re-solve and verify EVERY question below for {exam} {subject} ({appearing_year}).
+    prompt = f"""Perform a strict zero-error moderation audit on EVERY question below for {exam} {subject} ({appearing_year}).
+{deleted_block}
 
 For EACH question (and its `orQuestion` if present):
-1. SOLVABILITY CHECK: Verify ALL numerical values, constants, units, and boundary conditions are explicitly present in `questionText` (and `orQuestion.questionText` if present). If ANY question references an unseen figure/graph/diagram or lacks data to solve uniquely, rewrite `fixedQuestionText` (or `fixedOrQuestion`) to make it 100% self-contained and solvable.
-2. INDEPENDENT RE-SOLVE: Solve from scratch step-by-step. Double-check every `+`, `-`, `×`, `÷`, power, root, fraction, unit conversion, and sign. For Assertion-Reason MCQs, independently check whether Assertion (A) is True/False, whether Reason (R) is True/False, and whether R correctly explains A.
-3. MCQ INTEGRITY: If `options` is non-empty, ensure all 4 options are distinct, exactly ONE option is mathematically correct, and `verifiedCorrectAnswer` matches that option verbatim (provide `fixedOptions` if any distractor was wrong/duplicate or the true answer was missing).
-4. OR QUESTION COMPLETION: Whenever `orQuestion` is non-null (or `detectedIssues` mentions OR question), re-solve it too and return `fixedOrQuestion: {{"questionText": "...", "stepByStepSolution": "...", "correctAnswer": "..."}}` with all three fields complete and non-empty if any field was missing, incomplete, or inaccurate.
+1. WRITE `auditorCheck` FIRST (private verification notes — NOT shown in student PDF):
+   - Check CBSE {appearing_year} syllabus compliance (if it asks a deleted topic like Cyclotron, Potentiometer, Metre Bridge, Planes, Rolle's/MVT, Tangents & Normals, Binomial Distribution, Solid State, etc., mark it FLAWED and replace it cleanly inside the SAME `unit` & `chapter`!).
+   - Check solvability & clarity: Are ALL numerical constants, conditions, "with/without replacement" rules, and data explicitly stated? Is there ANY typo/underdetermined equation (like `[x+y, 2] = [5, 2]` instead of `[x+y, y] = [5, 2]`) or grammatical error? If flawed, fix the question completely via `fixedQuestionText` — NEVER excuse a broken question inside the solution!
+   - Re-solve independently from scratch AND BACK-SUBSTITUTE / CROSS-CHECK your answer (plug `(x, y, z)` back into all 3 equations, differentiate antiderivatives, verify sign conventions and units).
+2. `fixedQuestionText`: Clean corrected question text if flawed/ambiguous/deleted-topic/grammatically broken, else `null`.
+3. `fixedOptions`: For MCQs, 4 distinct mathematically sound options (for Assertion-Reason, check Assertion truth, Reason truth, and explanation validity cleanly), else `null`.
+4. `verifiedSolution`: Write ONLY crisp CBSE Marking Scheme textbook steps (zero meta-chatter! NEVER write "Wait,", "Note:", "Original answer was wrong", "assuming typo", or "The original solution was correct"). Cover every `(i)`, `(ii)`, `(iii)` sub-part clearly.
+5. `verifiedCorrectAnswer` (WRITTEN LAST — MUST MATCH `verifiedSolution`'s EXACT FINAL RESULT):
+   - Never contradict `verifiedSolution`!
+   - For MCQs, MUST copy the exact string from `fixedOptions` (or original `options`).
+   - For multi-part / Case Studies with `(i), (ii)...`, list EVERY sub-part's final answer `(i) ...; (ii) ...` (NEVER write `"See stepByStepSolution"`).
+6. `fixedOrQuestion`: If `orQuestion` exists, audit it with the exact same rigor (syllabus, solvability, back-substitution, clean textbook steps, consistent answer) and return `{{"questionText": "...", "stepByStepSolution": "...", "correctAnswer": "..."}}` with all 3 fields non-empty whenever any field is missing, flawed, or imprecise; else `null`.
 
 Questions batch:
 {json.dumps(batch, ensure_ascii=False)}
@@ -1230,18 +1388,19 @@ Return ONLY valid JSON:
   "results": [
     {{
       "number": 1,
+      "auditorCheck": "scratchpad: solved step-by-step + back-substitution/syllabus check",
       "fixedQuestionText": null,
       "fixedOptions": null,
-      "verifiedCorrectAnswer": "exact verified answer or verbatim matching option",
-      "verifiedSolution": "clean verified step-by-step arithmetic & formula solution (2-4 lines)",
+      "verifiedSolution": "clean CBSE textbook Marking Scheme steps (NO meta-chatter)",
+      "verifiedCorrectAnswer": "exact final answer matching verifiedSolution and verbatim MCQ option",
       "fixedOrQuestion": null
     }}
   ]
 }}
 Rules:
 - Return one entry in `results` for EVERY question number in the batch.
-- Leave `fixedQuestionText` / `fixedOptions` / `fixedOrQuestion` as `null` ONLY if the original question, options, and ALL 3 `orQuestion` fields (`questionText`, `stepByStepSolution`, `correctAnswer`) were already 100% present, solvable, and accurate; otherwise provide the complete corrected object.
-- Use plain Unicode math symbols (×, ÷, √, π, ±, ≤, ≥, ≠, ∈, △, ∠, ², ³, ⁻¹) — NO LaTeX backslashes."""
+- CRITICAL: If any item includes a non-empty `detectedIssues` field, you MUST NOT leave the faulty field as `null` — explicitly fix EVERY listed issue (e.g., for "Duplicate MCQ options", provide 4 strictly unique values in `fixedOptions` and copy the right one into `verifiedCorrectAnswer`; for deleted syllabus/missing replacement/sub-part, rewrite completely).
+- Write all math in crisp plain Unicode (×, ÷, √, π, ±, ≤, ≥, ≠, ∈, △, ∠, ², ³, ⁻¹) — NO `$` or LaTeX backslashes."""
 
     res, _ = call_gemini_with_search(
         api_key=api_key,
@@ -1255,16 +1414,109 @@ Rules:
     return res.get("results") or []
 
 
+def critic_verify_paper(api_key: str, model: str, paper: dict, appearing_year: str) -> tuple[dict, list[dict]]:
+    """Final whole-paper adversarial critic pass inspecting Q+Options+Ans+Sol together before export."""
+    audit_model = DEFAULT_MODEL if "lite" in str(model).lower() else model
+    exam = str(paper.get("exam") or "")
+    subject = str(paper.get("subject") or "")
+    deleted_block = format_deleted_topics_constraint(exam, subject, appearing_year)
+    flagged = {r["number"]: "; ".join(r["reasons"]) for r in find_integrity_issues(paper)}
+    compact = []
+    for sec in paper.get("sections") or []:
+        for q in sec.get("questions") or []:
+            compact.append(
+                {
+                    "number": q.get("number"),
+                    "unit": q.get("unit"),
+                    "chapter": q.get("chapter"),
+                    "type": q.get("type"),
+                    "marks": q.get("marks"),
+                    "flaggedWarnings": flagged.get(q.get("number"), ""),
+                    "questionText": q.get("questionText"),
+                    "options": q.get("options") or [],
+                    "correctAnswer": q.get("correctAnswer"),
+                    "stepByStepSolution": q.get("stepByStepSolution"),
+                    "orQuestion": q.get("orQuestion"),
+                }
+            )
+    if not compact:
+        return paper, []
+
+    sys_inst = (
+        "You are an independent adversarial board-exam reviewer checking a finished sample paper PDF for ZERO defects. "
+        "Catch EVERY mistake in questions, calculations, answer keys, writing/grammar, ambiguity, or deleted CBSE syllabus topics. Respond ONLY with JSON."
+    )
+    prompt = f"""Inspect this complete {exam} {subject} ({appearing_year}) sample paper & marking scheme as a strict external critic.
+{deleted_block}
+
+Find ANY remaining defect in ANY question or OR-question:
+A) WRONG ANSWER / CONTRADICTION: Does `correctAnswer` contradict `stepByStepSolution` or MCQ `options`? Does plugging `(x, y, z)` / values / derivatives back into the question FAIL? Is an Assertion-Reason answer wrong?
+B) BROKEN / UNSOLVABLE / AMBIGUOUS QUESTION: Missing constants/values? Underdetermined equation? Probability draw missing "with/without replacement"? Unseen diagram reference? Deleted CBSE syllabus topic? Any grammar/writing typo? (If flawed or deleted topic, replace `fixedQuestionText` cleanly inside the SAME `unit` and `chapter`!)
+C) INCOMPLETE OR UNPROFESSIONAL WRITING: Does `stepByStepSolution` contain AI meta-notes ("Wait", "Note:", "Original answer...", "The original solution was correct")? Is `correctAnswer` `"See stepByStepSolution"` or missing `(i)`/`(ii)` sub-part answers? Clean it completely!
+
+Complete paper questions:
+{json.dumps(compact, ensure_ascii=False)}
+
+CRITICAL INSTRUCTION:
+1. First, in `"checked"`, examine EVERY question Q1..QN one-by-one in order: extract the exact final value/option stated at the end of `stepByStepSolution` into `"solFinal"`, compare it against `correctAnswer` (`"ans"`), and mark `"ok": false` if there is ANY mismatch (e.g., solution ends with `= C` while `correctAnswer` is `'2C'`), missing sub-part, deleted topic, ambiguity, or bad writing!
+2. Second, in `"fixes"`, output a complete corrected object for EVERY question where `"ok": false` (or `"fixes": []` ONLY if ALL questions in `"checked"` have `"ok": true`).
+
+Return ONLY valid JSON:
+{{
+  "checked": [
+    {{"n": 1, "solFinal": "final result from solution", "ans": "current correctAnswer", "ok": true}}
+  ],
+  "fixes": [
+    {{
+      "number": 1,
+      "auditorCheck": "exact defect found and verified correction",
+      "fixedQuestionText": "only if questionText needed fixing, else null",
+      "fixedOptions": ["..."] or null,
+      "verifiedSolution": "clean CBSE textbook solution (NO meta-chatter)",
+      "verifiedCorrectAnswer": "exact final answer matching verifiedSolution and all sub-parts / verbatim MCQ option",
+      "fixedOrQuestion": null
+    }}
+  ]
+}}"""
+
+    res, _ = call_gemini_with_search(
+        api_key=api_key,
+        model=audit_model,
+        prompt=prompt,
+        system_instruction=sys_inst,
+        temperature=0.0,
+        timeout=120,
+        use_search=False,
+    )
+    fixes = res.get("fixes") or []
+    fix_map = {it["number"]: it for it in fixes if isinstance(it, dict) and it.get("number") is not None}
+    if fix_map:
+        _apply_audit_items(paper, fix_map)
+        paper = enforce_mcq_consistency(paper)
+    return paper, fixes
+
+
 UNSOLVABLE_FIGURE_RE = re.compile(
     r"\b(?:shown in (?:the )?(?:figure|diagram|graph)|(?:given|adjacent|following|above|below) (?:figure|diagram|graph)|figure (?:below|above|given)|refer to (?:the )?(?:figure|diagram|graph))\b",
     re.IGNORECASE,
 )
 RAW_LATEX_OR_CTRL_RE = re.compile(r"[\x08\x09\x0c\x0d]|\\[A-Za-z]+|\$")
+CHATTER_RE = re.compile(
+    r"\b(?:wait,|the original (?:solution|answer|question)|original (?:answer|solution|question) .{0,45}(?:incorrect|wrong|correct)|assuming .{0,45}was intended|underdetermined|typo in the|cannot be solved|note:\s*original|see stepbystepsolution|refer to solution|derivation steps shown|given in solution)\b",
+    re.IGNORECASE,
+)
+AMBIGUOUS_PROB_RE = re.compile(
+    r"\b(?:balls|cards|marbles|items)\s+(?:are|is)\s+drawn\b",
+    re.IGNORECASE,
+)
 
 
 def find_integrity_issues(paper: dict) -> list[dict]:
-    """Deterministically detect unsolvable, malformed, symbolic, or MCQ-mismatched questions."""
+    """Deterministically detect unsolvable, deleted-topic, chatter, incomplete, or MCQ-mismatched questions."""
     issues: list[dict] = []
+    deleted_data = resolve_deleted_cbse_topics(paper.get("exam") or "", paper.get("subject") or "")
+    deleted_res = [re.compile(p, re.IGNORECASE) for p in deleted_data.get("patterns") or []]
+
     for sec in paper.get("sections") or []:
         for q in sec.get("questions") or []:
             num = q.get("number")
@@ -1278,6 +1530,22 @@ def find_integrity_issues(paper: dict) -> list[dict]:
                 q_reasons.append("Missing questionText, correctAnswer, or stepByStepSolution")
             if UNSOLVABLE_FIGURE_RE.search(q_text):
                 q_reasons.append("References unseen diagram/figure/graph")
+            if CHATTER_RE.search(q_text) or CHATTER_RE.search(ans) or CHATTER_RE.search(sol):
+                q_reasons.append("Contains meta-commentary or placeholder answer instead of clean CBSE textbook text")
+            if AMBIGUOUS_PROB_RE.search(q_text) and not re.search(
+                r"\b(?:with replacement|without replacement|simultaneously|one by one without|successively without)\b",
+                q_text,
+                re.IGNORECASE,
+            ):
+                q_reasons.append("Probability draw missing explicit 'with replacement' or 'without replacement' condition")
+            if re.search(r"\(i\).*\(ii\)", q_text, re.DOTALL | re.IGNORECASE) and ans:
+                if not re.search(r"\(i\)|;", ans, re.IGNORECASE):
+                    q_reasons.append("Multi-part answer must cover every sub-part (i), (ii), etc.")
+            for dre in deleted_res:
+                if dre.search(q_text):
+                    q_reasons.append("References a deleted/rationalised CBSE syllabus topic")
+                    break
+
             if opts:
                 norm_opts = [re.sub(r"\s+", " ", str(o)).strip().lower() for o in opts]
                 if len(set(norm_opts)) < len(opts):
@@ -1286,10 +1554,23 @@ def find_integrity_issues(paper: dict) -> list[dict]:
                     q_reasons.append("MCQ correctAnswer does not match any option verbatim")
             or_q = q.get("orQuestion")
             if isinstance(or_q, dict) and or_q.get("questionText"):
-                if UNSOLVABLE_FIGURE_RE.search(str(or_q.get("questionText") or "")):
+                oq_text = str(or_q.get("questionText") or "")
+                oq_ans = str(or_q.get("correctAnswer") or "").strip()
+                oq_sol = str(or_q.get("stepByStepSolution") or "").strip()
+                if UNSOLVABLE_FIGURE_RE.search(oq_text):
                     q_reasons.append("OR question references unseen diagram/figure/graph")
-                if not str(or_q.get("correctAnswer") or "").strip() or not str(or_q.get("stepByStepSolution") or "").strip():
+                if not oq_ans or not oq_sol:
                     q_reasons.append("OR question missing answer or solution")
+                if CHATTER_RE.search(oq_text) or CHATTER_RE.search(oq_ans) or CHATTER_RE.search(oq_sol):
+                    q_reasons.append("OR question contains meta-commentary or placeholder")
+                for dre in deleted_res:
+                    if dre.search(oq_text):
+                        q_reasons.append("OR question references a deleted/rationalised CBSE syllabus topic")
+                        break
+                for ofv in (oq_text, oq_ans, oq_sol):
+                    if RAW_LATEX_OR_CTRL_RE.search(ofv):
+                        q_reasons.append("OR question contains unnormalized LaTeX or control characters")
+                        break
 
             for field_val in [q_text, ans, sol] + list(opts):
                 if RAW_LATEX_OR_CTRL_RE.search(str(field_val)):
@@ -1348,6 +1629,8 @@ def audit_and_repair_paper(api_key: str, model: str, paper: dict, appearing_year
             compact_questions.append(
                 {
                     "number": q.get("number"),
+                    "unit": q.get("unit"),
+                    "chapter": q.get("chapter"),
                     "type": q.get("type"),
                     "marks": q.get("marks"),
                     "questionText": q.get("questionText"),
@@ -1361,23 +1644,29 @@ def audit_and_repair_paper(api_key: str, model: str, paper: dict, appearing_year
     if not compact_questions:
         return paper
 
-    batches = [compact_questions[i : i + 17] for i in range(0, len(compact_questions), 17)]
+    batches = [compact_questions[i : i + 11] for i in range(0, len(compact_questions), 11)]
     verified_by_num: dict = {}
     batches_ok = 0
 
+    def _audit_with_retry(b: list[dict]) -> list[dict]:
+        for r_try in range(2):
+            try:
+                return _audit_question_batch(
+                    api_key,
+                    audit_model,
+                    paper.get("exam") or "",
+                    paper.get("subject") or "",
+                    appearing_year,
+                    b,
+                )
+            except Exception:
+                if r_try == 1:
+                    raise
+                time.sleep(1.0)
+        return []
+
     with ThreadPoolExecutor(max_workers=min(2, len(batches))) as pool:
-        futs = [
-            pool.submit(
-                _audit_question_batch,
-                api_key,
-                audit_model,
-                paper.get("exam") or "",
-                paper.get("subject") or "",
-                appearing_year,
-                b,
-            )
-            for b in batches
-        ]
+        futs = [pool.submit(_audit_with_retry, b) for b in batches]
         for fut in as_completed(futs):
             try:
                 items = fut.result()
@@ -1391,9 +1680,22 @@ def audit_and_repair_paper(api_key: str, model: str, paper: dict, appearing_year
     patched_count = _apply_audit_items(paper, verified_by_num)
     paper = enforce_mcq_consistency(paper)
 
-    # Targeted second pass ONLY for any question still flagged by deterministic integrity checks
+    # Final adversarial whole-paper critic pass with 1 retry on transient failure
+    critic_ok = False
+    for _ in range(2):
+        try:
+            paper, critic_fixes = critic_verify_paper(api_key, audit_model, paper, appearing_year)
+            patched_count += len(critic_fixes)
+            critic_ok = True
+            break
+        except Exception:
+            pass
+
+    # Targeted final repair loop (up to 2 rounds) ONLY for any question still flagged deterministically
     remaining = find_integrity_issues(paper)
-    if remaining:
+    for _ in range(2):
+        if not remaining:
+            break
         flagged_nums = {r["number"] for r in remaining}
         reasons_by_num = {r["number"]: "; ".join(r["reasons"]) for r in remaining}
         flagged_batch = []
@@ -1403,6 +1705,8 @@ def audit_and_repair_paper(api_key: str, model: str, paper: dict, appearing_year
                     flagged_batch.append(
                         {
                             "number": q.get("number"),
+                            "unit": q.get("unit"),
+                            "chapter": q.get("chapter"),
                             "type": q.get("type"),
                             "marks": q.get("marks"),
                             "detectedIssues": reasons_by_num.get(q.get("number"), ""),
@@ -1427,10 +1731,11 @@ def audit_and_repair_paper(api_key: str, model: str, paper: dict, appearing_year
             paper = enforce_mcq_consistency(paper)
             remaining = find_integrity_issues(paper)
         except Exception:
-            pass
+            break
 
     paper["auditMeta"] = {
-        "verified": batches_ok == len(batches) and len(remaining) == 0,
+        "verified": batches_ok == len(batches) and critic_ok and len(remaining) == 0,
+        "criticVerified": critic_ok,
         "auditedBatches": batches_ok,
         "totalBatches": len(batches),
         "patchedCount": patched_count,
@@ -1699,14 +2004,18 @@ def generate_multiple_papers(api_key: str, model: str, payload: dict) -> tuple[l
     else:
         max_mcqs = max(0, min(int(raw_max_mcqs), question_count))
 
+    base_set_index = max(0, int(payload.get("setIndex") or 0))
+    total_papers_ctx = max(paper_count, int(payload.get("totalPapers") or paper_count))
+
     def _generate_one(idx: int) -> tuple[int, dict, dict]:
+        effective_set_idx = base_set_index + idx
         last_exc = None
         correction = ""
         for attempt in range(3):
             sys_inst, prompt = build_paper_prompt(
                 payload,
-                set_index=idx,
-                total_papers=paper_count,
+                set_index=effective_set_idx,
+                total_papers=total_papers_ctx,
                 syllabus_ctx=syllabus_ctx,
                 correction_note=correction,
             )
@@ -1716,8 +2025,9 @@ def generate_multiple_papers(api_key: str, model: str, payload: dict) -> tuple[l
                     model=model,
                     prompt=prompt,
                     system_instruction=sys_inst,
-                    temperature=0.32 + (idx * 0.04),
+                    temperature=0.32 + (effective_set_idx * 0.04),
                     timeout=140,
+                    use_search=False,
                 )
                 try:
                     validate_and_annotate_paper(

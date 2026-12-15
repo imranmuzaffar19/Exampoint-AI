@@ -58,65 +58,65 @@ _SUPERSCRIPTS = str.maketrans("0123456789+-n", "⁰¹²³⁴⁵⁶⁷⁸⁹⁺�
 _SUBSCRIPTS = str.maketrans("0123456789+-", "₀₁₂₃₄₅₆₇₈₉₊₋")
 
 _LATEX_SYMBOL_MAP = [
-    (r"\\times\b", "×"),
-    (r"\\div\b", "÷"),
-    (r"\\cdot\b", "·"),
-    (r"\\pm\b", "±"),
-    (r"\\mp\b", "∓"),
-    (r"\\leq\b|\\le\b", "≤"),
-    (r"\\geq\b|\\ge\b", "≥"),
-    (r"\\neq\b|\\ne\b", "≠"),
-    (r"\\approx\b", "≈"),
-    (r"\\equiv\b", "≡"),
-    (r"\\propto\b", "∝"),
-    (r"\\infty\b", "∞"),
-    (r"\\rightarrow\b|\\to\b", "→"),
-    (r"\\leftarrow\b", "←"),
-    (r"\\leftrightarrow\b", "↔"),
-    (r"\\Rightarrow\b|\\implies\b", "⇒"),
-    (r"\\Leftrightarrow\b|\\iff\b", "⇔"),
-    (r"\\degree\b|\^\\circ\b|\\circ\b", "°"),
-    (r"\\therefore\b", "∴"),
-    (r"\\because\b", "∵"),
-    (r"\\forall\b", "∀"),
-    (r"\\exists\b", "∃"),
-    (r"\\notin\b", "∉"),
-    (r"\\in\b", "∈"),
-    (r"\\subseteq\b", "⊆"),
-    (r"\\subset\b", "⊂"),
-    (r"\\cup\b", "∪"),
-    (r"\\cap\b", "∩"),
-    (r"\\emptyset\b|\\varnothing\b", "∅"),
-    (r"\\triangle\b", "△"),
-    (r"\\angle\b", "∠"),
-    (r"\\perp\b", "⊥"),
-    (r"\\parallel\b", "∥"),
-    (r"\\cong\b", "≅"),
-    (r"\\sim\b", "∼"),
-    (r"\\pi\b", "π"),
-    (r"\\theta\b", "θ"),
-    (r"\\alpha\b", "α"),
-    (r"\\beta\b", "β"),
-    (r"\\gamma\b", "γ"),
-    (r"\\delta\b", "δ"),
-    (r"\\Delta\b", "Δ"),
-    (r"\\lambda\b", "λ"),
-    (r"\\mu\b", "μ"),
-    (r"\\nu\b", "ν"),
-    (r"\\rho\b", "ρ"),
-    (r"\\sigma\b", "σ"),
-    (r"\\phi\b|\\varphi\b", "φ"),
-    (r"\\omega\b", "ω"),
-    (r"\\Omega\b", "Ω"),
-    (r"\\epsilon\b|\\varepsilon\b", "ε"),
-    (r"\\tau\b", "τ"),
-    (r"\\nabla\b", "∇"),
-    (r"\\int\b", "∫"),
-    (r"\\sum\b", "∑"),
-    (r"\\partial\b", "∂"),
-    (r"\\(sin|cos|tan|cot|sec|csc|log|ln|lim|max|min)\b", r"\1"),
-    (r"\\left\b|\\right\b", ""),
-    (r"\\(?:quad|qquad)\b", "  "),
+    (r"\\times(?![A-Za-z])", "×"),
+    (r"\\div(?![A-Za-z])", "÷"),
+    (r"\\cdot(?![A-Za-z])", "·"),
+    (r"\\pm(?![A-Za-z])", "±"),
+    (r"\\mp(?![A-Za-z])", "∓"),
+    (r"\\leq?(?![A-Za-z])", "≤"),
+    (r"\\geq?(?![A-Za-z])", "≥"),
+    (r"\\neq?(?![A-Za-z])", "≠"),
+    (r"\\approx(?![A-Za-z])", "≈"),
+    (r"\\equiv(?![A-Za-z])", "≡"),
+    (r"\\propto(?![A-Za-z])", "∝"),
+    (r"\\infty(?![A-Za-z])", "∞"),
+    (r"\\rightarrow(?![A-Za-z])|\\to(?![A-Za-z])", "→"),
+    (r"\\leftarrow(?![A-Za-z])", "←"),
+    (r"\\leftrightarrow(?![A-Za-z])", "↔"),
+    (r"\\Rightarrow(?![A-Za-z])|\\implies(?![A-Za-z])", "⇒"),
+    (r"\\Leftrightarrow(?![A-Za-z])|\\iff(?![A-Za-z])", "⇔"),
+    (r"\\degree(?![A-Za-z])|\^\\circ(?![A-Za-z])|\\circ(?![A-Za-z])", "°"),
+    (r"\\therefore(?![A-Za-z])", "∴"),
+    (r"\\because(?![A-Za-z])", "∵"),
+    (r"\\forall(?![A-Za-z])", "∀"),
+    (r"\\exists(?![A-Za-z])", "∃"),
+    (r"\\notin(?![A-Za-z])", "∉"),
+    (r"\\in(?![A-Za-z])", "∈"),
+    (r"\\subseteq(?![A-Za-z])", "⊆"),
+    (r"\\subset(?![A-Za-z])", "⊂"),
+    (r"\\cup(?![A-Za-z])", "∪"),
+    (r"\\cap(?![A-Za-z])", "∩"),
+    (r"\\emptyset(?![A-Za-z])|\\varnothing(?![A-Za-z])", "∅"),
+    (r"\\triangle(?![A-Za-z])", "△"),
+    (r"\\angle(?![A-Za-z])", "∠"),
+    (r"\\perp(?![A-Za-z])", "⊥"),
+    (r"\\parallel(?![A-Za-z])", "∥"),
+    (r"\\cong(?![A-Za-z])", "≅"),
+    (r"\\sim(?![A-Za-z])", "∼"),
+    (r"\\pi(?![A-Za-z])", "π"),
+    (r"\\theta(?![A-Za-z])", "θ"),
+    (r"\\alpha(?![A-Za-z])", "α"),
+    (r"\\beta(?![A-Za-z])", "β"),
+    (r"\\gamma(?![A-Za-z])", "γ"),
+    (r"\\delta(?![A-Za-z])", "δ"),
+    (r"\\Delta(?![A-Za-z])", "Δ"),
+    (r"\\lambda(?![A-Za-z])", "λ"),
+    (r"\\mu(?![A-Za-z])", "μ"),
+    (r"\\nu(?![A-Za-z])", "ν"),
+    (r"\\rho(?![A-Za-z])", "ρ"),
+    (r"\\sigma(?![A-Za-z])", "σ"),
+    (r"\\(?:phi|varphi)(?![A-Za-z])", "φ"),
+    (r"\\omega(?![A-Za-z])", "ω"),
+    (r"\\Omega(?![A-Za-z])", "Ω"),
+    (r"\\(?:epsilon|varepsilon)(?![A-Za-z])", "ε"),
+    (r"\\tau(?![A-Za-z])", "τ"),
+    (r"\\nabla(?![A-Za-z])", "∇"),
+    (r"\\int(?![A-Za-z])", "∫"),
+    (r"\\sum(?![A-Za-z])", "∑"),
+    (r"\\partial(?![A-Za-z])", "∂"),
+    (r"\\(sin|cos|tan|cot|sec|csc|log|ln|lim|max|min)(?![A-Za-z])", r"\1"),
+    (r"\\(?:left|right)(?![A-Za-z])", ""),
+    (r"\\(?:qquad|quad)(?![A-Za-z])", "  "),
     (r"\\[,;:!]", " "),
     (r"\\%", "%"),
     (r"\\&", "&"),
@@ -175,7 +175,11 @@ def normalize_math_text(text: str) -> str:
     # Convert \binom{n}{r} -> C(n, r)
     s = re.sub(r"\\binom\s*\{([^{}]+)\}\s*\{([^{}]+)\}", r"C(\1, \2)", s)
 
-    # Convert \frac{a}{b} (handles nested braces up to 3 levels)
+    # Convert \frac without braces (e.g. \frac12, \frac 1 2) and \frac{a}{b}
+    s = re.sub(r"\\frac\s+([A-Za-z0-9])\s+([A-Za-z0-9])(?![A-Za-z0-9])", r"\1/\2", s)
+    s = re.sub(r"\\frac\s*([0-9])\s*([0-9])(?![0-9])", r"\1/\2", s)
+    s = re.sub(r"\\frac\s*\{([^{}]+)\}\s*([A-Za-z0-9])(?![A-Za-z0-9])", r"\1/\2", s)
+    s = re.sub(r"\\frac\s*([A-Za-z0-9])\s*\{([^{}]+)\}", r"\1/\2", s)
     for _ in range(3):
         s = re.sub(
             r"\\frac\s*\{([^{}]+)\}\s*\{([^{}]+)\}",
@@ -185,13 +189,14 @@ def normalize_math_text(text: str) -> str:
             s,
         )
 
-    # Convert \sqrt[n]{x} and \sqrt{x}
+    # Convert \sqrt[n]{x}, \sqrt{x}, and braceless \sqrt2
     s = re.sub(r"\\sqrt\s*\[([^\]]+)\]\s*\{([^{}]+)\}", r"(\2)^(1/\1)", s)
     s = re.sub(
         r"\\sqrt\s*\{([^{}]+)\}",
         lambda m: f"√{m.group(1)}" if re.fullmatch(r"[A-Za-z0-9]+", m.group(1).strip()) else f"√({m.group(1)})",
         s,
     )
+    s = re.sub(r"\\sqrt\s*([A-Za-z0-9]+)", r"√\1", s)
 
     # Convert \vec{E}, \hat{i}, \bar{x}, \overline{AB}, \text{...}
     s = re.sub(r"\\(?:text|mathrm|mathbf|mathit|textbf|textit|operatorname)\s*\{([^{}]+)\}", r"\1", s)
@@ -204,14 +209,16 @@ def normalize_math_text(text: str) -> str:
     for pattern, repl in _LATEX_SYMBOL_MAP:
         s = re.sub(pattern, repl, s)
 
-    # Convert ^{exp} and ^2, ^-1, etc. into Unicode superscripts
+    # Convert ^{exp} and ^-19, ^2, ^n into Unicode superscripts
     s = re.sub(r"\^\{([0-9+\-n]+)\}", lambda m: m.group(1).translate(_SUPERSCRIPTS), s)
     s = re.sub(r"\^\{([^{}]+)\}", r"^(\1)", s)
-    s = re.sub(r"\^(-?[0-9])(?![0-9])", lambda m: m.group(1).translate(_SUPERSCRIPTS), s)
+    s = re.sub(r"\^(-?[0-9]+)\b", lambda m: m.group(1).translate(_SUPERSCRIPTS), s)
 
-    # Convert _{sub} into clean subscripts or plain label without braces
+    # Convert _{sub} and single-digit _0.._9 into clean subscripts
     s = re.sub(r"_\{([0-9+\-]+)\}", lambda m: m.group(1).translate(_SUBSCRIPTS), s)
     s = re.sub(r"_\{([A-Za-z0-9,]+)\}", r"_\1", s)
+    s = re.sub(r"_([0-9])(?![0-9A-Za-z])", lambda m: m.group(1).translate(_SUBSCRIPTS), s)
+    s = re.sub(r"([∫∑])([₀-₉])([A-Za-zπ0-9]+)/([0-9]+)", r"\1\2^(\3/\4)", s)
 
     # Remove any leftover stray LaTeX backslash commands like \displaystyle, \limits
     s = re.sub(r"\\(?:displaystyle|textstyle|limits|nolimits|hspace\*?\{[^{}]*\})\b", "", s)
@@ -354,7 +361,8 @@ def _render_paper_paragraphs(paper: dict, include_solutions: bool = True) -> lis
             options = q.get("options") or []
             for opt_idx, opt in enumerate(options):
                 letter = chr(65 + opt_idx)
-                paras.append(_p(f"    ({letter}) {opt}", size_half_pts=21, space_after=40))
+                clean_opt = re.sub(r"^(?:\(?[A-Da-d][).:\-]\s*)+", "", str(opt)).strip() or str(opt)
+                paras.append(_p(f"    ({letter}) {clean_opt}", size_half_pts=21, space_after=40))
 
             or_q = q.get("orQuestion")
             if isinstance(or_q, dict) and or_q.get("questionText"):

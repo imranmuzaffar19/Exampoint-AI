@@ -328,10 +328,13 @@
 
             <div class="export-group">
               <span id="quizScorePill" class="pill hidden">Score: 0 / 0</span>
-              <button id="exportDocxBtn" class="btn btn-accent" type="button">Export Board .DOCX</button>
-              <button id="printPaperBtn" class="btn btn-secondary" type="button">Print / Save Board PDF</button>
-              <button id="exportMdBtn" class="btn btn-ghost" type="button">Export .MD</button>
-              <button id="exportJsonBtn" class="btn btn-ghost" type="button">Export .JSON</button>
+              <button id="verifyAllBtn" class="btn btn-secondary" type="button" title="Run independent math &amp; solvability audit across all 5 sets">Verify All 5 Sets</button>
+              <button id="printAllBtn" class="btn btn-primary" type="button">Download All 5 (PDF)</button>
+              <button id="printSingleBtn" class="btn btn-secondary" type="button">Download Active (PDF)</button>
+              <button id="exportDocxBtn" class="btn btn-accent" type="button">All 5 (.DOCX)</button>
+              <button id="exportSingleDocxBtn" class="btn btn-secondary" type="button">Active (.DOCX)</button>
+              <button id="exportMdBtn" class="btn btn-ghost" type="button">.MD</button>
+              <button id="exportJsonBtn" class="btn btn-ghost" type="button">.JSON</button>
             </div>
           </div>
         </div>
@@ -349,6 +352,7 @@
         <div id="paperSwitcher" class="paper-switcher no-print hidden" aria-label="Select Sample Paper"></div>
 
         <article id="paperSheet" class="paper-sheet card"></article>
+        <div id="allPapersPrintSheet" class="all-papers-print-sheet hidden"></div>
       </section>
 
       <!-- TAB 3: SAVED ARCHIVE -->

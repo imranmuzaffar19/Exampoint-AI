@@ -1114,4 +1114,13 @@ code {
     border: none !important;
     padding: 0.15rem 0.35rem !important;
   }
+  body.printing-all #paperSheet {
+    display: none !important;
+  }
+  body.printing-all #allPapersPrintSheet {
+    display: block !important;
+  }
+  .print-paper-bundle-item + .print-paper-bundle-item {
+    page-break-before: always;
+  }
 }

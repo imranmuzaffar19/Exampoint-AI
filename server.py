@@ -35,18 +35,19 @@ ALLOWED_STATIC_FILES = {
     "gemini_client.js",
 }
 
-DEFAULT_MODEL = "gemini-3.1-flash-lite"
+DEFAULT_MODEL = "gemini-3.5-flash"
+FALLBACK_MODEL = "gemini-3.1-flash-lite"
 
 AVAILABLE_MODELS = [
     {
-        "id": "gemini-3.1-flash-lite",
-        "label": "Gemini 3.1 Flash-Lite (Recommended — Fast & Reliable)",
-        "description": "Low-latency, high-reliability model for 10-year analysis & 5-paper generation",
+        "id": "gemini-3.5-flash",
+        "label": "Gemini 3.5 Flash (Recommended — High Accuracy)",
+        "description": "Strong mathematical & scientific reasoning for mistake-free sample papers",
     },
     {
-        "id": "gemini-3.5-flash",
-        "label": "Gemini 3.5 Flash",
-        "description": "Balanced Gemini 3.5 Flash model",
+        "id": "gemini-3.1-flash-lite",
+        "label": "Gemini 3.1 Flash-Lite (Fast Fallback)",
+        "description": "Ultra-fast lightweight model",
     },
     {
         "id": "gemini-3.8-flash",
@@ -421,47 +422,58 @@ def call_gemini_with_search(
     system_instruction: str,
     temperature: float = 0.25,
     timeout: int = 140,
+    use_search: bool = True,
 ) -> tuple[dict, dict]:
-    """Call Gemini generateContent with Google Search grounding and automatic fallback."""
+    """Call Gemini generateContent with optional Google Search grounding and rate-limit retry/fallback."""
     safe_model = validate_model_name(model)
     fallback_note = ""
     effective_model = safe_model
     response_json = None
 
-    attempts = [
-        (safe_model, True, min(timeout, 30)),
-        (safe_model, False, timeout),
-    ]
+    attempts = []
+    if use_search:
+        attempts.append((safe_model, True, min(timeout, 30)))
+    attempts.append((safe_model, False, timeout))
     if safe_model != DEFAULT_MODEL:
         attempts.append((DEFAULT_MODEL, False, timeout))
+    if safe_model != FALLBACK_MODEL and DEFAULT_MODEL != FALLBACK_MODEL:
+        attempts.append((FALLBACK_MODEL, False, timeout))
 
     last_error = None
-    for idx, (cand_model, use_search, cand_timeout) in enumerate(attempts):
-        try:
-            response_json = _post_generate_content(
-                api_key=api_key,
-                model=cand_model,
-                prompt=prompt,
-                system_instruction=system_instruction,
-                temperature=temperature,
-                use_search=use_search,
-                timeout=cand_timeout,
-            )
-            effective_model = cand_model
-            if not use_search and last_error is not None:
-                fallback_note = (
-                    f"Google Search Grounding unavailable on this API key/tier ({last_error}); "
-                    f"generated directly using {effective_model}."
+    for idx, (cand_model, cand_search, cand_timeout) in enumerate(attempts):
+        for rate_try in range(2):
+            try:
+                response_json = _post_generate_content(
+                    api_key=api_key,
+                    model=cand_model,
+                    prompt=prompt,
+                    system_instruction=system_instruction,
+                    temperature=temperature,
+                    use_search=cand_search,
+                    timeout=cand_timeout,
                 )
+                effective_model = cand_model
+                if not cand_search and use_search and last_error is not None:
+                    fallback_note = (
+                        f"Google Search Grounding unavailable on this API key/tier ({last_error}); "
+                        f"generated directly using {effective_model}."
+                    )
+                break
+            except RuntimeError as exc:
+                last_error = str(exc)
+                if "API_KEY_INVALID" in last_error or "HTTP 401" in last_error:
+                    raise
+                is_rate_limit = "HTTP 429" in last_error or "RESOURCE_EXHAUSTED" in last_error
+                if is_rate_limit and not cand_search and rate_try == 0:
+                    m_delay = re.search(r"retry in (\d+(?:\.\d+)?)s", last_error, re.IGNORECASE)
+                    wait_s = min(float(m_delay.group(1)) + 1.5, 28.0) if m_delay else 12.0
+                    time.sleep(wait_s)
+                    continue
+                break
+        if response_json is not None:
             break
-        except RuntimeError as exc:
-            last_error = str(exc)
-            # Do not retry bad/invalid API key auth failures
-            if "API_KEY_INVALID" in last_error or "HTTP 401" in last_error:
-                raise
-            # Only continue to fallback on quota/model/timeout issues
-            if idx == len(attempts) - 1:
-                raise
+        if idx == len(attempts) - 1:
+            raise RuntimeError(last_error or "Gemini API failed.")
 
     if response_json is None:
         raise RuntimeError(last_error or "Gemini API failed.")
@@ -715,6 +727,148 @@ PAPER_SET_BLUEPRINTS = [
 ]
 
 
+OFFICIAL_CBSE_WEIGHTAGES = {
+    ("12th cbse", "physics"): [
+        {"unit": "Unit I & II: Electrostatics + Current Electricity", "chapters": ["Electric Charges and Fields", "Electrostatic Potential and Capacitance", "Current Electricity"], "marks": 16, "allocation": "3×1M + 1×2M + 2×3M + 1×5M"},
+        {"unit": "Unit III & IV: Magnetic Effects of Current & Magnetism + EMI & AC", "chapters": ["Moving Charges and Magnetism", "Magnetism and Matter", "Electromagnetic Induction", "Alternating Current"], "marks": 17, "allocation": "4×1M + 1×2M + 2×3M + 1×5M"},
+        {"unit": "Unit V & VI: Electromagnetic Waves + Optics", "chapters": ["Electromagnetic Waves", "Ray Optics and Optical Instruments", "Wave Optics"], "marks": 18, "allocation": "4×1M + 1×2M + 1×3M + 1×4M + 1×5M"},
+        {"unit": "Unit VII & VIII: Dual Nature of Radiation & Matter + Atoms & Nuclei", "chapters": ["Dual Nature of Radiation and Matter", "Atoms", "Nuclei"], "marks": 12, "allocation": "3×1M + 1×2M + 1×3M + 1×4M"},
+        {"unit": "Unit IX: Electronic Devices", "chapters": ["Semiconductor Electronics: Materials, Devices and Simple Circuits"], "marks": 7, "allocation": "2×1M + 1×2M + 1×3M"},
+    ],
+    ("12th cbse", "chemistry"): [
+        {"unit": "Solutions", "chapters": ["Solutions"], "marks": 7, "allocation": "2×1M + 1×2M + 1×3M"},
+        {"unit": "Electrochemistry", "chapters": ["Electrochemistry"], "marks": 9, "allocation": "1×1M + 1×3M + 1×5M"},
+        {"unit": "Chemical Kinetics", "chapters": ["Chemical Kinetics"], "marks": 7, "allocation": "2×1M + 1×5M"},
+        {"unit": "d- and f-Block Elements", "chapters": ["d- and f-Block Elements"], "marks": 7, "allocation": "2×1M + 1×2M + 1×3M"},
+        {"unit": "Coordination Compounds", "chapters": ["Coordination Compounds"], "marks": 7, "allocation": "1×1M + 1×2M + 1×4M"},
+        {"unit": "Haloalkanes and Haloarenes", "chapters": ["Haloalkanes and Haloarenes"], "marks": 6, "allocation": "1×1M + 1×2M + 1×3M"},
+        {"unit": "Alcohols, Phenols and Ethers", "chapters": ["Alcohols, Phenols and Ethers"], "marks": 6, "allocation": "3×1M + 1×3M"},
+        {"unit": "Aldehydes, Ketones and Carboxylic Acids", "chapters": ["Aldehydes, Ketones and Carboxylic Acids"], "marks": 8, "allocation": "1×3M + 1×5M"},
+        {"unit": "Amines", "chapters": ["Amines"], "marks": 6, "allocation": "1×1M + 1×2M + 1×3M"},
+        {"unit": "Biomolecules", "chapters": ["Biomolecules"], "marks": 7, "allocation": "3×1M + 1×4M"},
+    ],
+    ("12th cbse", "mathematics"): [
+        {"unit": "Unit I: Relations and Functions", "chapters": ["Relations and Functions", "Inverse Trigonometric Functions"], "marks": 8, "allocation": "3×1M + 1×2M + 1×3M"},
+        {"unit": "Unit II: Algebra", "chapters": ["Matrices", "Determinants"], "marks": 10, "allocation": "3×1M + 1×2M + 1×5M"},
+        {"unit": "Unit III: Calculus", "chapters": ["Continuity and Differentiability", "Applications of Derivatives", "Integrals", "Applications of Integrals", "Differential Equations"], "marks": 35, "allocation": "8×1M + 2×2M + 3×3M + 2×5M + 1×4M"},
+        {"unit": "Unit IV: Vectors and Three-Dimensional Geometry", "chapters": ["Vectors", "Three-Dimensional Geometry"], "marks": 14, "allocation": "3×1M + 1×2M + 1×5M + 1×4M"},
+        {"unit": "Unit V: Linear Programming", "chapters": ["Linear Programming"], "marks": 5, "allocation": "2×1M + 1×3M"},
+        {"unit": "Unit VI: Probability", "chapters": ["Probability"], "marks": 8, "allocation": "1×1M + 1×3M + 1×4M"},
+    ],
+    ("12th cbse", "biology"): [
+        {"unit": "Unit VI: Reproduction", "chapters": ["Sexual Reproduction in Flowering Plants", "Human Reproduction", "Reproductive Health"], "marks": 16, "allocation": "4×1M + 1×2M + 2×3M + 1×4M"},
+        {"unit": "Unit VII: Genetics and Evolution", "chapters": ["Principles of Inheritance and Variation", "Molecular Basis of Inheritance", "Evolution"], "marks": 20, "allocation": "3×1M + 1×2M + 2×3M + 1×4M + 1×5M"},
+        {"unit": "Unit VIII: Biology and Human Welfare", "chapters": ["Human Health and Diseases", "Microbes in Human Welfare"], "marks": 12, "allocation": "3×1M + 2×2M + 1×5M"},
+        {"unit": "Unit IX: Biotechnology and its Applications", "chapters": ["Biotechnology - Principles and Processes", "Biotechnology and its Applications"], "marks": 12, "allocation": "2×1M + 1×2M + 1×3M + 1×5M"},
+        {"unit": "Unit X: Ecology and Environment", "chapters": ["Organisms and Populations", "Ecosystem", "Biodiversity and Conservation"], "marks": 10, "allocation": "4×1M + 2×3M"},
+    ],
+    ("12th cbse", "computer science"): [
+        {"unit": "Unit 1: Computational Thinking and Programming - 2 (Python)", "chapters": ["Functions, File Handling, Stack (Data Structures)"], "marks": 40},
+        {"unit": "Unit 2: Computer Networks", "chapters": ["Computer Networks"], "marks": 10},
+        {"unit": "Unit 3: Database Management", "chapters": ["SQL & Python-MySQL Connectivity"], "marks": 20},
+    ],
+    ("12th cbse", "accountancy"): [
+        {"unit": "Part A Unit 1: Accounting for Partnership Firms", "chapters": ["Partnership Fundamentals, Goodwill, Admission, Retirement, Death, Dissolution"], "marks": 36},
+        {"unit": "Part A Unit 2: Accounting for Companies", "chapters": ["Share Capital, Debentures"], "marks": 24},
+        {"unit": "Part B Unit 3: Analysis of Financial Statements", "chapters": ["Financial Statements & Ratio Analysis"], "marks": 12},
+        {"unit": "Part B Unit 4: Cash Flow Statement", "chapters": ["Cash Flow Statement"], "marks": 8},
+    ],
+    ("12th cbse", "economics"): [
+        {"unit": "Part A: National Income and Related Aggregates", "chapters": ["National Income"], "marks": 10},
+        {"unit": "Part A: Money and Banking", "chapters": ["Money and Banking"], "marks": 6},
+        {"unit": "Part A: Determination of Income and Employment", "chapters": ["Aggregate Demand & Multiplier"], "marks": 12},
+        {"unit": "Part A: Government Budget and the Economy", "chapters": ["Government Budget"], "marks": 6},
+        {"unit": "Part A: Balance of Payments", "chapters": ["Balance of Payments & Foreign Exchange"], "marks": 6},
+        {"unit": "Part B: Development Experience (1947-90) & Reforms since 1991", "chapters": ["Indian Economy 1947-1991 & LPG Reforms"], "marks": 12},
+        {"unit": "Part B: Current Challenges Facing Indian Economy", "chapters": ["Human Capital, Rural Dev, Employment, Sustainable Dev"], "marks": 20},
+        {"unit": "Part B: Development Experience - Comparison with Neighbours", "chapters": ["India, China, Pakistan Comparison"], "marks": 8},
+    ],
+    ("12th cbse", "business studies"): [
+        {"unit": "Part A: Nature, Principles & Business Environment", "chapters": ["Management, Principles, Business Environment"], "marks": 16},
+        {"unit": "Part A: Planning & Organising", "chapters": ["Planning", "Organising"], "marks": 14},
+        {"unit": "Part A: Staffing, Directing & Controlling", "chapters": ["Staffing", "Directing", "Controlling"], "marks": 20},
+        {"unit": "Part B: Financial Management & Financial Markets", "chapters": ["Financial Management", "Financial Markets"], "marks": 15},
+        {"unit": "Part B: Marketing Management & Consumer Protection", "chapters": ["Marketing Management", "Consumer Protection"], "marks": 15},
+    ],
+    ("10th cbse", "science"): [
+        {"unit": "Unit I: Chemical Substances - Nature and Behaviour", "chapters": ["Chemical Reactions, Acids/Bases, Metals/Non-metals, Carbon Compounds"], "marks": 25},
+        {"unit": "Unit II: World of Living", "chapters": ["Life Processes, Control & Coordination, Reproduction, Heredity"], "marks": 25},
+        {"unit": "Unit III: Effects of Current", "chapters": ["Electricity", "Magnetic Effects of Electric Current"], "marks": 13},
+        {"unit": "Unit IV: Natural Phenomena", "chapters": ["Light - Reflection and Refraction", "Human Eye and Colourful World"], "marks": 12},
+        {"unit": "Unit V: Natural Resources", "chapters": ["Our Environment"], "marks": 5},
+    ],
+    ("10th cbse", "mathematics"): [
+        {"unit": "Unit I: Number Systems", "chapters": ["Real Numbers"], "marks": 6},
+        {"unit": "Unit II: Algebra", "chapters": ["Polynomials, Linear Equations, Quadratic Equations, Arithmetic Progressions"], "marks": 20},
+        {"unit": "Unit III: Coordinate Geometry", "chapters": ["Coordinate Geometry"], "marks": 6},
+        {"unit": "Unit IV: Geometry", "chapters": ["Triangles", "Circles"], "marks": 15},
+        {"unit": "Unit V: Trigonometry", "chapters": ["Intro to Trigonometry, Identities, Heights & Distances"], "marks": 12},
+        {"unit": "Unit VI: Mensuration", "chapters": ["Areas Related to Circles, Surface Areas and Volumes"], "marks": 10},
+        {"unit": "Unit VII: Statistics and Probability", "chapters": ["Statistics", "Probability"], "marks": 11},
+    ],
+}
+
+
+def resolve_official_cbse_weightage(exam: str, subject: str) -> list[dict]:
+    """Return official CBSE chapter/unit marks distribution if available."""
+    ex = exam.lower()
+    sub = subject.lower()
+    if "cbse" not in ex:
+        return []
+    board_key = "12th cbse" if "12th" in ex else "10th cbse" if "10th" in ex else ""
+    if not board_key:
+        return []
+    for (b_key, s_key), table in OFFICIAL_CBSE_WEIGHTAGES.items():
+        if b_key == board_key and (s_key in sub or (s_key == "mathematics" and "math" in sub)):
+            return table
+    return []
+
+
+def build_question_slot_schedule(weightage_table: list[dict], subject: str = "") -> list[str]:
+    """Build exact Q-number -> unit slot lines when allocations sum to a complete board paper."""
+    if not weightage_table or not all(u.get("allocation") for u in weightage_table):
+        return []
+    tiers: dict[int, list[tuple[str, int]]] = {}
+    for u in weightage_table:
+        for cnt_str, m_str in re.findall(r"(\d+)\s*[×x]\s*(\d+)\s*M", str(u.get("allocation") or "")):
+            tiers.setdefault(int(m_str), []).append((u["unit"], int(cnt_str)))
+    if not tiers:
+        return []
+    sub_lower = subject.lower()
+    order = [1, 2, 3, 5, 4] if "math" in sub_lower else [1, 2, 3, 4, 5]
+    ordered_marks = [m for m in order if m in tiers] + sorted(m for m in tiers if m not in order)
+    q_num = 1
+    lines: list[str] = []
+    for m in ordered_marks:
+        slots = []
+        sec_start = q_num
+        for unit_name, cnt in tiers[m]:
+            q_end = q_num + cnt - 1
+            q_range = f"Q{q_num}" if q_num == q_end else f"Q{q_num}-Q{q_end}"
+            slots.append(f'{q_range}: "{unit_name}"')
+            q_num = q_end + 1
+        sec_end = q_num - 1
+        lines.append(f"  * {m}-Mark Questions (Q{sec_start}-Q{sec_end}): " + "; ".join(slots))
+    return lines
+
+
+def format_weightage_constraints(weightage_table: list[dict], subject: str = "") -> str:
+    """Format official CBSE unit/chapter marks table as mandatory allocation constraints."""
+    if not weightage_table:
+        return ""
+    total = sum(int(u.get("marks") or 0) for u in weightage_table)
+    lines = [f"- MANDATORY OFFICIAL CBSE UNIT/CHAPTER MARKS WEIGHTAGE (Total = {total} Marks — copy the exact `unit` string below onto each question and match every unit's exact marks):"]
+    for u in weightage_table:
+        chs = ", ".join(u.get("chapters") or [])
+        alloc = f" | Recommended Split: {u['allocation']}" if u.get("allocation") else ""
+        lines.append(f"  * \"{u['unit']}\" [{chs}]: EXACTLY {u['marks']} marks{alloc}")
+    schedule_lines = build_question_slot_schedule(weightage_table, subject)
+    if schedule_lines:
+        lines.append("- EXACT QUESTION-NUMBER -> UNIT ASSIGNMENT SCHEDULE (assign every question number to the exact unit below so unit marks sum with ZERO error):")
+        lines.extend(schedule_lines)
+    return "\n".join(lines)
+
+
 def resolve_board_blueprint(exam: str, subject: str, syllabus_ctx: dict = None) -> dict:
     """Return official board blueprint (exact question count, marks, sections, internal choices)."""
     ex = exam.lower()
@@ -866,6 +1020,8 @@ def build_paper_prompt(
     active_syllabus = syllabus_ctx or payload.get("syllabusContext") or {}
 
     board_bp = resolve_board_blueprint(exam, subject, active_syllabus)
+    cbse_weightage = resolve_official_cbse_weightage(exam, subject)
+    weightage_block = format_weightage_constraints(cbse_weightage, subject)
     raw_q_count = payload.get("questionCount")
     if raw_q_count in (None, "", "board-standard"):
         question_count = board_bp["totalQuestions"]
@@ -937,6 +1093,7 @@ def build_paper_prompt(
 - EXACT Total Questions Required: {question_count}
 - Section & Question Structure: {blueprint_guide}
 - Question Type Mix Rule: {mcq_mode_label}
+{weightage_block}
 {syllabus_block}
 {context_line}
 {f"CRITICAL CORRECTION FROM PREVIOUS ATTEMPT: {correction_note}" if correction_note else ""}
@@ -970,6 +1127,7 @@ Return ONLY a single valid JSON object with this exact schema:
           "marks": 1,
           "negativeMarks": 0,
           "chapter": "Prescribed Chapter Name",
+          "unit": "Official Unit Name (from CBSE marks weightage table)",
           "difficulty": "Easy | Medium | Hard",
           "probabilityTag": "e.g. 93% High-Yield Match",
           "pyqReference": "e.g. Pattern seen in 2019, 2022, 2024",
@@ -988,12 +1146,13 @@ STRICT RULES (DO NOT VIOLATE):
 1. Number questions sequentially from 1 to {question_count}. Total questions across all sections MUST equal EXACTLY {question_count}.
 2. Match the official board section structure, marks per question (so total marks across compulsory questions = {board_bp["maxMarks"]}), and standard rigor.
 3. For subjective questions (Very Short Answer, Short Answer, Case Study, Long Answer, Numerical), set `"options": []`.
-4. Include internal choice (`"orQuestion": {{"questionText": "...", "correctAnswer": "...", "stepByStepSolution": "..."}}`) in Long Answer (Section D/E) and select Short Answer questions exactly where the board provides OR choices; otherwise set `"orQuestion": null`.
+4. Include internal choice (`"orQuestion": {{"questionText": "...", "stepByStepSolution": "...", "correctAnswer": "..."}}` with ALL 3 non-empty fields) in Long Answer (Section D/E) and select Short Answer questions exactly where the board provides OR choices; otherwise set `"orQuestion": null`.
 5. Count of MCQ / Assertion-Reason questions with non-empty `"options"` MUST BE <= {max_mcqs}.
 6. SOLVABILITY & ARITHMETIC ACCURACY (CRITICAL): Design numbers backward from clean exact results so every calculation works cleanly. Every required constant, value, and condition MUST appear in `questionText`. NEVER reference unseen diagrams ("shown in figure below" without full coordinates/values). Double-check every `+`, `-`, `×`, `÷`, power, root, and unit conversion. For every MCQ, `correctAnswer` MUST match ONE of the 4 `options` verbatim and all 4 options must be distinct.
 7. ONLY include topics present in the {appearing_year} syllabus; NEVER ask deleted/excluded topics.
 8. Keep each `stepByStepSolution` concise and mathematically complete (2-4 lines with mark-breakup like [1] + [1]) so all {question_count} questions fit cleanly without truncation.
 9. Write math in plain readable Unicode (`×`, `÷`, `√`, `π`, `Δ`, `θ`, `Ω`, `→`, `≤`, `≥`, `±`, `²`, `³`, `⁻¹`) — do NOT use raw `$...$` or LaTeX backslash commands.
+10. CHAPTER MARKS ALLOCATION: Distribute compulsory question marks across units/chapters so the sum of marks per unit strictly matches the Official CBSE Unit/Chapter Marks Weightage table above (and total marks across all compulsory questions = {board_bp["maxMarks"]}).
 """
     return system_instruction, prompt
 
@@ -1013,7 +1172,7 @@ def count_paper_questions(paper: dict) -> tuple[int, int, int]:
 
 
 def enforce_mcq_consistency(paper: dict) -> dict:
-    """Normalize math symbols and align MCQ correctAnswer strings with option text."""
+    """Normalize math symbols, deduplicate options if needed, and align MCQ correctAnswer."""
     paper = docx_exporter.normalize_paper_math(paper)
     for sec in paper.get("sections") or []:
         for q in sec.get("questions") or []:
@@ -1032,12 +1191,157 @@ def enforce_mcq_consistency(paper: dict) -> dict:
                 idx = ord(m2.group(1).upper()) - 65
                 if 0 <= idx < len(opts):
                     q["correctAnswer"] = opts[idx]
+                    continue
+            # Case-insensitive or whitespace match to exact option string
+            ans_norm = re.sub(r"\s+", " ", ans).lower()
+            for opt in opts:
+                if re.sub(r"\s+", " ", str(opt)).strip().lower() == ans_norm:
+                    q["correctAnswer"] = opt
+                    break
     return paper
 
 
+def _audit_question_batch(
+    api_key: str,
+    audit_model: str,
+    exam: str,
+    subject: str,
+    appearing_year: str,
+    batch: list[dict],
+) -> list[dict]:
+    """Independently re-solve a small batch of 8 questions at T=0 and return verified answers."""
+    sys_inst = (
+        "You are a senior CBSE/Board Exam Chief Moderator and Mathematician. "
+        "Independently re-solve EVERY question from scratch before answering. Respond ONLY with valid JSON."
+    )
+    prompt = f"""Re-solve and verify EVERY question below for {exam} {subject} ({appearing_year}).
+
+For EACH question (and its `orQuestion` if present):
+1. SOLVABILITY CHECK: Verify ALL numerical values, constants, units, and boundary conditions are explicitly present in `questionText` (and `orQuestion.questionText` if present). If ANY question references an unseen figure/graph/diagram or lacks data to solve uniquely, rewrite `fixedQuestionText` (or `fixedOrQuestion`) to make it 100% self-contained and solvable.
+2. INDEPENDENT RE-SOLVE: Solve from scratch step-by-step. Double-check every `+`, `-`, `×`, `÷`, power, root, fraction, unit conversion, and sign. For Assertion-Reason MCQs, independently check whether Assertion (A) is True/False, whether Reason (R) is True/False, and whether R correctly explains A.
+3. MCQ INTEGRITY: If `options` is non-empty, ensure all 4 options are distinct, exactly ONE option is mathematically correct, and `verifiedCorrectAnswer` matches that option verbatim (provide `fixedOptions` if any distractor was wrong/duplicate or the true answer was missing).
+4. OR QUESTION COMPLETION: Whenever `orQuestion` is non-null (or `detectedIssues` mentions OR question), re-solve it too and return `fixedOrQuestion: {{"questionText": "...", "stepByStepSolution": "...", "correctAnswer": "..."}}` with all three fields complete and non-empty if any field was missing, incomplete, or inaccurate.
+
+Questions batch:
+{json.dumps(batch, ensure_ascii=False)}
+
+Return ONLY valid JSON:
+{{
+  "results": [
+    {{
+      "number": 1,
+      "fixedQuestionText": null,
+      "fixedOptions": null,
+      "verifiedCorrectAnswer": "exact verified answer or verbatim matching option",
+      "verifiedSolution": "clean verified step-by-step arithmetic & formula solution (2-4 lines)",
+      "fixedOrQuestion": null
+    }}
+  ]
+}}
+Rules:
+- Return one entry in `results` for EVERY question number in the batch.
+- Leave `fixedQuestionText` / `fixedOptions` / `fixedOrQuestion` as `null` ONLY if the original question, options, and ALL 3 `orQuestion` fields (`questionText`, `stepByStepSolution`, `correctAnswer`) were already 100% present, solvable, and accurate; otherwise provide the complete corrected object.
+- Use plain Unicode math symbols (×, ÷, √, π, ±, ≤, ≥, ≠, ∈, △, ∠, ², ³, ⁻¹) — NO LaTeX backslashes."""
+
+    res, _ = call_gemini_with_search(
+        api_key=api_key,
+        model=audit_model,
+        prompt=prompt,
+        system_instruction=sys_inst,
+        temperature=0.0,
+        timeout=120,
+        use_search=False,
+    )
+    return res.get("results") or []
+
+
+UNSOLVABLE_FIGURE_RE = re.compile(
+    r"\b(?:shown in (?:the )?(?:figure|diagram|graph)|(?:given|adjacent|following|above|below) (?:figure|diagram|graph)|figure (?:below|above|given)|refer to (?:the )?(?:figure|diagram|graph))\b",
+    re.IGNORECASE,
+)
+RAW_LATEX_OR_CTRL_RE = re.compile(r"[\x08\x09\x0c\x0d]|\\[A-Za-z]+|\$")
+
+
+def find_integrity_issues(paper: dict) -> list[dict]:
+    """Deterministically detect unsolvable, malformed, symbolic, or MCQ-mismatched questions."""
+    issues: list[dict] = []
+    for sec in paper.get("sections") or []:
+        for q in sec.get("questions") or []:
+            num = q.get("number")
+            q_reasons: list[str] = []
+            q_text = str(q.get("questionText") or "").strip()
+            ans = str(q.get("correctAnswer") or "").strip()
+            sol = str(q.get("stepByStepSolution") or "").strip()
+            opts = q.get("options") or []
+
+            if not q_text or not ans or not sol:
+                q_reasons.append("Missing questionText, correctAnswer, or stepByStepSolution")
+            if UNSOLVABLE_FIGURE_RE.search(q_text):
+                q_reasons.append("References unseen diagram/figure/graph")
+            if opts:
+                norm_opts = [re.sub(r"\s+", " ", str(o)).strip().lower() for o in opts]
+                if len(set(norm_opts)) < len(opts):
+                    q_reasons.append("Duplicate MCQ options")
+                if ans not in opts:
+                    q_reasons.append("MCQ correctAnswer does not match any option verbatim")
+            or_q = q.get("orQuestion")
+            if isinstance(or_q, dict) and or_q.get("questionText"):
+                if UNSOLVABLE_FIGURE_RE.search(str(or_q.get("questionText") or "")):
+                    q_reasons.append("OR question references unseen diagram/figure/graph")
+                if not str(or_q.get("correctAnswer") or "").strip() or not str(or_q.get("stepByStepSolution") or "").strip():
+                    q_reasons.append("OR question missing answer or solution")
+
+            for field_val in [q_text, ans, sol] + list(opts):
+                if RAW_LATEX_OR_CTRL_RE.search(str(field_val)):
+                    q_reasons.append("Contains unnormalized LaTeX or control characters")
+                    break
+
+            if q_reasons:
+                issues.append({"number": num, "reasons": q_reasons})
+    return issues
+
+
+def _apply_audit_items(paper: dict, verified_by_num: dict) -> int:
+    """Apply audited fields onto matching question numbers and return count of modified questions."""
+    patched_count = 0
+    for sec in paper.get("sections") or []:
+        for q in sec.get("questions") or []:
+            item = verified_by_num.get(q.get("number"))
+            if not item:
+                continue
+            changed = False
+            if item.get("fixedQuestionText"):
+                q["questionText"] = item["fixedQuestionText"]
+                changed = True
+            if isinstance(item.get("fixedOptions"), list) and len(item["fixedOptions"]) >= 2:
+                q["options"] = item["fixedOptions"]
+                changed = True
+            new_ans = item.get("verifiedCorrectAnswer")
+            if new_ans is not None and str(new_ans).strip():
+                if str(new_ans).strip() != str(q.get("correctAnswer") or "").strip():
+                    changed = True
+                q["correctAnswer"] = new_ans
+            new_sol = item.get("verifiedSolution")
+            if new_sol and str(new_sol).strip():
+                q["stepByStepSolution"] = new_sol
+            if isinstance(item.get("fixedOrQuestion"), dict) and item["fixedOrQuestion"]:
+                existing_or = dict(q.get("orQuestion") or {}) if isinstance(q.get("orQuestion"), dict) else {}
+                for k, v in item["fixedOrQuestion"].items():
+                    if v is not None and str(v).strip():
+                        existing_or[k] = v
+                if existing_or.get("questionText"):
+                    q["orQuestion"] = existing_or
+                    changed = True
+            if changed:
+                patched_count += 1
+    docx_exporter.normalize_paper_math(paper)
+    return patched_count
+
+
 def audit_and_repair_paper(api_key: str, model: str, paper: dict, appearing_year: str) -> dict:
-    """Independently re-solve every question in paper at T=0 and patch arithmetic/solvability errors."""
+    """Independently re-solve every question in parallel batches of 8 at T=0, then run integrity repair."""
     paper = enforce_mcq_consistency(paper)
+    audit_model = DEFAULT_MODEL if "lite" in str(model).lower() else model
     compact_questions = []
     for sec in paper.get("sections") or []:
         for q in sec.get("questions") or []:
@@ -1057,69 +1361,208 @@ def audit_and_repair_paper(api_key: str, model: str, paper: dict, appearing_year
     if not compact_questions:
         return paper
 
-    sys_inst = (
-        "You are an unforgiving Mathematics, Physics, Chemistry, and Exam Quality Auditor. "
-        "Independently re-solve EVERY question from scratch. Respond ONLY with valid JSON."
-    )
-    prompt = f"""Audit every question below for {paper.get('exam')} {paper.get('subject')} ({appearing_year}).
+    batches = [compact_questions[i : i + 17] for i in range(0, len(compact_questions), 17)]
+    verified_by_num: dict = {}
+    batches_ok = 0
 
-For EACH question (and its `orQuestion` if non-null), verify:
-1. SOLVABILITY: Are all numerical values, constants, units, and conditions explicitly given so the question is 100% solvable without missing figures/data? If any value is missing or contradictory, rewrite `questionText` minimally so it is completely solvable.
-2. ARITHMETIC ACCURACY: Independently recompute every `+`, `-`, `×`, `÷`, fraction, exponent, root, sign, and unit conversion. Fix any wrong calculation in `stepByStepSolution` and `correctAnswer`.
-3. MCQ ALIGNMENT: If `options` is non-empty, ensure `correctAnswer` equals ONE option verbatim, all 4 options are distinct, and no two options are both correct.
+    with ThreadPoolExecutor(max_workers=min(2, len(batches))) as pool:
+        futs = [
+            pool.submit(
+                _audit_question_batch,
+                api_key,
+                audit_model,
+                paper.get("exam") or "",
+                paper.get("subject") or "",
+                appearing_year,
+                b,
+            )
+            for b in batches
+        ]
+        for fut in as_completed(futs):
+            try:
+                items = fut.result()
+                batches_ok += 1
+                for item in items:
+                    if isinstance(item, dict) and item.get("number") is not None:
+                        verified_by_num[item["number"]] = item
+            except Exception:
+                pass
 
-Questions to audit:
-{json.dumps(compact_questions, ensure_ascii=False)}
+    patched_count = _apply_audit_items(paper, verified_by_num)
+    paper = enforce_mcq_consistency(paper)
 
-Return ONLY JSON in this exact schema (include ONLY questions that had an error, missing given, or mismatch; return `"patches": []` if all are 100% accurate):
+    # Targeted second pass ONLY for any question still flagged by deterministic integrity checks
+    remaining = find_integrity_issues(paper)
+    if remaining:
+        flagged_nums = {r["number"] for r in remaining}
+        reasons_by_num = {r["number"]: "; ".join(r["reasons"]) for r in remaining}
+        flagged_batch = []
+        for sec in paper.get("sections") or []:
+            for q in sec.get("questions") or []:
+                if q.get("number") in flagged_nums:
+                    flagged_batch.append(
+                        {
+                            "number": q.get("number"),
+                            "type": q.get("type"),
+                            "marks": q.get("marks"),
+                            "detectedIssues": reasons_by_num.get(q.get("number"), ""),
+                            "questionText": q.get("questionText"),
+                            "options": q.get("options") or [],
+                            "correctAnswer": q.get("correctAnswer"),
+                            "stepByStepSolution": q.get("stepByStepSolution"),
+                            "orQuestion": q.get("orQuestion"),
+                        }
+                    )
+        try:
+            fix_items = _audit_question_batch(
+                api_key,
+                audit_model,
+                paper.get("exam") or "",
+                paper.get("subject") or "",
+                appearing_year,
+                flagged_batch,
+            )
+            fix_map = {it["number"]: it for it in fix_items if isinstance(it, dict) and it.get("number") is not None}
+            patched_count += _apply_audit_items(paper, fix_map)
+            paper = enforce_mcq_consistency(paper)
+            remaining = find_integrity_issues(paper)
+        except Exception:
+            pass
+
+    paper["auditMeta"] = {
+        "verified": batches_ok == len(batches) and len(remaining) == 0,
+        "auditedBatches": batches_ok,
+        "totalBatches": len(batches),
+        "patchedCount": patched_count,
+        "remainingIssues": remaining,
+    }
+    return paper
+
+
+def rebalance_cbse_unit_weightage(
+    api_key: str,
+    model: str,
+    paper: dict,
+    cbse_weightage: list[dict],
+    appearing_year: str,
+    mismatch_reason: str,
+    subject: str = "",
+) -> dict:
+    """Replace only over/under-allocated unit questions so official CBSE unit marks match exactly."""
+    roster = []
+    for sec in paper.get("sections") or []:
+        sec_name = sec.get("sectionName") or sec.get("name") or ""
+        for q in sec.get("questions") or []:
+            roster.append(
+                {
+                    "number": q.get("number"),
+                    "section": sec_name,
+                    "marks": q.get("marks"),
+                    "type": q.get("type"),
+                    "unit": q.get("unit"),
+                    "chapter": q.get("chapter"),
+                }
+            )
+    weightage_block = format_weightage_constraints(cbse_weightage, subject or str(paper.get("subject") or ""))
+    prompt = f"""Fix the unit weightage distribution in this generated {paper.get('exam', '12th CBSE')} {paper.get('subject', '')} ({appearing_year}) sample paper.
+
+Detected unit marks error:
+{mismatch_reason}
+
+{weightage_block}
+
+Current question roster:
+{json.dumps(roster, ensure_ascii=False)}
+
+TASK:
+1. Keep the EXACT same question numbers, section placements, marks per question number, and question types (e.g., if replacing a 1-mark MCQ, output a 1-mark MCQ with 4 distinct options; if replacing a 3-mark subjective question, output a 3-mark subjective question with options: []).
+2. Replace ONLY the minimum set of questions needed from over-allocated units with brand-new, self-contained, 100% solvable CBSE board questions from the under-allocated units so that EVERY official unit matches its EXACT required marks AND the exact `unit` string from the table above.
+3. For every replacement question, solve it step-by-step FIRST before finalizing options and correctAnswer (and copy the exact matching option string into correctAnswer for MCQs).
+4. Include any existing question whose `unit` label merely needs normalization (if its content already belongs to the target unit) or write a completely new question belonging to the target unit.
+
+Return ONLY valid JSON:
 {{
-  "patches": [
+  "replacements": [
     {{
       "number": 1,
-      "questionText": "optional corrected questionText if question was unsolvable/ambiguous",
-      "options": ["optional corrected 4 options if MCQ options needed fixing"],
-      "correctAnswer": "verified final answer",
-      "stepByStepSolution": "verified step-by-step arithmetic solution",
+      "unit": "exact unit string from table",
+      "chapter": "chapter name",
+      "type": "MCQ | Assertion-Reason | Very Short Answer | Short Answer | Case Study | Long Answer | Numerical",
+      "marks": 1,
+      "questionText": "clean Unicode math text (NO LaTeX backslashes or $ signs, NO unseen figures)",
+      "options": ["(A) ...", "(B) ...", "(C) ...", "(D) ..."] or [],
+      "stepByStepSolution": "complete verified calculation/derivation",
+      "correctAnswer": "for MCQ exact string from options; for subjective final answer",
       "orQuestion": null
     }}
   ]
-}}
-Use plain Unicode math symbols (×, ÷, √, π, ±, ², ³) — no LaTeX backslashes."""
+}}"""
+    repaired, _ = call_gemini_with_search(
+        api_key=api_key,
+        model=model,
+        prompt=prompt,
+        system_instruction=(
+            "You are a CBSE Board Paper Moderation Specialist. Fix unit marks mismatches by supplying "
+            "mathematically verified replacement questions matching exact marks and units. Respond ONLY with JSON."
+        ),
+        temperature=0.1,
+        timeout=90,
+        use_search=False,
+    )
+    norm_rep = docx_exporter.normalize_paper_math(
+        {"sections": [{"questions": [q for q in (repaired.get("replacements") or []) if isinstance(q, dict)]}]}
+    )
+    by_num = {
+        int(q["number"]): q
+        for q in norm_rep["sections"][0]["questions"]
+        if q.get("number") is not None
+    }
+    if not by_num:
+        return paper
+    for sec in paper.get("sections") or []:
+        new_qs = []
+        for q in sec.get("questions") or []:
+            try:
+                num = int(q.get("number"))
+            except (TypeError, ValueError):
+                new_qs.append(q)
+                continue
+            if num in by_num:
+                rep = dict(by_num[num])
+                rep["number"] = q.get("number")
+                rep["marks"] = q.get("marks")
+                rep["type"] = rep.get("type") or q.get("type")
+                new_qs.append(rep)
+            else:
+                new_qs.append(q)
+        sec["questions"] = new_qs
+    return enforce_mcq_consistency(paper)
 
-    patched_count = 0
-    try:
-        audit_res, _ = call_gemini_with_search(
-            api_key=api_key,
-            model=model,
-            prompt=prompt,
-            system_instruction=sys_inst,
-            temperature=0.0,
-            timeout=90,
-        )
-        patches = audit_res.get("patches") or []
-        by_num = {p.get("number"): p for p in patches if isinstance(p, dict) and p.get("number") is not None}
-        for sec in paper.get("sections") or []:
-            for q in sec.get("questions") or []:
-                patch = by_num.get(q.get("number"))
-                if not patch:
-                    continue
-                if patch.get("questionText"):
-                    q["questionText"] = patch["questionText"]
-                if isinstance(patch.get("options"), list) and patch["options"]:
-                    q["options"] = patch["options"]
-                if patch.get("correctAnswer") is not None:
-                    q["correctAnswer"] = patch["correctAnswer"]
-                if patch.get("stepByStepSolution"):
-                    q["stepByStepSolution"] = patch["stepByStepSolution"]
-                if isinstance(patch.get("orQuestion"), dict) and patch["orQuestion"].get("questionText"):
-                    q["orQuestion"] = patch["orQuestion"]
-                patched_count += 1
-        paper = enforce_mcq_consistency(paper)
-        paper["auditMeta"] = {"verified": True, "patchedCount": patched_count}
-    except Exception:
-        paper = enforce_mcq_consistency(paper)
-        paper["auditMeta"] = {"verified": False, "patchedCount": 0}
-    return paper
+
+def verify_papers_bundle(api_key: str, model: str, papers: list[dict], appearing_year: str, force: bool = False) -> list[dict]:
+    """Audit and repair any unverified or flagged papers across a 1..5 paper bundle before export."""
+    verified_papers = list(papers)
+    to_verify = []
+    for idx, p in enumerate(verified_papers):
+        p = enforce_mcq_consistency(p)
+        issues = find_integrity_issues(p)
+        already_ok = bool((p.get("auditMeta") or {}).get("verified")) and len(issues) == 0
+        if force or not already_ok:
+            to_verify.append((idx, p))
+        else:
+            verified_papers[idx] = p
+
+    if to_verify:
+        with ThreadPoolExecutor(max_workers=min(2, len(to_verify))) as pool:
+            futs = {
+                pool.submit(audit_and_repair_paper, api_key, model, p, p.get("appearingYear") or appearing_year): idx
+                for idx, p in to_verify
+            }
+            for fut in as_completed(futs):
+                idx = futs[fut]
+                verified_papers[idx] = fut.result()
+
+    return verified_papers
 
 
 def validate_and_annotate_paper(
@@ -1128,8 +1571,9 @@ def validate_and_annotate_paper(
     max_mcqs: int,
     appearing_year: str,
     allow_tolerance: bool = False,
+    cbse_weightage: list[dict] = None,
 ) -> dict:
-    """Ensure paper obeys question count and max MCQ cap, and attach compositionStats."""
+    """Ensure paper obeys question count, max MCQ cap, and official CBSE unit marks."""
     total, mcqs, subjective = count_paper_questions(paper)
     if allow_tolerance:
         if abs(total - expected_questions) > 3:
@@ -1144,11 +1588,46 @@ def validate_and_annotate_paper(
         raise ValueError(
             f"Generated paper had {mcqs} MCQs, exceeding maximum allowed {max_mcqs}."
         )
+
+    total_marks = 0
+    unit_marks: dict[str, int] = {}
+    for sec in paper.get("sections") or []:
+        for q in sec.get("questions") or []:
+            m = int(q.get("marks") or 0)
+            total_marks += m
+            u_key = str(q.get("unit") or q.get("chapter") or "General").strip()
+            unit_marks[u_key] = unit_marks.get(u_key, 0) + m
+
+    if cbse_weightage:
+        expected_total_marks = sum(int(u["marks"]) for u in cbse_weightage)
+        if total_marks != expected_total_marks:
+            raise ValueError(
+                f"Total marks across questions was {total_marks} instead of official {expected_total_marks}."
+            )
+        mismatches = []
+        for u in cbse_weightage:
+            target_unit = u["unit"]
+            target_prefix = target_unit.split(":")[0].strip().lower()
+            actual = unit_marks.get(target_unit)
+            if actual is None:
+                actual = sum(
+                    val for k, val in unit_marks.items()
+                    if target_unit.lower() in k.lower() or k.lower() in target_unit.lower() or k.lower().startswith(target_prefix)
+                )
+            if actual != int(u["marks"]):
+                mismatches.append(f"{target_unit}: got {actual}M, required {u['marks']}M")
+        if mismatches:
+            raise ValueError(
+                "Official CBSE unit marks mismatch (" + "; ".join(mismatches) + "). Adjust question units/splits to match EXACTLY."
+            )
+
     paper["appearingYear"] = paper.get("appearingYear") or appearing_year
+    paper["unitWeightageSummary"] = unit_marks
     paper["compositionStats"] = {
         "totalQuestions": total,
         "mcqCount": mcqs,
         "subjectiveCount": subjective,
+        "totalMarks": total_marks,
         "appearingYear": appearing_year,
     }
     return paper
@@ -1203,6 +1682,7 @@ def generate_multiple_papers(api_key: str, model: str, payload: dict) -> tuple[l
         groundings.append(syl_grounding)
 
     board_bp = resolve_board_blueprint(exam, subject, syllabus_ctx)
+    cbse_weightage = resolve_official_cbse_weightage(exam, subject)
     raw_q_count = payload.get("questionCount")
     if raw_q_count in (None, "", "board-standard"):
         question_count = board_bp["totalQuestions"]
@@ -1239,13 +1719,36 @@ def generate_multiple_papers(api_key: str, model: str, payload: dict) -> tuple[l
                     temperature=0.32 + (idx * 0.04),
                     timeout=140,
                 )
-                validate_and_annotate_paper(
-                    paper,
-                    question_count,
-                    max_mcqs,
-                    appearing_year,
-                    allow_tolerance=allow_tolerance,
-                )
+                try:
+                    validate_and_annotate_paper(
+                        paper,
+                        question_count,
+                        max_mcqs,
+                        appearing_year,
+                        allow_tolerance=allow_tolerance,
+                        cbse_weightage=cbse_weightage if is_board_standard else None,
+                    )
+                except ValueError as exc:
+                    if is_board_standard and cbse_weightage and "Official CBSE unit marks mismatch" in str(exc):
+                        paper = rebalance_cbse_unit_weightage(
+                            api_key=api_key,
+                            model=model,
+                            paper=paper,
+                            cbse_weightage=cbse_weightage,
+                            appearing_year=appearing_year,
+                            mismatch_reason=str(exc),
+                            subject=subject,
+                        )
+                        validate_and_annotate_paper(
+                            paper,
+                            question_count,
+                            max_mcqs,
+                            appearing_year,
+                            allow_tolerance=allow_tolerance,
+                            cbse_weightage=cbse_weightage,
+                        )
+                    else:
+                        raise
                 paper = audit_and_repair_paper(api_key, model, paper, appearing_year)
                 return idx, paper, grounding
             except ValueError as exc:
@@ -1264,7 +1767,7 @@ def generate_multiple_papers(api_key: str, model: str, payload: dict) -> tuple[l
 
     results: dict[int, dict] = {}
 
-    with ThreadPoolExecutor(max_workers=min(3, paper_count)) as pool:
+    with ThreadPoolExecutor(max_workers=min(2, paper_count)) as pool:
         futures = [pool.submit(_generate_one, i) for i in range(paper_count)]
         for fut in as_completed(futures):
             idx, paper, grounding = fut.result()
@@ -1335,7 +1838,7 @@ class ExampointHandler(BaseHTTPRequestHandler):
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
 
-        if path not in ("/api/analyze", "/api/syllabus", "/api/generate-paper", "/api/generate-papers", "/api/export-docx"):
+        if path not in ("/api/analyze", "/api/syllabus", "/api/generate-paper", "/api/generate-papers", "/api/verify-papers", "/api/export-docx"):
             self._send_json(404, {"error": f"Unknown API route: {path}"})
             return
 
@@ -1435,43 +1938,36 @@ class ExampointHandler(BaseHTTPRequestHandler):
                         "grounding": grounding,
                     },
                 )
-            else:
-                exam = str(payload.get("exam") or "12th CBSE").strip()
-                subject = str(payload.get("subject") or "Physics").strip()
-                board_bp = resolve_board_blueprint(exam, subject, payload.get("syllabusContext"))
-                raw_q_count = payload.get("questionCount")
-                is_board_standard = raw_q_count in (None, "", "board-standard")
-                question_count = board_bp["totalQuestions"] if is_board_standard else int(raw_q_count)
-                raw_max_mcqs = payload.get("maxMcqs")
-                max_mcqs = (
-                    board_bp["officialMcqs"]
-                    if raw_max_mcqs in (None, "", "board-standard")
-                    else max(0, min(int(raw_max_mcqs), question_count))
-                )
+            elif path == "/api/verify-papers":
+                papers_in = payload.get("papers") or []
+                if not isinstance(papers_in, list) or not papers_in:
+                    raise ValueError("No sample papers provided for verification.")
                 appearing_year = str(payload.get("appearingYear") or "2026-27 (Appearing 2027)").strip()
-                sys_inst, prompt = build_paper_prompt(payload, set_index=0, total_papers=1)
-                result, grounding = call_gemini_with_search(
-                    api_key=api_key,
-                    model=model,
-                    prompt=prompt,
-                    system_instruction=sys_inst,
-                    temperature=0.35,
-                    timeout=140,
-                )
-                validate_and_annotate_paper(
-                    result,
-                    question_count,
-                    max_mcqs,
-                    appearing_year,
-                    allow_tolerance=is_board_standard and not board_bp["strictExactCount"],
-                )
-                result = audit_and_repair_paper(api_key, model, result, appearing_year)
+                force = bool(payload.get("force", False))
+                verified = verify_papers_bundle(api_key, model, papers_in, appearing_year, force=force)
                 self._send_json(
                     200,
                     {
                         "mode": "live-gemini-search",
                         "model": validate_model_name(model),
-                        "paper": result,
+                        "papers": verified,
+                    },
+                )
+            else:
+                single_payload = dict(payload)
+                single_payload["paperCount"] = 1
+                papers, syllabus, grounding = generate_multiple_papers(
+                    api_key=api_key,
+                    model=model,
+                    payload=single_payload,
+                )
+                self._send_json(
+                    200,
+                    {
+                        "mode": "live-gemini-search",
+                        "model": validate_model_name(model),
+                        "paper": papers[0],
+                        "syllabus": syllabus,
                         "grounding": grounding,
                     },
                 )

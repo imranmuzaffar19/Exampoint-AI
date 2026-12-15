@@ -467,8 +467,8 @@ window.EXAMPOINT_DEMO_DATA = {
 
 window.EXAMPOINT_STATIC_CATALOG = {
   models: [
-    { id: "gemini-3.1-flash-lite", label: "Gemini 3.1 Flash-Lite (Recommended — Fast & Reliable)" },
-    { id: "gemini-3.5-flash", label: "Gemini 3.5 Flash" },
+    { id: "gemini-3.5-flash", label: "Gemini 3.5 Flash (Recommended — High Accuracy)" },
+    { id: "gemini-3.1-flash-lite", label: "Gemini 3.1 Flash-Lite (Fast Fallback)" },
     { id: "gemini-3.8-flash", label: "Gemini 3.8 Flash" },
     { id: "gemini-3.1-pro-preview", label: "Gemini 3.1 Pro Preview" },
     { id: "gemini-flash-latest", label: "Gemini Flash Latest" },

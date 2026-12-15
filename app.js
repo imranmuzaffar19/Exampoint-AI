@@ -80,16 +80,20 @@
     showAllSolutionsToggle: document.getElementById("showAllSolutionsToggle"),
     includeMarkingSchemeToggle: document.getElementById("includeMarkingSchemeToggle"),
     quizScorePill: document.getElementById("quizScorePill"),
+    verifyAllBtn: document.getElementById("verifyAllBtn"),
+    printAllBtn: document.getElementById("printAllBtn"),
+    printSingleBtn: document.getElementById("printSingleBtn"),
     exportDocxBtn: document.getElementById("exportDocxBtn"),
+    exportSingleDocxBtn: document.getElementById("exportSingleDocxBtn"),
     exportMdBtn: document.getElementById("exportMdBtn"),
     exportJsonBtn: document.getElementById("exportJsonBtn"),
-    printPaperBtn: document.getElementById("printPaperBtn"),
     paperLoading: document.getElementById("paperLoading"),
     paperLoadingTitle: document.getElementById("paperLoadingTitle"),
     paperLoadingSubtitle: document.getElementById("paperLoadingSubtitle"),
     paperSyllabusStrip: document.getElementById("paperSyllabusStrip"),
     paperSwitcher: document.getElementById("paperSwitcher"),
     paperSheet: document.getElementById("paperSheet"),
+    allPapersPrintSheet: document.getElementById("allPapersPrintSheet"),
 
     historyList: document.getElementById("historyList"),
     clearHistoryBtn: document.getElementById("clearHistoryBtn"),
@@ -672,10 +676,15 @@
         const qTotal = (p.sections || []).reduce((acc, s) => acc + (s.questions || []).length, 0);
         const label = p.setLabel || `Paper ${idx + 1}`;
         const sub = p.focusTitle || p.paperMode || `${qTotal} Questions`;
+        const verifiedBadge = p.auditMeta?.verified
+          ? `<span style="color:#10b981; font-weight:700;">✓ Verified</span>`
+          : state.currentMode === "live"
+          ? `<span style="color:#f59e0b;">Needs Audit</span>`
+          : `<span>Preview</span>`;
         return `
           <button type="button" class="paper-pill-btn ${idx === state.activePaperIndex ? "active" : ""}" data-paper-idx="${idx}">
             <span class="paper-pill-title">${escapeHtml(label)}</span>
-            <span class="paper-pill-sub">${escapeHtml(sub)} · ${qTotal} Qs</span>
+            <span class="paper-pill-sub">${escapeHtml(sub)} · ${qTotal} Qs · ${verifiedBadge}</span>
           </button>
         `;
       })
@@ -689,24 +698,14 @@
     });
   }
 
-  // Rendering: Sample Paper Studio
-  function renderPaper() {
-    renderPaperSwitcher();
-    const rawPaper = getActivePaper();
-    if (!rawPaper) {
-      el.paperSheet.innerHTML = `<p class="muted">No sample paper generated yet.</p>`;
-      return;
-    }
+  function buildPaperSheetHtml(rawPaper, { interactive = true, paperIndex = state.activePaperIndex } = {}) {
     const paper = window.EXAMPOINT_BROWSER_CLIENT?.normalizePaperMath
       ? window.EXAMPOINT_BROWSER_CLIENT.normalizePaperMath(structuredClone(rawPaper))
       : rawPaper;
 
-    const practiceOn = el.practiceModeToggle.checked;
-    const showAllSolutions = el.showAllSolutionsToggle.checked;
-    const answers = getActiveQuizAnswers();
-    el.paperBadge.textContent =
-      state.currentMode === "live" ? `${state.papers.length} AI Sets` : `${state.papers.length} Preview Sets`;
-
+    const practiceOn = interactive && el.practiceModeToggle.checked;
+    const showAllSolutions = interactive && el.showAllSolutionsToggle.checked;
+    const answers = interactive ? getActiveQuizAnswers() : {};
     const instructionsHtml = (paper.generalInstructions || [])
       .map((inst) => `<li>${escapeHtml(inst)}</li>`)
       .join("");
@@ -744,7 +743,7 @@
             const orQ = q.orQuestion && q.orQuestion.questionText ? q.orQuestion : null;
 
             return `
-              <div class="question-card" id="card-${escapeHtml(qKey)}">
+              <div class="question-card" id="${interactive ? `card-${escapeHtml(qKey)}` : `p${paperIndex}-card-${escapeHtml(qKey)}`}">
                 <div class="q-meta">
                   <div class="q-tags">
                     <strong>Q${escapeHtml(q.number)}.</strong>
@@ -763,6 +762,7 @@
                        <div class="or-block">${escapeHtml(orQ.questionText)}</div>`
                 : ""
               }
+                ${interactive ? `
                 <div class="no-print" style="display:flex; gap:0.5rem; align-items:center;">
                   <button type="button" class="btn btn-ghost toggle-sol-btn" data-target="sol-${escapeHtml(qKey)}" style="padding:0.35rem 0.7rem; font-size:0.8rem;">
                     ${shouldShowSolution ? "Hide Solution" : "Show Answer & Solution"}
@@ -775,7 +775,7 @@
                 ? `<div style="margin-top:0.55rem; padding-top:0.45rem; border-top:1px dashed rgba(16,185,129,0.4);"><strong>OR Answer:</strong> ${escapeHtml(orQ.correctAnswer || "")}\n<strong>Marking Scheme:</strong> ${escapeHtml(orQ.stepByStepSolution || "")}</div>`
                 : ""
               }
-                </div>
+                </div>` : ""}
               </div>
             `;
           })
@@ -815,7 +815,7 @@
       })
       .join("");
 
-    el.paperSheet.innerHTML = `
+    return `
       <div class="paper-header">
         <div class="board-official-strip">
           <span><strong>Roll No.:</strong> ___________________</span>
@@ -841,6 +841,10 @@
         ? `<div class="instructions-box"><strong>General Instructions:</strong><ul>${instructionsHtml}</ul></div>`
         : ""
       }
+        ${paper.unitWeightageSummary && Object.keys(paper.unitWeightageSummary).length
+        ? `<div class="instructions-box no-print" style="margin-top:0.55rem;"><strong>Official Unit / Chapter Marks Distribution:</strong> <span class="muted">${Object.entries(paper.unitWeightageSummary).map(([u, m]) => `${escapeHtml(u)}: ${escapeHtml(m)}M`).join(" · ")}</span></div>`
+        : ""
+      }
       </div>
       ${sectionsHtml}
       <div class="print-only-marking ${includeMarking ? "include-marking" : ""}">
@@ -854,6 +858,19 @@
         ${markingSchemeHtml}
       </div>
     `;
+  }
+
+  // Rendering: Sample Paper Studio
+  function renderPaper() {
+    renderPaperSwitcher();
+    const rawPaper = getActivePaper();
+    if (!rawPaper) {
+      el.paperSheet.innerHTML = `<p class="muted">No sample paper generated yet.</p>`;
+      return;
+    }
+    el.paperBadge.textContent =
+      state.currentMode === "live" ? `${state.papers.length} AI Sets` : `${state.papers.length} Preview Sets`;
+    el.paperSheet.innerHTML = buildPaperSheetHtml(rawPaper, { interactive: true, paperIndex: state.activePaperIndex });
 
     updateQuizScore();
 
@@ -1288,7 +1305,85 @@
     }
   }
 
-  // Export Helpers
+  // Pre-export 5-set Verification Gate & Export Helpers
+  function allPapersAlreadyVerified(papersList) {
+    if (!papersList || !papersList.length) return false;
+    return papersList.every((p) => {
+      const issues = window.EXAMPOINT_BROWSER_CLIENT?.findIntegrityIssuesBrowser
+        ? window.EXAMPOINT_BROWSER_CLIENT.findIntegrityIssuesBrowser(p)
+        : [];
+      return Boolean(p?.auditMeta?.verified) && issues.length === 0;
+    });
+  }
+
+  async function verifyPapersBundle(force = false) {
+    if (!state.papers.length) return false;
+    if (!force && allPapersAlreadyVerified(state.papers)) {
+      return true;
+    }
+    if (!hasLiveKey()) {
+      showBanner("Preview papers are unverified demo samples. Add a Gemini API key and generate live papers for full T=0 math verification.", "error");
+      return false;
+    }
+
+    const model = el.modelSelect.value;
+    const appearingYear = el.appearingYearSelect.value;
+    el.paperLoadingTitle.textContent = `Auditing & verifying all ${state.papers.length} sample paper sets...`;
+    el.paperLoadingSubtitle.textContent = `Re-solving every question, checking solvability, MCQ options, and answer keys across Sets A–E before export.`;
+    el.paperLoading.classList.remove("hidden");
+    el.verifyAllBtn.disabled = true;
+    el.exportDocxBtn.disabled = true;
+    el.exportSingleDocxBtn.disabled = true;
+
+    try {
+      let json;
+      if (state.staticHostMode) {
+        const verified = await window.EXAMPOINT_BROWSER_CLIENT.verifyPapersBundleBrowser({
+          apiKey: getSavedApiKey(),
+          model,
+          papers: state.papers,
+          appearingYear,
+          force,
+        });
+        json = { papers: verified };
+      } else {
+        const resp = await fetch("./api/verify-papers", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            papers: state.papers,
+            appearingYear,
+            model,
+            force,
+            apiKey: getSavedApiKey(),
+          }),
+        });
+        json = await resp.json();
+        if (!resp.ok) throw new Error(json.error || `HTTP ${resp.status}`);
+      }
+
+      state.papers = json.papers || state.papers;
+      renderPaper();
+      const totalPatched = state.papers.reduce((acc, p) => acc + Number(p?.auditMeta?.patchedCount || 0), 0);
+      const allOk = allPapersAlreadyVerified(state.papers);
+      showBanner(
+        allOk
+          ? `All ${state.papers.length} sample paper sets passed independent solvability, option, and answer-key verification (${totalPatched} fixes applied)!`
+          : `Audit completed across ${state.papers.length} sets (${totalPatched} fixes applied). Review any flagged set badge above.`,
+        allOk ? "success" : "info"
+      );
+      return true;
+    } catch (err) {
+      showBanner(`Pre-export verification failed: ${err.message}`, "error");
+      return false;
+    } finally {
+      el.paperLoading.classList.add("hidden");
+      el.verifyAllBtn.disabled = false;
+      el.exportDocxBtn.disabled = false;
+      el.exportSingleDocxBtn.disabled = false;
+    }
+  }
+
   function downloadFile(filename, content, mimeType) {
     const blob = new Blob([content], { type: mimeType });
     const url = URL.createObjectURL(blob);
@@ -1301,21 +1396,29 @@
     URL.revokeObjectURL(url);
   }
 
-  async function exportPaperDocx() {
+  async function exportPaperDocx(onlyActive = false) {
     if (!state.papers.length) return;
     hideBanner();
+    if (state.currentMode === "live" && !allPapersAlreadyVerified(state.papers)) {
+      const ok = await verifyPapersBundle(false);
+      if (!ok) return;
+    }
+    const targetPapers = onlyActive ? [getActivePaper()].filter(Boolean) : state.papers;
+    if (!targetPapers.length) return;
+
     el.exportDocxBtn.disabled = true;
+    el.exportSingleDocxBtn.disabled = true;
     try {
       const includeSolutions = el.includeMarkingSchemeToggle?.checked ?? true;
       let blob;
       if (state.staticHostMode) {
-        blob = window.EXAMPOINT_BROWSER_CLIENT.buildDocxBlobBrowser(state.papers, includeSolutions);
+        blob = window.EXAMPOINT_BROWSER_CLIENT.buildDocxBlobBrowser(targetPapers, includeSolutions);
       } else {
         const resp = await fetch("./api/export-docx", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            papers: state.papers,
+            papers: targetPapers,
             includeSolutions,
           }),
         });
@@ -1325,12 +1428,13 @@
         }
         blob = await resp.blob();
       }
-      const first = state.papers[0];
+      const first = targetPapers[0];
       const safeSlug = `${first.exam}_${first.subject}`.toLowerCase().replace(/[^a-z0-9]+/g, "_");
+      const setTag = onlyActive ? `_${(first.setLabel || "set").toLowerCase().replace(/[^a-z0-9]+/g, "_")}` : `_${targetPapers.length}_sets`;
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `${safeSlug}_${state.papers.length}_board_sample_papers.docx`;
+      a.download = `${safeSlug}${setTag}_board_sample_paper.docx`;
       document.body.appendChild(a);
       a.click();
       a.remove();
@@ -1339,11 +1443,51 @@
       showBanner(`DOCX export failed: ${err.message}`, "error");
     } finally {
       el.exportDocxBtn.disabled = false;
+      el.exportSingleDocxBtn.disabled = false;
     }
   }
 
-  function exportPaperMarkdown() {
+  async function printPapersPdf(printAll = false) {
     if (!state.papers.length) return;
+    if (state.currentMode === "live" && !allPapersAlreadyVerified(state.papers)) {
+      const ok = await verifyPapersBundle(false);
+      if (!ok) return;
+      showBanner("All 5 sets are now 100% verified! Click the PDF button once more to open the Print / Save as PDF dialog.", "success");
+      return;
+    }
+
+    if (printAll) {
+      el.allPapersPrintSheet.innerHTML = state.papers
+        .map(
+          (p, idx) =>
+            `<article class="paper-sheet card print-paper-bundle-item">${buildPaperSheetHtml(p, {
+              interactive: false,
+              paperIndex: idx,
+            })}</article>`
+        )
+        .join("");
+      document.body.classList.add("printing-all");
+      const cleanup = () => {
+        document.body.classList.remove("printing-all");
+        el.allPapersPrintSheet.innerHTML = "";
+        window.removeEventListener("afterprint", cleanup);
+      };
+      window.addEventListener("afterprint", cleanup);
+      window.print();
+      // Fallback cleanup if browser doesn't fire afterprint cleanly
+      setTimeout(cleanup, 1500);
+    } else {
+      document.body.classList.remove("printing-all");
+      window.print();
+    }
+  }
+
+  async function exportPaperMarkdown() {
+    if (!state.papers.length) return;
+    if (state.currentMode === "live" && !allPapersAlreadyVerified(state.papers)) {
+      const ok = await verifyPapersBundle(false);
+      if (!ok) return;
+    }
     const first = state.papers[0];
     const includeSolutions = el.includeMarkingSchemeToggle?.checked ?? true;
     const lines = [];
@@ -1395,8 +1539,12 @@
     downloadFile(`${safeSlug}_${state.papers.length}_board_sample_papers.md`, lines.join("\n"), "text/markdown;charset=utf-8");
   }
 
-  function exportPaperJson() {
+  async function exportPaperJson() {
     if (!state.papers.length) return;
+    if (state.currentMode === "live" && !allPapersAlreadyVerified(state.papers)) {
+      const ok = await verifyPapersBundle(false);
+      if (!ok) return;
+    }
     const normalized = state.papers.map((rawP) =>
       window.EXAMPOINT_BROWSER_CLIENT?.normalizePaperMath
         ? window.EXAMPOINT_BROWSER_CLIENT.normalizePaperMath(structuredClone(rawP))
@@ -1482,10 +1630,13 @@
     el.practiceModeToggle.addEventListener("change", renderPaper);
     el.showAllSolutionsToggle.addEventListener("change", renderPaper);
     el.includeMarkingSchemeToggle.addEventListener("change", renderPaper);
-    el.exportDocxBtn.addEventListener("click", exportPaperDocx);
+    el.verifyAllBtn.addEventListener("click", () => verifyPapersBundle(true));
+    el.printAllBtn.addEventListener("click", () => printPapersPdf(true));
+    el.printSingleBtn.addEventListener("click", () => printPapersPdf(false));
+    el.exportDocxBtn.addEventListener("click", () => exportPaperDocx(false));
+    el.exportSingleDocxBtn.addEventListener("click", () => exportPaperDocx(true));
     el.exportMdBtn.addEventListener("click", exportPaperMarkdown);
     el.exportJsonBtn.addEventListener("click", exportPaperJson);
-    el.printPaperBtn.addEventListener("click", () => window.print());
 
     el.clearHistoryBtn.addEventListener("click", () => {
       state.history = [];

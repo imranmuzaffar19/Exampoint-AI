@@ -1,10 +1,11 @@
 """
-Pure-Python OOXML (.docx) exporter & math-symbol normalizer for Exampoint AI.
+Pure-Python OOXML (.docx) exporter & comprehensive math-symbol normalizer for Exampoint AI.
 
 Generates an authentic two-part Microsoft Word (.docx) document with zero
 third-party dependencies:
   Part 1: Official Board Question Paper Booklet (header, instructions,
-          sections, numbered questions with [Marks] and OR internal choices)
+          chapter/unit weightage summary, sections, numbered questions with
+          [Marks] and OR internal choices)
   Part 2: Official Marking Scheme & Solutions (starts on a new page)
 """
 
@@ -53,7 +54,8 @@ STYLES_XML = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 </w:styles>
 """
 
-_SUPERSCRIPTS = str.maketrans("0123456789+-", "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻")
+_SUPERSCRIPTS = str.maketrans("0123456789+-n", "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻ⁿ")
+_SUBSCRIPTS = str.maketrans("0123456789+-", "₀₁₂₃₄₅₆₇₈₉₊₋")
 
 _LATEX_SYMBOL_MAP = [
     (r"\\times\b", "×"),
@@ -71,8 +73,26 @@ _LATEX_SYMBOL_MAP = [
     (r"\\rightarrow\b|\\to\b", "→"),
     (r"\\leftarrow\b", "←"),
     (r"\\leftrightarrow\b", "↔"),
-    (r"\\Rightarrow\b", "⇒"),
+    (r"\\Rightarrow\b|\\implies\b", "⇒"),
+    (r"\\Leftrightarrow\b|\\iff\b", "⇔"),
     (r"\\degree\b|\^\\circ\b|\\circ\b", "°"),
+    (r"\\therefore\b", "∴"),
+    (r"\\because\b", "∵"),
+    (r"\\forall\b", "∀"),
+    (r"\\exists\b", "∃"),
+    (r"\\notin\b", "∉"),
+    (r"\\in\b", "∈"),
+    (r"\\subseteq\b", "⊆"),
+    (r"\\subset\b", "⊂"),
+    (r"\\cup\b", "∪"),
+    (r"\\cap\b", "∩"),
+    (r"\\emptyset\b|\\varnothing\b", "∅"),
+    (r"\\triangle\b", "△"),
+    (r"\\angle\b", "∠"),
+    (r"\\perp\b", "⊥"),
+    (r"\\parallel\b", "∥"),
+    (r"\\cong\b", "≅"),
+    (r"\\sim\b", "∼"),
     (r"\\pi\b", "π"),
     (r"\\theta\b", "θ"),
     (r"\\alpha\b", "α"),
@@ -90,28 +110,32 @@ _LATEX_SYMBOL_MAP = [
     (r"\\Omega\b", "Ω"),
     (r"\\epsilon\b|\\varepsilon\b", "ε"),
     (r"\\tau\b", "τ"),
+    (r"\\nabla\b", "∇"),
     (r"\\int\b", "∫"),
     (r"\\sum\b", "∑"),
     (r"\\partial\b", "∂"),
-    (r"\\sin\b", "sin"),
-    (r"\\cos\b", "cos"),
-    (r"\\tan\b", "tan"),
-    (r"\\log\b", "log"),
-    (r"\\ln\b", "ln"),
+    (r"\\(sin|cos|tan|cot|sec|csc|log|ln|lim|max|min)\b", r"\1"),
     (r"\\left\b|\\right\b", ""),
+    (r"\\(?:quad|qquad)\b", "  "),
+    (r"\\[,;:!]", " "),
+    (r"\\%", "%"),
+    (r"\\&", "&"),
 ]
 
 
 def repair_json_latex_escapes(raw_text: str) -> str:
     """Escape raw LaTeX backslashes inside JSON text before json.loads()."""
-    # Fix invalid JSON escapes like \d, \s, \c, \p, \l, \g, \a, \o, \i, \m
-    # AND LaTeX commands starting with valid JSON escapes (\times, \theta, \tau, \tan, \frac, \beta, \rho, \right, \neq)
     raw_text = re.sub(
-        r'(?<!\\)\\(times|theta|tau|tan|to|frac|forall|beta|binom|rho|right|rightarrow|neq|nu|nabla)\b',
+        r'(?<!\\)\\('
+        r'times|theta|tau|tan|to|triangle|textbf|textit|text|therefore|top|tilde|'
+        r'frac|forall|flat|fbox|'
+        r'beta|binom|bar|big|Big|bullet|boxed|because|begin|bot|'
+        r'rho|right|rightarrow|Rightarrow|rangle|rceil|rfloor|rm|'
+        r'neq|ne|nu|nabla|notin|ni|natural|newline|nmid'
+        r')\b',
         r'\\\\\1',
         raw_text,
     )
-    # Any remaining single backslash not followed by valid JSON escape char (", \, /, b, f, n, r, t, uXXXX)
     raw_text = re.sub(r'(?<!\\)\\(?!(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))', r'\\\\', raw_text)
     return raw_text
 
@@ -122,17 +146,36 @@ def normalize_math_text(text: str) -> str:
         return ""
     s = str(text)
 
-    # Recover control characters accidentally produced by unescaped JSON \t, \f, \b, \r in LaTeX
-    s = re.sub(r"\x09(imes|heta|au|an\b|o\b)", lambda m: {"imes": "×", "heta": "θ", "au": "τ", "an": "tan", "o": "→"}[m.group(1)], s)
+    # Recover control characters accidentally produced by unescaped JSON \t, \f, \b, \r, \n in LaTeX
+    tab_map = {
+        "imes": "×", "heta": "θ", "au": "τ", "an": "tan", "o": "→",
+        "riangle": "△", "herefore": "∴", "ext": "", "extbf": "", "extit": "",
+    }
+    s = re.sub(
+        r"\x09(imes|heta|au|an\b|o\b|riangle|herefore|extbf|extit|ext)",
+        lambda m: tab_map.get(m.group(1), m.group(1)),
+        s,
+    )
     s = re.sub(r"\x0c(rac)\b", lambda _: r"\frac", s)
+    s = re.sub(r"\x0c(orall)\b", "∀", s)
     s = re.sub(r"\x08(eta)\b", "β", s)
-    s = re.sub(r"\x0d(ho|ightarrow|ight)\b", lambda m: {"ho": "ρ", "ightarrow": "→", "ight": ""}[m.group(1)], s)
+    s = re.sub(r"\x08(ecause)\b", "∵", s)
+    s = re.sub(r"\x08(inom)\b", lambda _: r"\binom", s)
+    s = re.sub(
+        r"\x0d(ho|ightarrow|ight)",
+        lambda m: {"ho": "ρ", "ightarrow": "→", "ight": ""}[m.group(1)],
+        s,
+    )
+    s = re.sub(r"\x0a(otin|eq|abla|u)\b", lambda m: {"otin": "∉", "eq": "≠", "abla": "∇", "u": "ν"}[m.group(1)], s)
 
     # Strip $...$ or $$...$$ delimiters
     s = re.sub(r"\$\$([^$]+)\$\$", r"\1", s)
     s = re.sub(r"\$([^$\n]+)\$", r"\1", s)
 
-    # Convert \frac{a}{b} (handles simple nested braces up to 2 levels)
+    # Convert \binom{n}{r} -> C(n, r)
+    s = re.sub(r"\\binom\s*\{([^{}]+)\}\s*\{([^{}]+)\}", r"C(\1, \2)", s)
+
+    # Convert \frac{a}{b} (handles nested braces up to 3 levels)
     for _ in range(3):
         s = re.sub(
             r"\\frac\s*\{([^{}]+)\}\s*\{([^{}]+)\}",
@@ -142,25 +185,39 @@ def normalize_math_text(text: str) -> str:
             s,
         )
 
-    # Convert \sqrt{x} -> √(x) or √x
+    # Convert \sqrt[n]{x} and \sqrt{x}
+    s = re.sub(r"\\sqrt\s*\[([^\]]+)\]\s*\{([^{}]+)\}", r"(\2)^(1/\1)", s)
     s = re.sub(
         r"\\sqrt\s*\{([^{}]+)\}",
         lambda m: f"√{m.group(1)}" if re.fullmatch(r"[A-Za-z0-9]+", m.group(1).strip()) else f"√({m.group(1)})",
         s,
     )
 
+    # Convert \vec{E}, \hat{i}, \bar{x}, \overline{AB}, \text{...}
+    s = re.sub(r"\\(?:text|mathrm|mathbf|mathit|textbf|textit|operatorname)\s*\{([^{}]+)\}", r"\1", s)
+    s = re.sub(r"\\vec\s*\{([^{}]+)\}", r"\1⃗", s)
+    s = re.sub(r"\\hat\s*\{([^{}]+)\}", r"\1̂", s)
+    s = re.sub(r"\\(?:bar|overline)\s*\{([^{}]+)\}", r"\1̄", s)
+    s = re.sub(r"\\(?:boxed)\s*\{([^{}]+)\}", r"\1", s)
+
     # Replace LaTeX commands with crisp Unicode math operators/symbols
     for pattern, repl in _LATEX_SYMBOL_MAP:
         s = re.sub(pattern, repl, s)
 
-    # Convert ^{exp} or ^2, ^3, ^-1 etc. into Unicode superscripts
-    s = re.sub(r"\^\{([0-9+\-]+)\}", lambda m: m.group(1).translate(_SUPERSCRIPTS), s)
+    # Convert ^{exp} and ^2, ^-1, etc. into Unicode superscripts
+    s = re.sub(r"\^\{([0-9+\-n]+)\}", lambda m: m.group(1).translate(_SUPERSCRIPTS), s)
+    s = re.sub(r"\^\{([^{}]+)\}", r"^(\1)", s)
     s = re.sub(r"\^(-?[0-9])(?![0-9])", lambda m: m.group(1).translate(_SUPERSCRIPTS), s)
 
-    # Convert \text{...} or \mathrm{...} -> plain inner text
-    s = re.sub(r"\\(?:text|mathrm|mathbf|mathit)\s*\{([^{}]+)\}", r"\1", s)
+    # Convert _{sub} into clean subscripts or plain label without braces
+    s = re.sub(r"_\{([0-9+\-]+)\}", lambda m: m.group(1).translate(_SUBSCRIPTS), s)
+    s = re.sub(r"_\{([A-Za-z0-9,]+)\}", r"_\1", s)
 
-    # Clean redundant whitespace without collapsing newlines
+    # Remove any leftover stray LaTeX backslash commands like \displaystyle, \limits
+    s = re.sub(r"\\(?:displaystyle|textstyle|limits|nolimits|hspace\*?\{[^{}]*\})\b", "", s)
+    s = re.sub(r"\\([A-Za-z]+)", r"\1", s)
+
+    # Clean redundant spaces while preserving newlines
     s = re.sub(r"[ \t]{2,}", " ", s)
     return s.strip()
 
@@ -185,7 +242,7 @@ def normalize_paper_math(paper: dict) -> dict:
         for q in sec.get("questions") or []:
             if not isinstance(q, dict):
                 continue
-            for field in ("questionText", "correctAnswer", "stepByStepSolution", "pyqReference", "chapter"):
+            for field in ("questionText", "correctAnswer", "stepByStepSolution", "pyqReference", "chapter", "unit"):
                 if isinstance(q.get(field), str):
                     q[field] = normalize_math_text(q[field])
             if isinstance(q.get("options"), list):

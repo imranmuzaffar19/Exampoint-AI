@@ -5,7 +5,8 @@
 (() => {
   "use strict";
 
-  const DEFAULT_MODEL = "gemini-3.1-flash-lite";
+  const DEFAULT_MODEL = "gemini-3.5-flash";
+  const FALLBACK_MODEL = "gemini-3.1-flash-lite";
 
   const PAPER_SET_BLUEPRINTS = [
     {
@@ -46,17 +47,25 @@
   const SUPERSCRIPTS = {
     "0": "⁰", "1": "¹", "2": "²", "3": "³", "4": "⁴",
     "5": "⁵", "6": "⁶", "7": "⁷", "8": "⁸", "9": "⁹",
-    "+": "⁺", "-": "⁻",
+    "+": "⁺", "-": "⁻", "n": "ⁿ",
+  };
+  const SUBSCRIPTS = {
+    "0": "₀", "1": "₁", "2": "₂", "3": "₃", "4": "₄",
+    "5": "₅", "6": "₆", "7": "₇", "8": "₈", "9": "₉",
+    "+": "₊", "-": "₋",
   };
 
   function toSuperscript(str) {
-    return String(str).replace(/[0-9+\-]/g, (c) => SUPERSCRIPTS[c] || c);
+    return String(str).replace(/[0-9+\-n]/g, (c) => SUPERSCRIPTS[c] || c);
+  }
+  function toSubscript(str) {
+    return String(str).replace(/[0-9+\-]/g, (c) => SUBSCRIPTS[c] || c);
   }
 
   function repairJsonLatexEscapes(rawText) {
     let out = String(rawText || "");
     out = out.replace(
-      /(?<!\\)\\(times|theta|tau|tan|to|frac|forall|beta|binom|rho|right|rightarrow|neq|nu|nabla)\b/g,
+      /(?<!\\)\\(times|theta|tau|tan|to|triangle|textbf|textit|text|therefore|top|tilde|frac|forall|flat|fbox|beta|binom|bar|big|Big|bullet|boxed|because|begin|bot|rho|right|rightarrow|Rightarrow|rangle|rceil|rfloor|rm|neq|ne|nu|nabla|notin|ni|natural|newline|nmid)\b/g,
       "\\\\$1"
     );
     out = out.replace(/(?<!\\)\\(?!(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))/g, "\\\\");
@@ -67,15 +76,27 @@
     if (text === null || text === undefined) return "";
     let s = String(text);
 
-    // Recover control characters produced by unescaped JSON \t, \f, \b, \r in LaTeX
-    s = s.replace(/\x09(imes|heta|au|an\b|o\b)/g, (_, k) => ({ imes: "×", heta: "θ", au: "τ", an: "tan", o: "→" }[k]));
+    // Recover control characters produced by unescaped JSON \t, \f, \b, \r, \n in LaTeX
+    const tabMap = {
+      imes: "×", heta: "θ", au: "τ", an: "tan", o: "→",
+      riangle: "△", herefore: "∴", ext: "", extbf: "", extit: "",
+    };
+    s = s.replace(
+      /\x09(imes|heta|au|an\b|o\b|riangle|herefore|extbf|extit|ext)/g,
+      (_, k) => tabMap[k] || k
+    );
     s = s.replace(/\x0c(rac)\b/g, "\\frac");
+    s = s.replace(/\x0c(orall)\b/g, "∀");
     s = s.replace(/\x08(eta)\b/g, "β");
-    s = s.replace(/\x0d(ho|ightarrow|ight)\b/g, (_, k) => ({ ho: "ρ", ightarrow: "→", ight: "" }[k]));
+    s = s.replace(/\x08(ecause)\b/g, "∵");
+    s = s.replace(/\x08(inom)\b/g, "\\binom");
+    s = s.replace(/\x0d(ho|ightarrow|ight)/g, (_, k) => ({ ho: "ρ", ightarrow: "→", ight: "" }[k]));
+    s = s.replace(/\x0a(otin|eq|abla|u)\b/g, (_, k) => ({ otin: "∉", eq: "≠", abla: "∇", u: "ν" }[k]));
 
     // Strip $...$ or $$...$$ delimiters
     s = s.replace(/\$\$([^$]+)\$\$/g, "$1");
     s = s.replace(/\$([^$\n]+)\$/g, "$1");
+    s = s.replace(/\\binom\s*\{([^{}]+)\}\s*\{([^{}]+)\}/g, "C($1, $2)");
 
     // Convert \frac{a}{b}
     for (let i = 0; i < 3; i += 1) {
@@ -85,10 +106,15 @@
       });
     }
 
-    // Convert \sqrt{x}
+    // Convert \sqrt[n]{x} and \sqrt{x}
+    s = s.replace(/\\sqrt\s*\[([^\]]+)\]\s*\{([^{}]+)\}/g, "($2)^(1/$1)");
     s = s.replace(/\\sqrt\s*\{([^{}]+)\}/g, (_, x) =>
       /^[A-Za-z0-9]+$/.test(x.trim()) ? `√${x}` : `√(${x})`
     );
+    s = s.replace(/\\(?:text|mathrm|mathbf|mathit|textbf|textit|operatorname|boxed)\s*\{([^{}]+)\}/g, "$1");
+    s = s.replace(/\\vec\s*\{([^{}]+)\}/g, "$1⃗");
+    s = s.replace(/\\hat\s*\{([^{}]+)\}/g, "$1̂");
+    s = s.replace(/\\(?:bar|overline)\s*\{([^{}]+)\}/g, "$1̄");
 
     const replacements = [
       [/\\times\b/g, "×"],
@@ -106,8 +132,26 @@
       [/\\rightarrow\b|\\to\b/g, "→"],
       [/\\leftarrow\b/g, "←"],
       [/\\leftrightarrow\b/g, "↔"],
-      [/\\Rightarrow\b/g, "⇒"],
+      [/\\Rightarrow\b|\\implies\b/g, "⇒"],
+      [/\\Leftrightarrow\b|\\iff\b/g, "⇔"],
       [/\\degree\b|\^\\circ\b|\\circ\b/g, "°"],
+      [/\\therefore\b/g, "∴"],
+      [/\\because\b/g, "∵"],
+      [/\\forall\b/g, "∀"],
+      [/\\exists\b/g, "∃"],
+      [/\\notin\b/g, "∉"],
+      [/\\in\b/g, "∈"],
+      [/\\subseteq\b/g, "⊆"],
+      [/\\subset\b/g, "⊂"],
+      [/\\cup\b/g, "∪"],
+      [/\\cap\b/g, "∩"],
+      [/\\emptyset\b|\\varnothing\b/g, "∅"],
+      [/\\triangle\b/g, "△"],
+      [/\\angle\b/g, "∠"],
+      [/\\perp\b/g, "⊥"],
+      [/\\parallel\b/g, "∥"],
+      [/\\cong\b/g, "≅"],
+      [/\\sim\b/g, "∼"],
       [/\\pi\b/g, "π"],
       [/\\theta\b/g, "θ"],
       [/\\alpha\b/g, "α"],
@@ -125,19 +169,28 @@
       [/\\Omega\b/g, "Ω"],
       [/\\varepsilon\b|\\epsilon\b/g, "ε"],
       [/\\tau\b/g, "τ"],
+      [/\\nabla\b/g, "∇"],
       [/\\int\b/g, "∫"],
       [/\\sum\b/g, "∑"],
       [/\\partial\b/g, "∂"],
-      [/\\(sin|cos|tan|log|ln)\b/g, "$1"],
+      [/\\(sin|cos|tan|cot|sec|csc|log|ln|lim|max|min)\b/g, "$1"],
       [/\\left\b|\\right\b/g, ""],
-      [/\\(?:text|mathrm|mathbf|mathit)\s*\{([^{}]+)\}/g, "$1"],
+      [/\\(?:quad|qquad)\b/g, "  "],
+      [/\\[,;:!]/g, " "],
+      [/\\%/g, "%"],
+      [/\\&/g, "&"],
     ];
     for (const [pat, rep] of replacements) {
       s = s.replace(pat, rep);
     }
 
-    s = s.replace(/\^\{([0-9+\-]+)\}/g, (_, exp) => toSuperscript(exp));
+    s = s.replace(/\^\{([0-9+\-n]+)\}/g, (_, exp) => toSuperscript(exp));
+    s = s.replace(/\^\{([^{}]+)\}/g, "^($1)");
     s = s.replace(/\^(-?[0-9])(?![0-9])/g, (_, exp) => toSuperscript(exp));
+    s = s.replace(/_\{([0-9+\-]+)\}/g, (_, sub) => toSubscript(sub));
+    s = s.replace(/_\{([A-Za-z0-9,]+)\}/g, "_$1");
+    s = s.replace(/\\(?:displaystyle|textstyle|limits|nolimits)\b/g, "");
+    s = s.replace(/\\([A-Za-z]+)/g, "$1");
     s = s.replace(/[ \t]{2,}/g, " ");
     return s.trim();
   }
@@ -298,14 +351,16 @@
     }
   }
 
-  async function callGeminiWithSearch({ apiKey, model, prompt, systemInstruction, temperature = 0.25, timeoutMs = 120000 }) {
+  async function callGeminiWithSearch({ apiKey, model, prompt, systemInstruction, temperature = 0.25, timeoutMs = 120000, useSearch = true }) {
     const safeModel = validateModelName(model);
-    const attempts = [
-      [safeModel, true, Math.min(timeoutMs, 30000)],
-      [safeModel, false, timeoutMs],
-    ];
+    const attempts = [];
+    if (useSearch) attempts.push([safeModel, true, Math.min(timeoutMs, 30000)]);
+    attempts.push([safeModel, false, timeoutMs]);
     if (safeModel !== DEFAULT_MODEL) {
       attempts.push([DEFAULT_MODEL, false, timeoutMs]);
+    }
+    if (safeModel !== FALLBACK_MODEL && DEFAULT_MODEL !== FALLBACK_MODEL) {
+      attempts.push([FALLBACK_MODEL, false, timeoutMs]);
     }
 
     let responseJson = null;
@@ -314,29 +369,40 @@
     let fallbackNote = "";
 
     for (let i = 0; i < attempts.length; i += 1) {
-      const [candModel, useSearch, candTimeout] = attempts[i];
-      try {
-        responseJson = await postGenerateContent({
-          apiKey,
-          model: candModel,
-          prompt,
-          systemInstruction,
-          temperature,
-          useSearch,
-          timeoutMs: candTimeout,
-        });
-        effectiveModel = candModel;
-        if (!useSearch && lastError) {
-          fallbackNote = `Google Search Grounding unavailable on this API key/tier (${lastError}); generated directly using ${effectiveModel}.`;
+      const [candModel, candSearch, candTimeout] = attempts[i];
+      for (let rateTry = 0; rateTry < 2; rateTry += 1) {
+        try {
+          responseJson = await postGenerateContent({
+            apiKey,
+            model: candModel,
+            prompt,
+            systemInstruction,
+            temperature,
+            useSearch: candSearch,
+            timeoutMs: candTimeout,
+          });
+          effectiveModel = candModel;
+          if (!candSearch && useSearch && lastError) {
+            fallbackNote = `Google Search Grounding unavailable on this API key/tier (${lastError}); generated directly using ${effectiveModel}.`;
+          }
+          break;
+        } catch (err) {
+          lastError = err.message || String(err);
+          if (lastError.includes("API_KEY_INVALID") || lastError.includes("HTTP 401")) {
+            throw err;
+          }
+          const isRate = lastError.includes("HTTP 429") || lastError.includes("RESOURCE_EXHAUSTED");
+          if (isRate && !candSearch && rateTry === 0) {
+            const m = lastError.match(/retry in (\d+(?:\.\d+)?)s/i);
+            const waitMs = Math.min((m ? Number(m[1]) + 1.5 : 12) * 1000, 28000);
+            await new Promise((r) => setTimeout(r, waitMs));
+            continue;
+          }
+          break;
         }
-        break;
-      } catch (err) {
-        lastError = err.message || String(err);
-        if (lastError.includes("API_KEY_INVALID") || lastError.includes("HTTP 401")) {
-          throw err;
-        }
-        if (i === attempts.length - 1) throw err;
       }
+      if (responseJson) break;
+      if (i === attempts.length - 1) throw new Error(lastError || "Gemini API failed.");
     }
 
     const candidates = responseJson?.candidates || [];
@@ -625,7 +691,7 @@ Rules:
     return { total, mcqs, subjective: Math.max(0, total - mcqs) };
   }
 
-  function validateAndAnnotatePaper(paper, expectedQuestions, maxMcqs, appearingYear, allowTolerance) {
+  function validateAndAnnotatePaper(paper, expectedQuestions, maxMcqs, appearingYear, allowTolerance, cbseWeightage) {
     const { total, mcqs, subjective } = countPaperQuestions(paper);
     if (allowTolerance) {
       if (Math.abs(total - expectedQuestions) > 3) {
@@ -637,14 +703,269 @@ Rules:
     if (mcqs > maxMcqs) {
       throw new Error(`Generated paper had ${mcqs} MCQs, exceeding maximum allowed ${maxMcqs}.`);
     }
+    const totalMarks = (paper?.sections || []).reduce(
+      (sum, s) => sum + (s?.questions || []).reduce((qs, q) => qs + Number(q?.marks || 0), 0),
+      0
+    );
+    const unitWeightageSummary = {};
+    for (const sec of paper?.sections || []) {
+      for (const q of sec?.questions || []) {
+        const uKey = String(q?.unit || q?.chapter || "General").trim();
+        unitWeightageSummary[uKey] = (unitWeightageSummary[uKey] || 0) + Number(q?.marks || 0);
+      }
+    }
+
+    if (Array.isArray(cbseWeightage) && cbseWeightage.length) {
+      const expectedTotal = cbseWeightage.reduce((a, u) => a + Number(u.marks || 0), 0);
+      if (totalMarks !== expectedTotal) {
+        throw new Error(`Total marks across questions was ${totalMarks} instead of official ${expectedTotal}.`);
+      }
+      const mismatches = [];
+      for (const u of cbseWeightage) {
+        const targetUnit = u.unit;
+        const prefix = targetUnit.split(":")[0].trim().toLowerCase();
+        let actual = unitWeightageSummary[targetUnit];
+        if (actual === undefined) {
+          actual = Object.entries(unitWeightageSummary)
+            .filter(([k]) => k.toLowerCase().includes(targetUnit.toLowerCase()) || targetUnit.toLowerCase().includes(k.toLowerCase()) || k.toLowerCase().startsWith(prefix))
+            .reduce((a, [, v]) => a + v, 0);
+        }
+        if (actual !== Number(u.marks)) {
+          mismatches.push(`${targetUnit}: got ${actual}M, required ${u.marks}M`);
+        }
+      }
+      if (mismatches.length) {
+        throw new Error(`Official CBSE unit marks mismatch (${mismatches.join("; ")}). Adjust question units/splits to match EXACTLY.`);
+      }
+    }
+
     paper.appearingYear = paper.appearingYear || appearingYear;
+    paper.unitWeightageSummary = unitWeightageSummary;
     paper.compositionStats = {
       totalQuestions: total,
       mcqCount: mcqs,
       subjectiveCount: subjective,
+      totalMarks,
       appearingYear,
     };
     return paper;
+  }
+
+  const OFFICIAL_CBSE_WEIGHTAGES = {
+    "12th cbse|physics": [
+      { unit: "Unit I & II: Electrostatics + Current Electricity", chapters: ["Electric Charges and Fields", "Electrostatic Potential and Capacitance", "Current Electricity"], marks: 16, allocation: "3×1M + 1×2M + 2×3M + 1×5M" },
+      { unit: "Unit III & IV: Magnetic Effects + EMI & AC", chapters: ["Moving Charges and Magnetism", "Magnetism and Matter", "Electromagnetic Induction", "Alternating Current"], marks: 17, allocation: "4×1M + 1×2M + 2×3M + 1×5M" },
+      { unit: "Unit V & VI: Electromagnetic Waves + Optics", chapters: ["Electromagnetic Waves", "Ray Optics and Optical Instruments", "Wave Optics"], marks: 18, allocation: "4×1M + 1×2M + 1×3M + 1×4M + 1×5M" },
+      { unit: "Unit VII & VIII: Dual Nature + Atoms & Nuclei", chapters: ["Dual Nature of Radiation and Matter", "Atoms", "Nuclei"], marks: 12, allocation: "3×1M + 1×2M + 1×3M + 1×4M" },
+      { unit: "Unit IX: Electronic Devices", chapters: ["Semiconductor Electronics"], marks: 7, allocation: "2×1M + 1×2M + 1×3M" },
+    ],
+    "12th cbse|chemistry": [
+      { unit: "Solutions", chapters: ["Solutions"], marks: 7, allocation: "2×1M + 1×2M + 1×3M" },
+      { unit: "Electrochemistry", chapters: ["Electrochemistry"], marks: 9, allocation: "1×1M + 1×3M + 1×5M" },
+      { unit: "Chemical Kinetics", chapters: ["Chemical Kinetics"], marks: 7, allocation: "2×1M + 1×5M" },
+      { unit: "d- and f-Block Elements", chapters: ["d- and f-Block Elements"], marks: 7, allocation: "2×1M + 1×2M + 1×3M" },
+      { unit: "Coordination Compounds", chapters: ["Coordination Compounds"], marks: 7, allocation: "1×1M + 1×2M + 1×4M" },
+      { unit: "Haloalkanes and Haloarenes", chapters: ["Haloalkanes and Haloarenes"], marks: 6, allocation: "1×1M + 1×2M + 1×3M" },
+      { unit: "Alcohols, Phenols and Ethers", chapters: ["Alcohols, Phenols and Ethers"], marks: 6, allocation: "3×1M + 1×3M" },
+      { unit: "Aldehydes, Ketones and Carboxylic Acids", chapters: ["Aldehydes, Ketones and Carboxylic Acids"], marks: 8, allocation: "1×3M + 1×5M" },
+      { unit: "Amines", chapters: ["Amines"], marks: 6, allocation: "1×1M + 1×2M + 1×3M" },
+      { unit: "Biomolecules", chapters: ["Biomolecules"], marks: 7, allocation: "3×1M + 1×4M" },
+    ],
+    "12th cbse|mathematics": [
+      { unit: "Unit I: Relations and Functions", chapters: ["Relations and Functions", "Inverse Trigonometric Functions"], marks: 8, allocation: "3×1M + 1×2M + 1×3M" },
+      { unit: "Unit II: Algebra", chapters: ["Matrices", "Determinants"], marks: 10, allocation: "3×1M + 1×2M + 1×5M" },
+      { unit: "Unit III: Calculus", chapters: ["Continuity & Differentiability", "Applications of Derivatives", "Integrals", "Applications of Integrals", "Differential Equations"], marks: 35, allocation: "8×1M + 2×2M + 3×3M + 2×5M + 1×4M" },
+      { unit: "Unit IV: Vectors and 3D Geometry", chapters: ["Vectors", "Three-Dimensional Geometry"], marks: 14, allocation: "3×1M + 1×2M + 1×5M + 1×4M" },
+      { unit: "Unit V: Linear Programming", chapters: ["Linear Programming"], marks: 5, allocation: "2×1M + 1×3M" },
+      { unit: "Unit VI: Probability", chapters: ["Probability"], marks: 8, allocation: "1×1M + 1×3M + 1×4M" },
+    ],
+    "12th cbse|biology": [
+      { unit: "Unit VI: Reproduction", chapters: ["Sexual Reproduction in Flowering Plants", "Human Reproduction", "Reproductive Health"], marks: 16, allocation: "4×1M + 1×2M + 2×3M + 1×4M" },
+      { unit: "Unit VII: Genetics and Evolution", chapters: ["Principles of Inheritance", "Molecular Basis of Inheritance", "Evolution"], marks: 20, allocation: "3×1M + 1×2M + 2×3M + 1×4M + 1×5M" },
+      { unit: "Unit VIII: Biology and Human Welfare", chapters: ["Human Health and Diseases", "Microbes in Human Welfare"], marks: 12, allocation: "3×1M + 2×2M + 1×5M" },
+      { unit: "Unit IX: Biotechnology", chapters: ["Biotechnology Principles & Processes", "Applications"], marks: 12, allocation: "2×1M + 1×2M + 1×3M + 1×5M" },
+      { unit: "Unit X: Ecology and Environment", chapters: ["Organisms and Populations", "Ecosystem", "Biodiversity"], marks: 10, allocation: "4×1M + 2×3M" },
+    ],
+    "12th cbse|computer science": [
+      { unit: "Unit 1: Python Programming", chapters: ["Functions, File Handling, Stack"], marks: 40 },
+      { unit: "Unit 2: Computer Networks", chapters: ["Computer Networks"], marks: 10 },
+      { unit: "Unit 3: Database Management", chapters: ["SQL & Python-MySQL Connectivity"], marks: 20 },
+    ],
+    "12th cbse|accountancy": [
+      { unit: "Part A Unit 1: Partnership Firms", chapters: ["Partnership Fundamentals, Goodwill, Admission, Retirement, Dissolution"], marks: 36 },
+      { unit: "Part A Unit 2: Companies", chapters: ["Share Capital, Debentures"], marks: 24 },
+      { unit: "Part B Unit 3: Financial Statements Analysis", chapters: ["Financial Statements & Ratios"], marks: 12 },
+      { unit: "Part B Unit 4: Cash Flow Statement", chapters: ["Cash Flow Statement"], marks: 8 },
+    ],
+    "12th cbse|economics": [
+      { unit: "Macro: National Income", chapters: ["National Income"], marks: 10 },
+      { unit: "Macro: Money and Banking", chapters: ["Money and Banking"], marks: 6 },
+      { unit: "Macro: Income & Employment", chapters: ["Aggregate Demand & Multiplier"], marks: 12 },
+      { unit: "Macro: Government Budget", chapters: ["Government Budget"], marks: 6 },
+      { unit: "Macro: Balance of Payments", chapters: ["Balance of Payments & Forex"], marks: 6 },
+      { unit: "IED: 1947-90 & Reforms", chapters: ["Indian Economy 1947-91 & LPG"], marks: 12 },
+      { unit: "IED: Current Challenges", chapters: ["Human Capital, Rural Dev, Employment, Sustainable Dev"], marks: 20 },
+      { unit: "IED: Neighbours Comparison", chapters: ["India, China, Pakistan"], marks: 8 },
+    ],
+    "12th cbse|business studies": [
+      { unit: "Part A: Nature, Principles & Environment", chapters: ["Management, Principles, Business Environment"], marks: 16 },
+      { unit: "Part A: Planning & Organising", chapters: ["Planning, Organising"], marks: 14 },
+      { unit: "Part A: Staffing, Directing & Controlling", chapters: ["Staffing, Directing, Controlling"], marks: 20 },
+      { unit: "Part B: Financial Mgmt & Markets", chapters: ["Financial Management, Financial Markets"], marks: 15 },
+      { unit: "Part B: Marketing & Consumer Protection", chapters: ["Marketing Management, Consumer Protection"], marks: 15 },
+    ],
+    "10th cbse|science": [
+      { unit: "Unit I: Chemical Substances", chapters: ["Chemical Reactions, Acids/Bases, Metals, Carbon"], marks: 25 },
+      { unit: "Unit II: World of Living", chapters: ["Life Processes, Control, Reproduction, Heredity"], marks: 25 },
+      { unit: "Unit III: Effects of Current", chapters: ["Electricity, Magnetic Effects"], marks: 13 },
+      { unit: "Unit IV: Natural Phenomena", chapters: ["Light, Human Eye"], marks: 12 },
+      { unit: "Unit V: Natural Resources", chapters: ["Our Environment"], marks: 5 },
+    ],
+    "10th cbse|mathematics": [
+      { unit: "Unit I: Number Systems", chapters: ["Real Numbers"], marks: 6 },
+      { unit: "Unit II: Algebra", chapters: ["Polynomials, Linear Eq, Quadratics, AP"], marks: 20 },
+      { unit: "Unit III: Coordinate Geometry", chapters: ["Coordinate Geometry"], marks: 6 },
+      { unit: "Unit IV: Geometry", chapters: ["Triangles, Circles"], marks: 15 },
+      { unit: "Unit V: Trigonometry", chapters: ["Trig Identities, Heights & Distances"], marks: 12 },
+      { unit: "Unit VI: Mensuration", chapters: ["Areas Related to Circles, Surface Areas & Volumes"], marks: 10 },
+      { unit: "Unit VII: Statistics & Probability", chapters: ["Statistics, Probability"], marks: 11 },
+    ],
+  };
+
+  function resolveOfficialCbseWeightage(exam, subject) {
+    const ex = String(exam || "").toLowerCase();
+    const sub = String(subject || "").toLowerCase();
+    if (!ex.includes("cbse")) return [];
+    const bKey = ex.includes("12th") ? "12th cbse" : ex.includes("10th") ? "10th cbse" : "";
+    if (!bKey) return [];
+    for (const [key, table] of Object.entries(OFFICIAL_CBSE_WEIGHTAGES)) {
+      const [kb, ks] = key.split("|");
+      if (kb === bKey && (sub.includes(ks) || (ks === "mathematics" && sub.includes("math")))) {
+        return table;
+      }
+    }
+    return [];
+  }
+
+  function buildQuestionSlotSchedule(table, subject) {
+    if (!table.length || !table.every((u) => u.allocation)) return [];
+    const tiers = new Map();
+    const re = /(\d+)\s*[×x]\s*(\d+)\s*M/g;
+    for (const u of table) {
+      let m;
+      while ((m = re.exec(String(u.allocation || ""))) !== null) {
+        const tier = Number(m[2]);
+        if (!tiers.has(tier)) tiers.set(tier, []);
+        tiers.get(tier).push([u.unit, Number(m[1])]);
+      }
+    }
+    if (!tiers.size) return [];
+    const subLower = String(subject || "").toLowerCase();
+    const pref = subLower.includes("math") ? [1, 2, 3, 5, 4] : [1, 2, 3, 4, 5];
+    const ordered = [
+      ...pref.filter((t) => tiers.has(t)),
+      ...Array.from(tiers.keys()).filter((t) => !pref.includes(t)).sort((a, b) => a - b),
+    ];
+    let qNum = 1;
+    const lines = [];
+    for (const tier of ordered) {
+      const secStart = qNum;
+      const slots = [];
+      for (const [uName, cnt] of tiers.get(tier)) {
+        const qEnd = qNum + cnt - 1;
+        const range = qNum === qEnd ? `Q${qNum}` : `Q${qNum}-Q${qEnd}`;
+        slots.push(`${range}: "${uName}"`);
+        qNum = qEnd + 1;
+      }
+      lines.push(`  * ${tier}-Mark Questions (Q${secStart}-Q${qNum - 1}): ${slots.join("; ")}`);
+    }
+    return lines;
+  }
+
+  function formatWeightageConstraints(table, subject = "") {
+    if (!table.length) return "";
+    const total = table.reduce((a, u) => a + Number(u.marks || 0), 0);
+    const lines = [
+      `- MANDATORY OFFICIAL CBSE UNIT/CHAPTER MARKS WEIGHTAGE (Total = ${total} Marks — copy exact unit string onto each question and match every unit's exact marks):`,
+      ...table.map((u) => `  * "${u.unit}" [${u.chapters.join(", ")}]: EXACTLY ${u.marks} marks${u.allocation ? ` | Recommended Split: ${u.allocation}` : ""}`),
+    ];
+    const sched = buildQuestionSlotSchedule(table, subject);
+    if (sched.length) {
+      lines.push("- EXACT QUESTION-NUMBER -> UNIT ASSIGNMENT SCHEDULE (assign every question number to the exact unit below so unit marks sum with ZERO error):");
+      lines.push(...sched);
+    }
+    return lines.join("\n");
+  }
+
+  async function rebalanceCbseUnitWeightageBrowser({ apiKey, model, paper, cbseWeightage, appearingYear, mismatchReason, subject }) {
+    const roster = [];
+    for (const sec of paper.sections || []) {
+      for (const q of sec.questions || []) {
+        roster.push({
+          number: q.number,
+          section: sec.sectionName || sec.name || "",
+          marks: q.marks,
+          type: q.type,
+          unit: q.unit,
+          chapter: q.chapter,
+        });
+      }
+    }
+    const weightageBlock = formatWeightageConstraints(cbseWeightage, subject || paper.subject || "");
+    const prompt = `Fix the unit weightage distribution in this ${paper.exam || "12th CBSE"} ${paper.subject || ""} (${appearingYear}) sample paper.
+
+Detected unit marks error:
+${mismatchReason}
+
+${weightageBlock}
+
+Current question roster:
+${JSON.stringify(roster)}
+
+TASK:
+1. Keep the EXACT same question numbers, section placements, marks per question number, and question types.
+2. Replace ONLY the minimum set of questions needed from over-allocated units with brand-new, self-contained, 100% solvable CBSE board questions from under-allocated units so EVERY official unit matches its EXACT required marks AND exact \`unit\` string.
+3. Solve stepByStepSolution FIRST before filling options and correctAnswer (verbatim matching option string for MCQs). Use plain Unicode math (no $ or LaTeX backslashes, no unseen figures).
+
+Return ONLY valid JSON:
+{
+  "replacements": [
+    {
+      "number": 1,
+      "unit": "exact unit string from table",
+      "chapter": "chapter name",
+      "type": "MCQ | Assertion-Reason | Very Short Answer | Short Answer | Case Study | Long Answer | Numerical",
+      "marks": 1,
+      "questionText": "self-contained question text",
+      "options": ["(A) ...", "(B) ...", "(C) ...", "(D) ..."],
+      "stepByStepSolution": "complete calculation",
+      "correctAnswer": "verbatim MCQ option or exact numerical/short answer",
+      "orQuestion": null
+    }
+  ]
+}`;
+    const { parsed } = await callGeminiWithSearch({
+      apiKey,
+      model,
+      prompt,
+      systemInstruction: "You are a CBSE Board Paper Moderation Specialist. Respond ONLY with JSON.",
+      temperature: 0.1,
+      useSearch: false,
+      timeoutMs: 90000,
+    });
+    const byNum = new Map();
+    for (const r of parsed?.replacements || []) {
+      if (r && r.number != null) byNum.set(Number(r.number), normalizePaperMath({ sections: [{ questions: [r] }] }).sections[0].questions[0]);
+    }
+    if (!byNum.size) return paper;
+    for (const sec of paper.sections || []) {
+      sec.questions = (sec.questions || []).map((q) => {
+        const rep = byNum.get(Number(q.number));
+        if (!rep) return q;
+        return { ...rep, number: q.number, marks: q.marks, type: rep.type || q.type };
+      });
+    }
+    return enforceMcqConsistency(paper);
   }
 
   function mergeGrounding(list) {
@@ -698,6 +1019,8 @@ Rules:
     }
 
     const boardBp = resolveBoardBlueprint(exam, subject, syllabusCtx);
+    const cbseWeightage = resolveOfficialCbseWeightage(exam, subject);
+    const weightageBlock = formatWeightageConstraints(cbseWeightage, subject);
     const rawQ = payload.questionCount;
     const isBoardStandard = rawQ === undefined || rawQ === null || rawQ === "" || rawQ === "board-standard";
     const questionCount = isBoardStandard ? boardBp.totalQuestions : Math.max(5, Math.min(Number(rawQ), 90));
@@ -756,6 +1079,7 @@ Rules:
 - EXACT Total Questions Required: ${questionCount}
 - Section & Question Structure: ${blueprintGuide}
 - Question Type Mix Rule: ${mcqRule}
+${weightageBlock}
 ${syllabusBlock}
 ${contextLine}
 ${correction ? `CRITICAL CORRECTION FROM PREVIOUS ATTEMPT: ${correction}` : ""}
@@ -789,6 +1113,7 @@ Return ONLY a single valid JSON object:
           "marks": 1,
           "negativeMarks": 0,
           "chapter": "Prescribed Chapter Name",
+          "unit": "Official Unit Name (from CBSE marks weightage table)",
           "difficulty": "Easy | Medium | Hard",
           "probabilityTag": "e.g. 93% High-Yield Match",
           "pyqReference": "e.g. Authentic PYQ 2014, 2019, 2024",
@@ -806,10 +1131,11 @@ Return ONLY a single valid JSON object:
 STRICT RULES:
 1. Number questions 1..${questionCount}. Total MUST equal ${questionCount}.
 2. Subjective questions MUST have "options": [].
-3. Include internal OR choices ("orQuestion": {"questionText": "...", "stepByStepSolution": "...", "correctAnswer": "..."}) where standard for the board.
+3. Include internal OR choices ("orQuestion": {"questionText": "...", "stepByStepSolution": "...", "correctAnswer": "..."} with ALL 3 non-empty fields) where standard for the board.
 4. Count of MCQ questions MUST BE <= ${maxMcqs}.
 5. SOLVABILITY & ARITHMETIC ACCURACY (CRITICAL): Design numbers backward from clean exact results. Every required constant, value, and condition MUST appear in questionText. NEVER reference unseen diagrams. Double-check every +, -, ×, ÷, power, root, and unit conversion. For MCQs, correctAnswer MUST match ONE option verbatim and all 4 options must be distinct.
-6. NEVER include topics deleted/excluded for ${appearingYear}. Write math in plain Unicode (×, ÷, √, π, ±, ², ³, ⁻¹) — no raw $...$ or LaTeX backslashes.`;
+6. NEVER include topics deleted/excluded for ${appearingYear}. Write math in plain Unicode (×, ÷, √, π, ±, ², ³, ⁻¹) — no raw $...$ or LaTeX backslashes.
+7. CHAPTER MARKS ALLOCATION: Distribute compulsory question marks across units/chapters so the sum of marks per unit strictly matches the Official CBSE Unit/Chapter Marks Weightage table above (total = ${boardBp.maxMarks} marks).`;
 
         try {
           const { parsed, grounding } = await callGeminiWithSearch({
@@ -820,7 +1146,39 @@ STRICT RULES:
             temperature: 0.32 + idx * 0.04,
             timeoutMs: 140000,
           });
-          validateAndAnnotatePaper(parsed, questionCount, maxMcqs, appearingYear, allowTolerance);
+          try {
+            validateAndAnnotatePaper(
+              parsed,
+              questionCount,
+              maxMcqs,
+              appearingYear,
+              allowTolerance,
+              isBoardStandard ? cbseWeightage : null
+            );
+          } catch (vErr) {
+            if (isBoardStandard && cbseWeightage.length && String(vErr.message || "").includes("Official CBSE unit marks mismatch")) {
+              const rebalanced = await rebalanceCbseUnitWeightageBrowser({
+                apiKey: payload.apiKey,
+                model,
+                paper: parsed,
+                cbseWeightage,
+                appearingYear,
+                mismatchReason: vErr.message,
+                subject,
+              });
+              Object.assign(parsed, rebalanced);
+              validateAndAnnotatePaper(
+                parsed,
+                questionCount,
+                maxMcqs,
+                appearingYear,
+                allowTolerance,
+                cbseWeightage
+              );
+            } else {
+              throw vErr;
+            }
+          }
           const audited = await auditAndRepairPaperBrowser({ apiKey: payload.apiKey, model, paper: parsed, appearingYear });
           return { idx, paper: audited, grounding };
         } catch (err) {
@@ -986,8 +1344,132 @@ STRICT RULES:
     });
   }
 
+  async function auditBatchBrowser({ apiKey, auditModel, exam, subject, appearingYear, batch }) {
+    const systemInstruction =
+      "You are a senior CBSE/Board Exam Chief Moderator and Mathematician. Independently re-solve EVERY question from scratch before answering. Respond ONLY with valid JSON.";
+    const prompt = `Re-solve and verify EVERY question below for ${exam} ${subject} (${appearingYear}).
+
+For EACH question (and its orQuestion if present):
+1. SOLVABILITY CHECK: Verify ALL numerical values, constants, units, and boundary conditions are explicitly present in questionText (and orQuestion.questionText if present). If ANY question references an unseen figure/graph/diagram or lacks data to solve uniquely, rewrite fixedQuestionText (or fixedOrQuestion) to make it 100% self-contained and solvable.
+2. INDEPENDENT RE-SOLVE: Solve from scratch step-by-step. Double-check every +, -, ×, ÷, power, root, fraction, unit conversion, and sign. For Assertion-Reason MCQs, independently check whether Assertion (A) is True/False, whether Reason (R) is True/False, and whether R correctly explains A.
+3. MCQ INTEGRITY: If options is non-empty, ensure all 4 options are distinct, exactly ONE option is mathematically correct, and verifiedCorrectAnswer matches that option verbatim (provide fixedOptions if needed).
+4. OR QUESTION COMPLETION: Whenever orQuestion is non-null (or detectedIssues mentions OR question), re-solve it too and return fixedOrQuestion: {"questionText": "...", "stepByStepSolution": "...", "correctAnswer": "..."} with all three fields complete and non-empty if any field was missing, incomplete, or inaccurate.
+
+Questions batch:
+${JSON.stringify(batch)}
+
+Return ONLY valid JSON:
+{
+  "results": [
+    {
+      "number": 1,
+      "fixedQuestionText": null,
+      "fixedOptions": null,
+      "verifiedCorrectAnswer": "exact verified answer or verbatim matching option",
+      "verifiedSolution": "clean verified step-by-step arithmetic & formula solution (2-4 lines)",
+      "fixedOrQuestion": null
+    }
+  ]
+}
+Rules:
+- Return one entry in results for EVERY question number in the batch.
+- Leave fixedQuestionText / fixedOptions / fixedOrQuestion as null ONLY if the original question, options, and ALL 3 orQuestion fields (questionText, stepByStepSolution, correctAnswer) were already 100% present, solvable, and accurate; otherwise provide the complete corrected object.
+- Use plain Unicode math symbols (×, ÷, √, π, ±, ≤, ≥, ≠, ∈, △, ∠, ², ³, ⁻¹) — NO LaTeX backslashes.`;
+
+    const { parsed } = await callGeminiWithSearch({
+      apiKey,
+      model: auditModel,
+      prompt,
+      systemInstruction,
+      temperature: 0.0,
+      timeoutMs: 120000,
+      useSearch: false,
+    });
+    return parsed?.results || [];
+  }
+
+  const UNSOLVABLE_FIGURE_RE = /\b(?:shown in (?:the )?(?:figure|diagram|graph)|(?:given|adjacent|following|above|below) (?:figure|diagram|graph)|figure (?:below|above|given)|refer to (?:the )?(?:figure|diagram|graph))\b/i;
+  const RAW_LATEX_OR_CTRL_RE = /[\x08\x09\x0c\x0d]|\\[A-Za-z]+|\$/;
+
+  function findIntegrityIssuesBrowser(paper) {
+    const issues = [];
+    for (const sec of paper?.sections || []) {
+      for (const q of sec?.questions || []) {
+        const reasons = [];
+        const qText = String(q?.questionText || "").trim();
+        const ans = String(q?.correctAnswer || "").trim();
+        const sol = String(q?.stepByStepSolution || "").trim();
+        const opts = q?.options || [];
+
+        if (!qText || !ans || !sol) reasons.push("Missing questionText, correctAnswer, or stepByStepSolution");
+        if (UNSOLVABLE_FIGURE_RE.test(qText)) reasons.push("References unseen diagram/figure/graph");
+        if (opts.length) {
+          const normOpts = opts.map((o) => String(o).replace(/\s+/g, " ").trim().toLowerCase());
+          if (new Set(normOpts).size < opts.length) reasons.push("Duplicate MCQ options");
+          if (!opts.includes(ans)) reasons.push("MCQ correctAnswer does not match any option verbatim");
+        }
+        if (q?.orQuestion?.questionText) {
+          if (UNSOLVABLE_FIGURE_RE.test(String(q.orQuestion.questionText || ""))) {
+            reasons.push("OR question references unseen diagram/figure/graph");
+          }
+          if (!String(q.orQuestion.correctAnswer || "").trim() || !String(q.orQuestion.stepByStepSolution || "").trim()) {
+            reasons.push("OR question missing answer or solution");
+          }
+        }
+        for (const val of [qText, ans, sol, ...opts]) {
+          if (RAW_LATEX_OR_CTRL_RE.test(String(val))) {
+            reasons.push("Contains unnormalized LaTeX or control characters");
+            break;
+          }
+        }
+        if (reasons.length) issues.push({ number: q?.number, reasons });
+      }
+    }
+    return issues;
+  }
+
+  function applyAuditItemsBrowser(paper, verifiedByNum) {
+    let patchedCount = 0;
+    for (const sec of paper?.sections || []) {
+      for (const q of sec?.questions || []) {
+        const item = verifiedByNum.get(q.number);
+        if (!item) continue;
+        let changed = false;
+        if (item.fixedQuestionText) {
+          q.questionText = item.fixedQuestionText;
+          changed = true;
+        }
+        if (Array.isArray(item.fixedOptions) && item.fixedOptions.length >= 2) {
+          q.options = item.fixedOptions;
+          changed = true;
+        }
+        if (item.verifiedCorrectAnswer !== undefined && item.verifiedCorrectAnswer !== null && String(item.verifiedCorrectAnswer).trim()) {
+          if (String(item.verifiedCorrectAnswer).trim() !== String(q.correctAnswer || "").trim()) changed = true;
+          q.correctAnswer = item.verifiedCorrectAnswer;
+        }
+        if (item.verifiedSolution && String(item.verifiedSolution).trim()) {
+          q.stepByStepSolution = item.verifiedSolution;
+        }
+        if (item.fixedOrQuestion && typeof item.fixedOrQuestion === "object") {
+          const existingOr = q.orQuestion && typeof q.orQuestion === "object" ? { ...q.orQuestion } : {};
+          for (const [k, v] of Object.entries(item.fixedOrQuestion)) {
+            if (v !== undefined && v !== null && String(v).trim()) existingOr[k] = v;
+          }
+          if (existingOr.questionText) {
+            q.orQuestion = existingOr;
+            changed = true;
+          }
+        }
+        if (changed) patchedCount += 1;
+      }
+    }
+    normalizePaperMath(paper);
+    return patchedCount;
+  }
+
   async function auditAndRepairPaperBrowser({ apiKey, model, paper, appearingYear }) {
     enforceMcqConsistency(paper);
+    const auditModel = String(model || "").toLowerCase().includes("lite") ? DEFAULT_MODEL : model;
     const compact = [];
     for (const sec of paper?.sections || []) {
       for (const q of sec?.questions || []) {
@@ -1005,69 +1487,110 @@ STRICT RULES:
     }
     if (!compact.length) return paper;
 
-    const systemInstruction =
-      "You are an unforgiving Mathematics, Physics, Chemistry, and Exam Quality Auditor. Independently re-solve EVERY question from scratch. Respond ONLY with valid JSON.";
-    const prompt = `Audit every question below for ${paper.exam} ${paper.subject} (${appearingYear}).
+    const batches = [];
+    for (let i = 0; i < compact.length; i += 17) batches.push(compact.slice(i, i + 17));
 
-For EACH question (and its orQuestion if non-null), verify:
-1. SOLVABILITY: Are all numerical values, constants, units, and conditions explicitly given so it is 100% solvable without missing figures/data? Rewrite questionText minimally if anything is missing or contradictory.
-2. ARITHMETIC ACCURACY: Independently recompute every +, -, ×, ÷, fraction, exponent, root, sign, and unit conversion. Fix any wrong calculation in stepByStepSolution and correctAnswer.
-3. MCQ ALIGNMENT: If options is non-empty, ensure correctAnswer equals ONE option verbatim and all 4 options are distinct.
+    const verifiedByNum = new Map();
+    let batchesOk = 0;
+    await Promise.all(
+      batches.map(async (batch) => {
+        try {
+          const items = await auditBatchBrowser({
+            apiKey,
+            auditModel,
+            exam: paper.exam || "",
+            subject: paper.subject || "",
+            appearingYear,
+            batch,
+          });
+          batchesOk += 1;
+          for (const item of items) {
+            if (item && item.number !== undefined && item.number !== null) {
+              verifiedByNum.set(item.number, item);
+            }
+          }
+        } catch (_) {}
+      })
+    );
 
-Questions:
-${JSON.stringify(compact)}
+    let patchedCount = applyAuditItemsBrowser(paper, verifiedByNum);
+    enforceMcqConsistency(paper);
 
-Return ONLY JSON (include ONLY questions that needed fixes; return {"patches": []} if all are 100% accurate):
-{
-  "patches": [
-    {
-      "number": 1,
-      "questionText": "optional fixed questionText",
-      "options": ["optional fixed 4 options"],
-      "correctAnswer": "verified answer",
-      "stepByStepSolution": "verified step-by-step arithmetic solution",
-      "orQuestion": null
-    }
-  ]
-}
-Use plain Unicode math symbols (×, ÷, √, π, ±, ², ³) — no LaTeX backslashes.`;
-
-    let patchedCount = 0;
-    try {
-      const { parsed } = await callGeminiWithSearch({
-        apiKey,
-        model,
-        prompt,
-        systemInstruction,
-        temperature: 0.0,
-        timeoutMs: 90000,
-      });
-      const patches = parsed?.patches || [];
-      const byNum = new Map();
-      for (const p of patches) {
-        if (p && p.number !== undefined && p.number !== null) byNum.set(p.number, p);
-      }
+    let remaining = findIntegrityIssuesBrowser(paper);
+    if (remaining.length) {
+      const flaggedNums = new Set(remaining.map((r) => r.number));
+      const reasonsByNum = new Map(remaining.map((r) => [r.number, r.reasons.join("; ")]));
+      const flaggedBatch = [];
       for (const sec of paper.sections || []) {
         for (const q of sec.questions || []) {
-          const patch = byNum.get(q.number);
-          if (!patch) continue;
-          if (patch.questionText) q.questionText = patch.questionText;
-          if (Array.isArray(patch.options) && patch.options.length) q.options = patch.options;
-          if (patch.correctAnswer !== undefined && patch.correctAnswer !== null) q.correctAnswer = patch.correctAnswer;
-          if (patch.stepByStepSolution) q.stepByStepSolution = patch.stepByStepSolution;
-          if (patch.orQuestion && typeof patch.orQuestion === "object" && patch.orQuestion.questionText) {
-            q.orQuestion = patch.orQuestion;
+          if (flaggedNums.has(q.number)) {
+            flaggedBatch.push({
+              number: q.number,
+              type: q.type,
+              marks: q.marks,
+              detectedIssues: reasonsByNum.get(q.number) || "",
+              questionText: q.questionText,
+              options: q.options || [],
+              correctAnswer: q.correctAnswer,
+              stepByStepSolution: q.stepByStepSolution,
+              orQuestion: q.orQuestion || null,
+            });
           }
-          patchedCount += 1;
         }
       }
-      enforceMcqConsistency(paper);
-      paper.auditMeta = { verified: true, patchedCount };
-    } catch (_) {
-      enforceMcqConsistency(paper);
-      paper.auditMeta = { verified: false, patchedCount: 0 };
+      try {
+        const fixItems = await auditBatchBrowser({
+          apiKey,
+          auditModel,
+          exam: paper.exam || "",
+          subject: paper.subject || "",
+          appearingYear,
+          batch: flaggedBatch,
+        });
+        const fixMap = new Map();
+        for (const it of fixItems) {
+          if (it && it.number !== undefined && it.number !== null) fixMap.set(it.number, it);
+        }
+        patchedCount += applyAuditItemsBrowser(paper, fixMap);
+        enforceMcqConsistency(paper);
+        remaining = findIntegrityIssuesBrowser(paper);
+      } catch (_) {}
     }
+
+    paper.auditMeta = {
+      verified: batchesOk === batches.length && remaining.length === 0,
+      auditedBatches: batchesOk,
+      totalBatches: batches.length,
+      patchedCount,
+      remainingIssues: remaining,
+    };
     return paper;
+  }
+
+  async function verifyPapersBundleBrowser({ apiKey, model, papers, appearingYear, force = false }) {
+    const out = papers.map((p) => structuredClone(p));
+    const toVerify = [];
+    out.forEach((p, idx) => {
+      enforceMcqConsistency(p);
+      const issues = findIntegrityIssuesBrowser(p);
+      const alreadyOk = Boolean(p?.auditMeta?.verified) && issues.length === 0;
+      if (force || !alreadyOk) toVerify.push({ idx, p });
+    });
+
+    for (let i = 0; i < toVerify.length; i += 2) {
+      const slice = toVerify.slice(i, i + 2);
+      await Promise.all(
+        slice.map(async ({ idx, p }) => {
+          out[idx] = await auditAndRepairPaperBrowser({
+            apiKey,
+            model,
+            paper: p,
+            appearingYear: p.appearingYear || appearingYear,
+          });
+        })
+      );
+    }
+    return out;
   }
 
   function buildDocxBlobBrowser(papers, includeSolutions = true) {
@@ -1180,6 +1703,8 @@ Use plain Unicode math symbols (×, ÷, √, π, ±, ², ³) — no LaTeX backsl
     fetchSyllabusBrowser,
     analyzePyqsBrowser,
     generateMultiplePapersBrowser,
+    verifyPapersBundleBrowser,
+    findIntegrityIssuesBrowser,
     buildDocxBlobBrowser,
     normalizePaperMath,
   };

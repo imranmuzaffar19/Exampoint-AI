@@ -5,6 +5,14 @@
   const STORAGE_KEY_THEME = "exampoint_theme";
   const STORAGE_KEY_HISTORY = "exampoint_history_v1";
 
+  const SET_TYPE_NAMES = [
+    "High-Yield Core Mock",
+    "Most Repeated PYQs",
+    "Conceptual & Competency",
+    "Numerical & Multi-Step",
+    "Rank-Booster Challenge",
+  ];
+
   const state = {
     exams: [],
     models: [],
@@ -15,6 +23,8 @@
     currentGrounding: null,
     papers: [],
     activePaperIndex: 0,
+    selectedSetIndices: [0, 1, 2, 3, 4],
+    selectedDownloadIndices: null,
     currentMode: "preview",
     quizAnswers: {},
     history: [],
@@ -35,7 +45,11 @@
     examMetaStrip: document.getElementById("examMetaStrip"),
     fetchSyllabusBtn: document.getElementById("fetchSyllabusBtn"),
     analyzeBtn: document.getElementById("analyzeBtn"),
+    quickPaperCountSelect: document.getElementById("quickPaperCountSelect"),
     quickGenerateBtn: document.getElementById("quickGenerateBtn"),
+    quickGenerateLabel: document.getElementById("quickGenerateLabel"),
+    setTypesPromptLabel: document.getElementById("setTypesPromptLabel"),
+    setTypesChipGroup: document.getElementById("setTypesChipGroup"),
     bannerArea: document.getElementById("bannerArea"),
 
     apiStatusBtn: document.getElementById("apiStatusBtn"),
@@ -73,8 +87,6 @@
     paperModeSelect: document.getElementById("paperModeSelect"),
     difficultySelect: document.getElementById("difficultySelect"),
     paperCountSelect: document.getElementById("paperCountSelect"),
-    quickPaperCountSelect: document.getElementById("quickPaperCountSelect"),
-    quickGenerateLabel: document.getElementById("quickGenerateLabel"),
     questionsPerPaperSelect: document.getElementById("questionsPerPaperSelect"),
     maxMcqSelect: document.getElementById("maxMcqSelect"),
     generatePaperBtn: document.getElementById("generatePaperBtn"),
@@ -84,6 +96,7 @@
     quizScorePill: document.getElementById("quizScorePill"),
     verifyAllBtn: document.getElementById("verifyAllBtn"),
     downloadCountSelect: document.getElementById("downloadCountSelect"),
+    downloadSetChecklist: document.getElementById("downloadSetChecklist"),
     printAllBtn: document.getElementById("printAllBtn"),
     printSingleBtn: document.getElementById("printSingleBtn"),
     exportDocxBtn: document.getElementById("exportDocxBtn"),
@@ -693,9 +706,11 @@
         `;
       })
       .join("");
-    const nextLetter = String.fromCharCode(65 + state.papers.length);
+    const existingLetters = new Set(state.papers.map((p) => String(p.qpCode || "").slice(-1).toUpperCase()));
+    const nextIdx = [0, 1, 2, 3, 4].find((i) => !existingLetters.has(String.fromCharCode(65 + i))) ?? state.papers.length;
+    const nextLetter = String.fromCharCode(65 + (nextIdx % 26));
     const addNextHtml = showAddNext
-      ? `<button type="button" id="addNextSetBtn" class="paper-pill-btn" style="border-style:dashed;" title="Generate &amp; verify the next sample paper one-by-one">+ Generate Set ${nextLetter}<span class="paper-pill-sub">Add paper ${state.papers.length + 1} of 5 (1-by-1)</span></button>`
+      ? `<button type="button" id="addNextSetBtn" class="paper-pill-btn" style="border-style:dashed;" title="Generate &amp; verify another set one-by-one">+ Generate Set ${nextLetter}<span class="paper-pill-sub">${escapeHtml(SET_TYPE_NAMES[nextIdx] || "Next Set")} (1-by-1)</span></button>`
       : "";
     el.paperSwitcher.innerHTML = pillsHtml + addNextHtml;
 
@@ -707,7 +722,7 @@
     });
     const addBtn = document.getElementById("addNextSetBtn");
     if (addBtn) {
-      addBtn.addEventListener("click", () => runGeneratePaper({ appendNextOnly: true }));
+      addBtn.addEventListener("click", () => runGeneratePaper({ appendNextOnly: true, nextSetIndex: nextIdx }));
     }
   }
 
@@ -876,13 +891,60 @@
 
   function getSelectedBundlePapers() {
     if (!state.papers.length) return [];
+    if (state.selectedDownloadIndices instanceof Set && state.selectedDownloadIndices.size > 0) {
+      return state.papers.filter((_, idx) => state.selectedDownloadIndices.has(idx));
+    }
     const val = el.downloadCountSelect?.value || "all";
     if (val === "all") return state.papers;
     const count = Math.max(1, Math.min(Number(val) || state.papers.length, state.papers.length));
     return state.papers.slice(0, count);
   }
 
-  function syncExportCountControls() {
+  function renderDownloadSetChecklist() {
+    if (!el.downloadSetChecklist) return;
+    const total = state.papers.length;
+    if (!total) {
+      el.downloadSetChecklist.classList.add("hidden");
+      el.downloadSetChecklist.innerHTML = "";
+      return;
+    }
+    if (!(state.selectedDownloadIndices instanceof Set) || state.selectedDownloadIndices.size === 0) {
+      state.selectedDownloadIndices = new Set(state.papers.map((_, i) => i));
+    }
+    el.downloadSetChecklist.classList.remove("hidden");
+    el.downloadSetChecklist.innerHTML =
+      `<span class="set-types-label">Included in PDF / DOCX download:</span>` +
+      state.papers
+        .map((p, idx) => {
+          const checked = state.selectedDownloadIndices.has(idx);
+          const lbl = p.setLabel || `Paper ${idx + 1}`;
+          const focus = p.focusTitle || "";
+          return `<label class="download-set-item"><input type="checkbox" data-dl-idx="${idx}" ${checked ? "checked" : ""} /><span><strong>${escapeHtml(lbl)}${focus ? ":" : ""}</strong> ${escapeHtml(focus)}</span></label>`;
+        })
+        .join("");
+
+    el.downloadSetChecklist.querySelectorAll('input[type="checkbox"][data-dl-idx]').forEach((cb) => {
+      cb.addEventListener("change", () => {
+        const idx = Number(cb.dataset.dlIdx);
+        if (!state.selectedDownloadIndices) state.selectedDownloadIndices = new Set();
+        if (cb.checked) {
+          state.selectedDownloadIndices.add(idx);
+        } else if (state.selectedDownloadIndices.size > 1) {
+          state.selectedDownloadIndices.delete(idx);
+        } else {
+          cb.checked = true;
+          return;
+        }
+        if (el.downloadCountSelect) {
+          const selCnt = state.selectedDownloadIndices.size;
+          el.downloadCountSelect.value = selCnt === state.papers.length ? "all" : String(selCnt);
+        }
+        syncExportCountControls(false);
+      });
+    });
+  }
+
+  function syncExportCountControls(applySelectToChecklist = false) {
     const total = state.papers.length;
     if (!el.downloadCountSelect) return;
     const val = el.downloadCountSelect.value || "all";
@@ -896,18 +958,26 @@
     if (val !== "all" && total > 0 && Number(val) > total) {
       el.downloadCountSelect.value = "all";
     }
-    const finalCount = el.downloadCountSelect.value === "all" ? total : Math.min(Number(el.downloadCountSelect.value), total);
+    if (applySelectToChecklist && total > 0) {
+      const selVal = el.downloadCountSelect.value;
+      const targetCnt = selVal === "all" ? total : Math.max(1, Math.min(Number(selVal) || total, total));
+      state.selectedDownloadIndices = new Set(Array.from({ length: targetCnt }, (_, i) => i));
+    }
+    renderDownloadSetChecklist();
+    const selectedCnt = getSelectedBundlePapers().length || total;
     if (el.printAllBtn) {
-      el.printAllBtn.textContent = finalCount <= 1 ? "Download 1 Paper (PDF)" : finalCount === total && total === 5 ? "Download All 5 (PDF)" : `Download First ${finalCount} (PDF)`;
+      el.printAllBtn.textContent =
+        selectedCnt <= 1 ? "Download 1 Selected (PDF)" : selectedCnt === total && total === 5 ? "Download All 5 (PDF)" : `Download ${selectedCnt} Selected (PDF)`;
     }
     if (el.exportDocxBtn) {
-      el.exportDocxBtn.textContent = finalCount <= 1 ? "1 Paper (.DOCX)" : finalCount === total && total === 5 ? "All 5 (.DOCX)" : `First ${finalCount} (.DOCX)`;
+      el.exportDocxBtn.textContent =
+        selectedCnt <= 1 ? "1 Selected (.DOCX)" : selectedCnt === total && total === 5 ? "All 5 (.DOCX)" : `${selectedCnt} Selected (.DOCX)`;
     }
   }
 
   // Rendering: Sample Paper Studio
   function renderPaper() {
-    syncExportCountControls();
+    syncExportCountControls(false);
     renderPaperSwitcher();
     const rawPaper = getActivePaper();
     if (!rawPaper) {
@@ -1270,20 +1340,22 @@
     const model = el.modelSelect.value;
     const paperMode = el.paperModeSelect.value;
     const difficulty = el.difficultySelect.value;
-    const existingCount = appendNextOnly ? state.papers.length : 0;
-    const paperCount = appendNextOnly ? Math.min(existingCount + 1, 5) : Number(el.paperCountSelect.value || 5);
+    const generatedPapers = appendNextOnly ? [...state.papers] : [];
+    const chosenSetIndices = appendNextOnly
+      ? [Number.isInteger(opts.nextSetIndex) ? opts.nextSetIndex : generatedPapers.length]
+      : [...(state.selectedSetIndices.length ? state.selectedSetIndices : [0])];
+    const paperCount = appendNextOnly ? generatedPapers.length + 1 : chosenSetIndices.length;
     const questionCountRaw = el.questionsPerPaperSelect.value || "board-standard";
     const maxMcqsRaw = el.maxMcqSelect.value ?? "board-standard";
     const qDesc = questionCountRaw === "board-standard" ? "official board-standard questions & sections" : `${questionCountRaw} questions each`;
 
     switchTab("paper");
-    el.paperLoadingTitle.textContent = `Fetching ${appearingYear} syllabus & preparing sequential Set ${existingCount + 1} of ${paperCount}...`;
+    el.paperLoadingTitle.textContent = `Fetching ${appearingYear} syllabus & preparing ${appendNextOnly ? "next sample paper" : `${paperCount} selected sample paper${paperCount > 1 ? "s" : ""}`}...`;
     el.paperLoadingSubtitle.textContent = `Grounded in authentic ${years}-year PYQs (${2026 - years + 1}–2026), generating one-by-one (${qDesc}) with T=0 re-solve + adversarial critic.`;
     el.paperLoading.classList.remove("hidden");
     el.generatePaperBtn.disabled = true;
     el.quickGenerateBtn.disabled = true;
 
-    const generatedPapers = appendNextOnly ? [...state.papers] : [];
     try {
       let syllabusCtx = state.currentSyllabus;
       const baseReq = {
@@ -1333,13 +1405,15 @@
         }
       }
 
-      for (let setIdx = existingCount; setIdx < paperCount; setIdx += 1) {
-        const setLabel = `Set ${String.fromCharCode(65 + setIdx)}`;
-        el.paperLoadingTitle.textContent = `Generating & Auditing Sample Paper ${setIdx + 1} of ${paperCount} (${setLabel})...`;
+      for (let pos = 0; pos < chosenSetIndices.length; pos += 1) {
+        const setIdx = chosenSetIndices[pos];
+        const setLetter = String.fromCharCode(65 + (setIdx % 26));
+        const setTypeName = SET_TYPE_NAMES[setIdx % SET_TYPE_NAMES.length] || `Set ${setLetter}`;
+        el.paperLoadingTitle.textContent = `Generating & Auditing Sample Paper ${pos + 1} of ${chosenSetIndices.length} (Set ${setLetter}: ${setTypeName})...`;
         el.paperLoadingSubtitle.textContent =
-          setIdx === 0
-            ? `Running T=0 independent solve + critic verification on ${setLabel}. It will appear immediately once verified!`
-            : `${setIdx} verified set(s) ready above to inspect or download. Now auditing ${setLabel} (${qDesc})...`;
+          generatedPapers.length === 0
+            ? `Running T=0 independent solve + critic verification on Set ${setLetter} (${setTypeName}). It will appear immediately once verified!`
+            : `${generatedPapers.length} verified set(s) ready above to inspect or download. Now auditing Set ${setLetter} (${setTypeName})...`;
 
         const onePayload = {
           ...baseReq,
@@ -1364,7 +1438,7 @@
         }
 
         const p = oneJson.paper;
-        if (!p) throw new Error(`${setLabel} returned empty paper.`);
+        if (!p) throw new Error(`Set ${setLetter} returned empty paper.`);
         generatedPapers.push(p);
         for (const sec of p.sections || []) {
           for (const q of sec.questions || []) {
@@ -1380,9 +1454,10 @@
 
         state.currentMode = "live";
         state.papers = [...generatedPapers];
-        if (setIdx === 0 || appendNextOnly) {
-          state.activePaperIndex = setIdx === 0 ? 0 : generatedPapers.length - 1;
-          if (setIdx === 0) state.quizAnswers = {};
+        state.selectedDownloadIndices = new Set(state.papers.map((_, i) => i));
+        if (pos === 0 || appendNextOnly) {
+          state.activePaperIndex = appendNextOnly ? generatedPapers.length - 1 : 0;
+          if (!appendNextOnly && pos === 0) state.quizAnswers = {};
         }
         renderPaper();
       }
@@ -1738,16 +1813,68 @@
     el.quickGenerateBtn.addEventListener("click", runGeneratePaper);
     el.generatePaperBtn.addEventListener("click", runGeneratePaper);
 
+    const renderSetTypeChips = () => {
+      const selected = new Set(state.selectedSetIndices);
+      const count = selected.size;
+      if (el.setTypesChipGroup) {
+        el.setTypesChipGroup.querySelectorAll(".set-type-chip").forEach((btn) => {
+          btn.classList.toggle("active", selected.has(Number(btn.dataset.setIdx)));
+        });
+      }
+      if (el.setTypesPromptLabel) {
+        el.setTypesPromptLabel.textContent =
+          count === 1
+            ? `Choose which 1 sample paper type to generate (${SET_TYPE_NAMES[state.selectedSetIndices[0]]}):`
+            : count === 5
+            ? "All 5 sample paper types selected (Sets A–E):"
+            : `Choose which ${count} sample paper types to generate (${count} selected):`;
+      }
+      const btnText =
+        count === 1
+          ? `Generate 1 Paper (${SET_TYPE_NAMES[state.selectedSetIndices[0]]})`
+          : `Generate ${count} Sample Papers`;
+      if (el.generatePaperBtn) el.generatePaperBtn.textContent = btnText;
+      if (el.quickGenerateLabel) el.quickGenerateLabel.textContent = btnText;
+    };
+
     const syncPaperCountUi = (val) => {
       const n = Math.max(1, Math.min(Number(val || 5), 5));
       if (el.paperCountSelect) el.paperCountSelect.value = String(n);
       if (el.quickPaperCountSelect) el.quickPaperCountSelect.value = String(n);
-      const label = n === 1 ? "Generate 1 Sample Paper" : `Generate ${n} Sample Papers`;
-      if (el.generatePaperBtn) el.generatePaperBtn.textContent = label;
-      if (el.quickGenerateLabel) el.quickGenerateLabel.textContent = label;
+      let next = [...state.selectedSetIndices];
+      if (n === 5) {
+        next = [0, 1, 2, 3, 4];
+      } else if (next.length > n) {
+        next = next.slice(0, n);
+      } else if (next.length < n) {
+        for (let i = 0; i < 5 && next.length < n; i += 1) {
+          if (!next.includes(i)) next.push(i);
+        }
+        next.sort((a, b) => a - b);
+      }
+      state.selectedSetIndices = next;
+      renderSetTypeChips();
     };
+
     el.paperCountSelect.addEventListener("change", (e) => syncPaperCountUi(e.target.value));
     el.quickPaperCountSelect?.addEventListener("change", (e) => syncPaperCountUi(e.target.value));
+    el.setTypesChipGroup?.querySelectorAll(".set-type-chip").forEach((chip) => {
+      chip.addEventListener("click", () => {
+        const idx = Number(chip.dataset.setIdx);
+        const curCount = state.selectedSetIndices.length;
+        if (curCount === 1) {
+          state.selectedSetIndices = [idx];
+        } else if (state.selectedSetIndices.includes(idx)) {
+          state.selectedSetIndices = state.selectedSetIndices.filter((x) => x !== idx);
+        } else {
+          state.selectedSetIndices = [...state.selectedSetIndices, idx].sort((a, b) => a - b);
+        }
+        const n = state.selectedSetIndices.length;
+        if (el.paperCountSelect) el.paperCountSelect.value = String(n);
+        if (el.quickPaperCountSelect) el.quickPaperCountSelect.value = String(n);
+        renderSetTypeChips();
+      });
+    });
     syncPaperCountUi(el.paperCountSelect?.value || 5);
 
     el.tabs.forEach((tab) => {
@@ -1757,7 +1884,7 @@
     el.practiceModeToggle.addEventListener("change", renderPaper);
     el.showAllSolutionsToggle.addEventListener("change", renderPaper);
     el.includeMarkingSchemeToggle.addEventListener("change", renderPaper);
-    el.downloadCountSelect?.addEventListener("change", syncExportCountControls);
+    el.downloadCountSelect?.addEventListener("change", () => syncExportCountControls(true));
     el.verifyAllBtn.addEventListener("click", () => verifyPapersBundle(true));
     el.printAllBtn.addEventListener("click", () => printPapersPdf(true));
     el.printSingleBtn.addEventListener("click", () => printPapersPdf(false));

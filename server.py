@@ -1181,7 +1181,7 @@ def build_paper_prompt(
         )
 
     blueprint = PAPER_SET_BLUEPRINTS[set_index % len(PAPER_SET_BLUEPRINTS)]
-    set_label = blueprint["setLabel"] if total_papers > 1 else "Sample Paper"
+    set_label = blueprint["setLabel"]
     set_letter = chr(65 + (set_index % 26))
     qp_code = f"{'55' if 'physics' in subject.lower() else '56' if 'chem' in subject.lower() else '65'}/1/{set_letter}"
     focus_title = blueprint["focusTitle"]
@@ -1209,11 +1209,7 @@ def build_paper_prompt(
     syllabus_block = format_syllabus_constraints(active_syllabus, appearing_year)
     deleted_topics_block = format_deleted_topics_constraint(exam, subject, appearing_year)
 
-    title_prefix = (
-        f"{set_label}: {focus_title} — {exam} ({subject}, {appearing_year})"
-        if total_papers > 1
-        else f"Official Standard Sample Paper — {exam} ({subject}, {appearing_year})"
-    )
+    title_prefix = f"{set_label}: {focus_title} — {exam} ({subject}, {appearing_year})"
 
     blueprint_guide = board_bp["sectionsGuide"] if is_board_standard else (
         f"Organize {question_count} questions into official-style sections matching {exam} ({mcq_mode_label})."

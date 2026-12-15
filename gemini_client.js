@@ -1084,13 +1084,10 @@ Return ONLY valid JSON:
     const generateOne = async (idx) => {
       const effectiveSetIdx = baseSetIndex + idx;
       const bp = PAPER_SET_BLUEPRINTS[effectiveSetIdx % PAPER_SET_BLUEPRINTS.length];
-      const setLabel = totalPapersCtx > 1 ? bp.setLabel : "Sample Paper";
+      const setLabel = bp.setLabel;
       const setLetter = String.fromCharCode(65 + (effectiveSetIdx % 26));
       const qpCode = `${subject.toLowerCase().includes("physics") ? "55" : subject.toLowerCase().includes("chem") ? "56" : "65"}/1/${setLetter}`;
-      const title =
-        totalPapersCtx > 1
-          ? `${setLabel}: ${bp.focusTitle} — ${exam} (${subject}, ${appearingYear})`
-          : `Official Standard Sample Paper — ${exam} (${subject}, ${appearingYear})`;
+      const title = `${setLabel}: ${bp.focusTitle} — ${exam} (${subject}, ${appearingYear})`;
       const blueprintGuide = isBoardStandard
         ? boardBp.sectionsGuide
         : `Organize ${questionCount} questions into official-style sections matching ${exam} (${mcqRule}).`;
@@ -1168,7 +1165,7 @@ STRICT RULES:
 3. Include internal OR choices ("orQuestion": {"questionText": "...", "stepByStepSolution": "...", "correctAnswer": "..."} with ALL 3 non-empty fields; NEVER put (OR) inline in questionText) where standard for the board.
 4. Count of MCQ questions MUST BE <= ${maxMcqs}.
 5. SOLVABILITY & ARITHMETIC ACCURACY (CRITICAL): Design numbers backward from clean exact results. Every required constant, value, condition, and "with replacement" / "without replacement" rule MUST appear in questionText. NEVER reference unseen diagrams. Double-check every +, -, ×, ÷, power, root, back-substitution, and unit conversion. For MCQs, correctAnswer MUST match ONE option verbatim and all 4 options must be distinct.
-6. NEVER include deleted/excluded topics for ${appearingYear} (including ALL Strictly Forbidden Deleted Topics above). Write clean NCERT/CBSE textbook steps in stepByStepSolution (no AI chatter/notes). For multi-part / Case Study questions with (i), (ii), state EVERY sub-part's answer in correctAnswer `(i) ...; (ii) ...` (never "See stepByStepSolution" or "Derivation steps shown" — always write the final derived formula/result!). Write math in plain Unicode (×, ÷, √, π, ±, ², ³, ⁻¹) — no raw $...$ or LaTeX backslashes.
+6. NEVER include deleted/excluded topics for ${appearingYear} (including ALL Strictly Forbidden Deleted Topics above). Write clean NCERT/CBSE textbook steps in stepByStepSolution (no AI chatter/notes). For multi-part / Case Study questions with (i), (ii), state EVERY sub-part's answer in correctAnswer "(i) ...; (ii) ..." (never "See stepByStepSolution" or "Derivation steps shown" — always write the final derived formula/result!). Write math in plain Unicode (×, ÷, √, π, ±, ², ³, ⁻¹) — no raw $...$ or LaTeX backslashes.
 7. CHAPTER MARKS ALLOCATION: Distribute compulsory question marks across units/chapters so the sum of marks per unit strictly matches the Official CBSE Unit/Chapter Marks Weightage table above (total = ${boardBp.maxMarks} marks).`;
 
         try {

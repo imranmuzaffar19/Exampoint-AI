@@ -112,7 +112,7 @@
             <span>Fetch &amp; Analyze 15-Yr Papers</span>
           </button>
 
-          <select id="quickPaperCountSelect" class="compact-select" aria-label="Choose 1 to 5 sample papers to generate" title="Select how many sample papers to generate (1 to 5)">
+          <select id="quickPaperCountSelect" class="compact-select" aria-label="Choose 1 to 5 sample papers to generate" title="Choose 1, 2, 3, 4, or 5 sample papers to generate">
             <option value="1">1 Sample Paper</option>
             <option value="2">2 Sample Papers</option>
             <option value="3">3 Sample Papers</option>
@@ -130,6 +130,17 @@
         </div>
       </div>
 
+      <div id="setTypesPickerRow" class="set-types-row no-print">
+        <span id="setTypesPromptLabel" class="set-types-label">Selected sample paper type(s) to generate (Sets A–E):</span>
+        <div id="setTypesChipGroup" class="set-types-chips" role="group" aria-label="Sample Paper Set Types">
+          <button type="button" class="set-type-chip active" data-set-idx="0"><strong>Set A:</strong> High-Yield Core Mock</button>
+          <button type="button" class="set-type-chip active" data-set-idx="1"><strong>Set B:</strong> Most Repeated PYQs</button>
+          <button type="button" class="set-type-chip active" data-set-idx="2"><strong>Set C:</strong> Conceptual &amp; Competency</button>
+          <button type="button" class="set-type-chip active" data-set-idx="3"><strong>Set D:</strong> Numerical &amp; Multi-Step</button>
+          <button type="button" class="set-type-chip active" data-set-idx="4"><strong>Set E:</strong> Rank-Booster Challenge</button>
+        </div>
+      </div>
+
       <div class="exam-meta-strip" id="examMetaStrip"></div>
     </section>
 
@@ -143,7 +154,7 @@
         <span class="tab-badge" id="analysisBadge">Preview</span>
       </button>
       <button class="tab" data-tab="paper" type="button">
-        <span>Sample Papers (5 Sets)</span>
+        <span>Sample Paper Studio</span>
         <span class="tab-badge" id="paperBadge">Ready</span>
       </button>
       <button class="tab" data-tab="history" type="button">
@@ -340,7 +351,7 @@
               <span id="quizScorePill" class="pill hidden">Score: 0 / 0</span>
               <button id="verifyAllBtn" class="btn btn-secondary" type="button" title="Run independent math &amp; solvability audit across all sets">Verify All Sets</button>
               <select id="downloadCountSelect" class="compact-select" aria-label="How many papers to include in bundle download" title="Choose 1, 2, 3, 4, or all 5 sets for combined PDF / DOCX">
-                <option value="all" selected>All Generated (5 Sets)</option>
+                <option value="all" selected>All Generated</option>
                 <option value="1">1 Sample Paper</option>
                 <option value="2">2 Sample Papers</option>
                 <option value="3">3 Sample Papers</option>
@@ -355,6 +366,7 @@
               <button id="exportJsonBtn" class="btn btn-ghost" type="button">.JSON</button>
             </div>
           </div>
+          <div id="downloadSetChecklist" class="download-set-checklist hidden"></div>
         </div>
 
         <div id="paperLoading" class="loading-card hidden no-print">

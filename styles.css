@@ -814,6 +814,69 @@ code {
   cursor: pointer;
 }
 
+.set-types-row {
+  margin-top: 0.85rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.set-types-label {
+  font-size: 0.8rem;
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+.set-types-chips, .download-set-checklist {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  align-items: center;
+}
+
+.set-type-chip {
+  background: var(--bg-elev-2);
+  color: var(--text-muted);
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  padding: 0.34rem 0.75rem;
+  font-size: 0.78rem;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.set-type-chip.active {
+  background: rgba(99, 102, 241, 0.16);
+  color: var(--text);
+  border-color: var(--primary);
+  font-weight: 600;
+}
+
+.download-set-checklist {
+  margin-top: 0.7rem;
+  padding-top: 0.65rem;
+  border-top: 1px dashed var(--border);
+}
+
+.download-set-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  background: var(--bg-elev-2);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  padding: 0.28rem 0.62rem;
+  font-size: 0.78rem;
+  cursor: pointer;
+}
+
+.download-set-item input {
+  accent-color: var(--primary);
+  cursor: pointer;
+}
+
 .switch-label {
   display: inline-flex;
   align-items: center;

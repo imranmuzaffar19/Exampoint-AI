@@ -261,8 +261,8 @@ EXAM_CATALOG = [
 ]
 
 
-def load_dotenv(path: Path) -> None:
-    """Load simple KEY=VALUE pairs from .env into os.environ if not already set."""
+def load_dotenv(path: Path, override: bool = False) -> None:
+    """Load simple KEY=VALUE pairs from .env into os.environ."""
     if not path.is_file():
         return
     try:
@@ -273,17 +273,18 @@ def load_dotenv(path: Path) -> None:
             key, value = line.split("=", 1)
             key = key.strip()
             value = value.strip().strip('"').strip("'")
-            if key and key not in os.environ and value:
+            if key and value and (override or key not in os.environ):
                 os.environ[key] = value
     except OSError:
         pass
 
 
 def get_api_key(payload: dict) -> str:
-    """Resolve Gemini API key from request payload or server environment."""
+    """Resolve Gemini API key from request payload or live .env environment."""
     user_key = str(payload.get("apiKey") or "").strip()
     if user_key:
         return user_key
+    load_dotenv(ENV_PATH, override=True)
     return os.environ.get("GEMINI_API_KEY", "").strip()
 
 
@@ -457,6 +458,8 @@ def call_gemini_with_search(
         attempts.append((DEFAULT_MODEL, False, timeout))
     if safe_model != FALLBACK_MODEL and DEFAULT_MODEL != FALLBACK_MODEL:
         attempts.append((FALLBACK_MODEL, False, timeout))
+    if "gemini-3.5-flash-lite" not in (safe_model, DEFAULT_MODEL, FALLBACK_MODEL):
+        attempts.append(("gemini-3.5-flash-lite", False, timeout))
 
     last_error = None
     for idx, (cand_model, cand_search, cand_timeout) in enumerate(attempts):
@@ -489,7 +492,7 @@ def call_gemini_with_search(
                 break
             except RuntimeError as exc:
                 last_error = str(exc)
-                if "API_KEY_INVALID" in last_error or "HTTP 401" in last_error:
+                if "API_KEY_INVALID" in last_error or "API key not valid" in last_error or "HTTP 401" in last_error:
                     raise
                 is_rate_limit = "HTTP 429" in last_error or "RESOURCE_EXHAUSTED" in last_error
                 is_transient = "HTTP 503" in last_error or "UNAVAILABLE" in last_error or "high demand" in last_error.lower() or "timed out" in last_error.lower()
@@ -2280,7 +2283,15 @@ class ExampointHandler(BaseHTTPRequestHandler):
         except ValueError as exc:
             self._send_json(400, {"error": str(exc)})
         except RuntimeError as exc:
-            self._send_json(502, {"error": str(exc)})
+            err_msg = str(exc)
+            if "API_KEY_INVALID" in err_msg or "API key not valid" in err_msg:
+                src = (
+                    "Browser API Settings key (open API Settings to update or clear it so .env is used)"
+                    if str(payload.get("apiKey") or "").strip()
+                    else ".env file (GEMINI_API_KEY)"
+                )
+                err_msg = f"{err_msg} [Key source checked: {src}]"
+            self._send_json(502, {"error": err_msg})
         except Exception as exc:  # pragma: no cover - defensive fallback
             self._send_json(500, {"error": f"Unexpected server error: {exc}"})
 

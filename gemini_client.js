@@ -369,6 +369,9 @@
     if (safeModel !== FALLBACK_MODEL && DEFAULT_MODEL !== FALLBACK_MODEL) {
       attempts.push([FALLBACK_MODEL, false, timeoutMs]);
     }
+    if (![safeModel, DEFAULT_MODEL, FALLBACK_MODEL].includes("gemini-3.5-flash-lite")) {
+      attempts.push(["gemini-3.5-flash-lite", false, timeoutMs]);
+    }
 
     let responseJson = null;
     let lastError = null;
@@ -400,7 +403,7 @@
           break;
         } catch (err) {
           lastError = err.message || String(err);
-          if (lastError.includes("API_KEY_INVALID") || lastError.includes("HTTP 401")) {
+          if (lastError.includes("API_KEY_INVALID") || lastError.includes("API key not valid") || lastError.includes("HTTP 401")) {
             throw err;
           }
           const isRate = lastError.includes("HTTP 429") || lastError.includes("RESOURCE_EXHAUSTED");

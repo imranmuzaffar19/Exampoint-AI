@@ -692,11 +692,14 @@
   // Rendering: Sample Paper Studio
   function renderPaper() {
     renderPaperSwitcher();
-    const paper = getActivePaper();
-    if (!paper) {
+    const rawPaper = getActivePaper();
+    if (!rawPaper) {
       el.paperSheet.innerHTML = `<p class="muted">No sample paper generated yet.</p>`;
       return;
     }
+    const paper = window.EXAMPOINT_BROWSER_CLIENT?.normalizePaperMath
+      ? window.EXAMPOINT_BROWSER_CLIENT.normalizePaperMath(structuredClone(rawPaper))
+      : rawPaper;
 
     const practiceOn = el.practiceModeToggle.checked;
     const showAllSolutions = el.showAllSolutionsToggle.checked;
@@ -827,6 +830,10 @@
           <span><strong>Maximum Marks:</strong> ${escapeHtml(paper.maxMarks ?? 70)}</span>
           ${paper.compositionStats
         ? `<span class="freq-badge no-print">${escapeHtml(paper.compositionStats.totalQuestions)} Qs (${escapeHtml(paper.compositionStats.mcqCount)} MCQs · ${escapeHtml(paper.compositionStats.subjectiveCount)} Subjective)</span>`
+        : ""
+      }
+          ${paper.auditMeta?.verified
+        ? `<span class="pill no-print" title="Every question was independently re-solved and audited for arithmetic &amp; solvability">Math-Audited${paper.auditMeta.patchedCount ? ` (${paper.auditMeta.patchedCount} fixed)` : ""}</span>`
         : ""
       }
         </div>
@@ -1341,7 +1348,10 @@
     const includeSolutions = el.includeMarkingSchemeToggle?.checked ?? true;
     const lines = [];
 
-    state.papers.forEach((p, idx) => {
+    state.papers.forEach((rawP, idx) => {
+      const p = window.EXAMPOINT_BROWSER_CLIENT?.normalizePaperMath
+        ? window.EXAMPOINT_BROWSER_CLIENT.normalizePaperMath(structuredClone(rawP))
+        : rawP;
       if (idx > 0) lines.push("\n---\n");
       lines.push(
         `# ${p.paperTitle || `${p.exam} Sample Paper ${idx + 1}`}`,
@@ -1387,11 +1397,16 @@
 
   function exportPaperJson() {
     if (!state.papers.length) return;
-    const first = state.papers[0];
+    const normalized = state.papers.map((rawP) =>
+      window.EXAMPOINT_BROWSER_CLIENT?.normalizePaperMath
+        ? window.EXAMPOINT_BROWSER_CLIENT.normalizePaperMath(structuredClone(rawP))
+        : rawP
+    );
+    const first = normalized[0];
     const safeSlug = `${first.exam}_${first.subject}`.toLowerCase().replace(/[^a-z0-9]+/g, "_");
     downloadFile(
-      `${safeSlug}_${state.papers.length}_sample_papers.json`,
-      JSON.stringify({ papers: state.papers }, null, 2),
+      `${safeSlug}_${normalized.length}_sample_papers.json`,
+      JSON.stringify({ papers: normalized }, null, 2),
       "application/json;charset=utf-8"
     );
   }

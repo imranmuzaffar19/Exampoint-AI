@@ -294,33 +294,37 @@ def validate_model_name(model: str) -> str:
 
 
 def extract_json_from_text(text: str) -> dict:
-    """Parse JSON from Gemini response text, tolerating markdown fences or prose."""
+    """Parse JSON from Gemini response text, tolerating markdown fences and LaTeX escapes."""
     cleaned = text.strip()
     if not cleaned:
         raise ValueError("Gemini returned an empty response.")
 
-    # Try direct parse first
+    def _try_parse(candidate: str):
+        repaired = docx_exporter.repair_json_latex_escapes(candidate)
+        try:
+            return json.loads(repaired)
+        except json.JSONDecodeError:
+            return json.loads(candidate)
+
     try:
-        return json.loads(cleaned)
+        return _try_parse(cleaned)
     except json.JSONDecodeError:
         pass
 
-    # Strip ```json ... ``` fences
     fenced = re.search(r"```(?:json)?\s*([\s\S]*?)```", cleaned, re.IGNORECASE)
     if fenced:
         candidate = fenced.group(1).strip()
         try:
-            return json.loads(candidate)
+            return _try_parse(candidate)
         except json.JSONDecodeError:
             pass
 
-    # Fallback: locate outermost { ... }
     first_brace = cleaned.find("{")
     last_brace = cleaned.rfind("}")
     if first_brace != -1 and last_brace > first_brace:
         candidate = cleaned[first_brace : last_brace + 1]
         try:
-            return json.loads(candidate)
+            return _try_parse(candidate)
         except json.JSONDecodeError as exc:
             raise ValueError(f"Could not parse structured JSON from model output: {exc}") from exc
 
@@ -969,11 +973,11 @@ Return ONLY a single valid JSON object with this exact schema:
           "difficulty": "Easy | Medium | Hard",
           "probabilityTag": "e.g. 93% High-Yield Match",
           "pyqReference": "e.g. Pattern seen in 2019, 2022, 2024",
-          "questionText": "Full clear question text (for Assertion-Reason, include both Assertion (A) and Reason (R); for Case Study, include the brief passage and sub-parts (i), (ii), (iii)).",
+          "questionText": "Full self-contained question text with ALL numerical values, physical constants (e.g. g = 9.8 m/s², π = 22/7), and complete geometric/circuit descriptions (for Assertion-Reason, include both Assertion (A) and Reason (R); for Case Study, include the brief passage and sub-parts (i), (ii), (iii)). NEVER refer to missing/undrawn figures.",
+          "stepByStepSolution": "Work out EVERY arithmetic step explicitly from given numbers to final result BEFORE filling options/answer, with mark split e.g. Formula [1/2] -> Substitution -> Final Value [1/2].",
+          "correctAnswer": "Exact final value or verbatim matching MCQ option text",
           "options": ["Option A", "Option B", "Option C", "Option D"],
-          "orQuestion": null,
-          "correctAnswer": "Exact correct option or final answer",
-          "stepByStepSolution": "Concise board marking-scheme steps with mark split e.g. Formula [1/2] + Substitution [1/2] = Answer."
+          "orQuestion": null
         }}
       ]
     }}
@@ -986,9 +990,10 @@ STRICT RULES (DO NOT VIOLATE):
 3. For subjective questions (Very Short Answer, Short Answer, Case Study, Long Answer, Numerical), set `"options": []`.
 4. Include internal choice (`"orQuestion": {{"questionText": "...", "correctAnswer": "...", "stepByStepSolution": "..."}}`) in Long Answer (Section D/E) and select Short Answer questions exactly where the board provides OR choices; otherwise set `"orQuestion": null`.
 5. Count of MCQ / Assertion-Reason questions with non-empty `"options"` MUST BE <= {max_mcqs}.
-6. ONLY include topics present in the {appearing_year} syllabus; NEVER ask deleted/excluded topics.
-7. Keep each `stepByStepSolution` concise and exam-accurate (2–4 lines with mark-breakup like [1] + [1]) so all {question_count} questions fit cleanly inside the JSON without truncation.
-8. Avoid unescaped backslashes in JSON strings; use Unicode symbols (×, ÷, √, π, Δ, θ, Ω, →, ≤, ≥, ±, ²) instead of LaTeX commands.
+6. SOLVABILITY & ARITHMETIC ACCURACY (CRITICAL): Design numbers backward from clean exact results so every calculation works cleanly. Every required constant, value, and condition MUST appear in `questionText`. NEVER reference unseen diagrams ("shown in figure below" without full coordinates/values). Double-check every `+`, `-`, `×`, `÷`, power, root, and unit conversion. For every MCQ, `correctAnswer` MUST match ONE of the 4 `options` verbatim and all 4 options must be distinct.
+7. ONLY include topics present in the {appearing_year} syllabus; NEVER ask deleted/excluded topics.
+8. Keep each `stepByStepSolution` concise and mathematically complete (2-4 lines with mark-breakup like [1] + [1]) so all {question_count} questions fit cleanly without truncation.
+9. Write math in plain readable Unicode (`×`, `÷`, `√`, `π`, `Δ`, `θ`, `Ω`, `→`, `≤`, `≥`, `±`, `²`, `³`, `⁻¹`) — do NOT use raw `$...$` or LaTeX backslash commands.
 """
     return system_instruction, prompt
 
@@ -1005,6 +1010,116 @@ def count_paper_questions(paper: dict) -> tuple[int, int, int]:
             if (isinstance(opts, list) and len(opts) > 0) or ("mcq" in qtype and "non-mcq" not in qtype):
                 mcqs += 1
     return total, mcqs, max(0, total - mcqs)
+
+
+def enforce_mcq_consistency(paper: dict) -> dict:
+    """Normalize math symbols and align MCQ correctAnswer strings with option text."""
+    paper = docx_exporter.normalize_paper_math(paper)
+    for sec in paper.get("sections") or []:
+        for q in sec.get("questions") or []:
+            opts = q.get("options") or []
+            if not opts:
+                continue
+            ans = str(q.get("correctAnswer") or "").strip()
+            m = re.fullmatch(r"(?:option\s*)?\(?([A-Da-d])\)?\.?", ans)
+            if m:
+                idx = ord(m.group(1).upper()) - 65
+                if 0 <= idx < len(opts):
+                    q["correctAnswer"] = opts[idx]
+                    continue
+            m2 = re.match(r"^\(?([A-Da-d])[).:]\s*(.+)$", ans)
+            if m2:
+                idx = ord(m2.group(1).upper()) - 65
+                if 0 <= idx < len(opts):
+                    q["correctAnswer"] = opts[idx]
+    return paper
+
+
+def audit_and_repair_paper(api_key: str, model: str, paper: dict, appearing_year: str) -> dict:
+    """Independently re-solve every question in paper at T=0 and patch arithmetic/solvability errors."""
+    paper = enforce_mcq_consistency(paper)
+    compact_questions = []
+    for sec in paper.get("sections") or []:
+        for q in sec.get("questions") or []:
+            compact_questions.append(
+                {
+                    "number": q.get("number"),
+                    "type": q.get("type"),
+                    "marks": q.get("marks"),
+                    "questionText": q.get("questionText"),
+                    "options": q.get("options") or [],
+                    "correctAnswer": q.get("correctAnswer"),
+                    "stepByStepSolution": q.get("stepByStepSolution"),
+                    "orQuestion": q.get("orQuestion"),
+                }
+            )
+
+    if not compact_questions:
+        return paper
+
+    sys_inst = (
+        "You are an unforgiving Mathematics, Physics, Chemistry, and Exam Quality Auditor. "
+        "Independently re-solve EVERY question from scratch. Respond ONLY with valid JSON."
+    )
+    prompt = f"""Audit every question below for {paper.get('exam')} {paper.get('subject')} ({appearing_year}).
+
+For EACH question (and its `orQuestion` if non-null), verify:
+1. SOLVABILITY: Are all numerical values, constants, units, and conditions explicitly given so the question is 100% solvable without missing figures/data? If any value is missing or contradictory, rewrite `questionText` minimally so it is completely solvable.
+2. ARITHMETIC ACCURACY: Independently recompute every `+`, `-`, `×`, `÷`, fraction, exponent, root, sign, and unit conversion. Fix any wrong calculation in `stepByStepSolution` and `correctAnswer`.
+3. MCQ ALIGNMENT: If `options` is non-empty, ensure `correctAnswer` equals ONE option verbatim, all 4 options are distinct, and no two options are both correct.
+
+Questions to audit:
+{json.dumps(compact_questions, ensure_ascii=False)}
+
+Return ONLY JSON in this exact schema (include ONLY questions that had an error, missing given, or mismatch; return `"patches": []` if all are 100% accurate):
+{{
+  "patches": [
+    {{
+      "number": 1,
+      "questionText": "optional corrected questionText if question was unsolvable/ambiguous",
+      "options": ["optional corrected 4 options if MCQ options needed fixing"],
+      "correctAnswer": "verified final answer",
+      "stepByStepSolution": "verified step-by-step arithmetic solution",
+      "orQuestion": null
+    }}
+  ]
+}}
+Use plain Unicode math symbols (×, ÷, √, π, ±, ², ³) — no LaTeX backslashes."""
+
+    patched_count = 0
+    try:
+        audit_res, _ = call_gemini_with_search(
+            api_key=api_key,
+            model=model,
+            prompt=prompt,
+            system_instruction=sys_inst,
+            temperature=0.0,
+            timeout=90,
+        )
+        patches = audit_res.get("patches") or []
+        by_num = {p.get("number"): p for p in patches if isinstance(p, dict) and p.get("number") is not None}
+        for sec in paper.get("sections") or []:
+            for q in sec.get("questions") or []:
+                patch = by_num.get(q.get("number"))
+                if not patch:
+                    continue
+                if patch.get("questionText"):
+                    q["questionText"] = patch["questionText"]
+                if isinstance(patch.get("options"), list) and patch["options"]:
+                    q["options"] = patch["options"]
+                if patch.get("correctAnswer") is not None:
+                    q["correctAnswer"] = patch["correctAnswer"]
+                if patch.get("stepByStepSolution"):
+                    q["stepByStepSolution"] = patch["stepByStepSolution"]
+                if isinstance(patch.get("orQuestion"), dict) and patch["orQuestion"].get("questionText"):
+                    q["orQuestion"] = patch["orQuestion"]
+                patched_count += 1
+        paper = enforce_mcq_consistency(paper)
+        paper["auditMeta"] = {"verified": True, "patchedCount": patched_count}
+    except Exception:
+        paper = enforce_mcq_consistency(paper)
+        paper["auditMeta"] = {"verified": False, "patchedCount": 0}
+    return paper
 
 
 def validate_and_annotate_paper(
@@ -1131,6 +1246,7 @@ def generate_multiple_papers(api_key: str, model: str, payload: dict) -> tuple[l
                     appearing_year,
                     allow_tolerance=allow_tolerance,
                 )
+                paper = audit_and_repair_paper(api_key, model, paper, appearing_year)
                 return idx, paper, grounding
             except ValueError as exc:
                 last_exc = exc
@@ -1349,6 +1465,7 @@ class ExampointHandler(BaseHTTPRequestHandler):
                     appearing_year,
                     allow_tolerance=is_board_standard and not board_bp["strictExactCount"],
                 )
+                result = audit_and_repair_paper(api_key, model, result, appearing_year)
                 self._send_json(
                     200,
                     {

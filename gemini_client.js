@@ -43,24 +43,188 @@
     return cleaned;
   }
 
+  const SUPERSCRIPTS = {
+    "0": "⁰", "1": "¹", "2": "²", "3": "³", "4": "⁴",
+    "5": "⁵", "6": "⁶", "7": "⁷", "8": "⁸", "9": "⁹",
+    "+": "⁺", "-": "⁻",
+  };
+
+  function toSuperscript(str) {
+    return String(str).replace(/[0-9+\-]/g, (c) => SUPERSCRIPTS[c] || c);
+  }
+
+  function repairJsonLatexEscapes(rawText) {
+    let out = String(rawText || "");
+    out = out.replace(
+      /(?<!\\)\\(times|theta|tau|tan|to|frac|forall|beta|binom|rho|right|rightarrow|neq|nu|nabla)\b/g,
+      "\\\\$1"
+    );
+    out = out.replace(/(?<!\\)\\(?!(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))/g, "\\\\");
+    return out;
+  }
+
+  function normalizeMathText(text) {
+    if (text === null || text === undefined) return "";
+    let s = String(text);
+
+    // Recover control characters produced by unescaped JSON \t, \f, \b, \r in LaTeX
+    s = s.replace(/\x09(imes|heta|au|an\b|o\b)/g, (_, k) => ({ imes: "×", heta: "θ", au: "τ", an: "tan", o: "→" }[k]));
+    s = s.replace(/\x0c(rac)\b/g, "\\frac");
+    s = s.replace(/\x08(eta)\b/g, "β");
+    s = s.replace(/\x0d(ho|ightarrow|ight)\b/g, (_, k) => ({ ho: "ρ", ightarrow: "→", ight: "" }[k]));
+
+    // Strip $...$ or $$...$$ delimiters
+    s = s.replace(/\$\$([^$]+)\$\$/g, "$1");
+    s = s.replace(/\$([^$\n]+)\$/g, "$1");
+
+    // Convert \frac{a}{b}
+    for (let i = 0; i < 3; i += 1) {
+      s = s.replace(/\\frac\s*\{([^{}]+)\}\s*\{([^{}]+)\}/g, (_, a, b) => {
+        const simple = /^[A-Za-z0-9.π]+$/.test(a.trim()) && /^[A-Za-z0-9.π]+$/.test(b.trim());
+        return simple ? `${a}/${b}` : `(${a})/(${b})`;
+      });
+    }
+
+    // Convert \sqrt{x}
+    s = s.replace(/\\sqrt\s*\{([^{}]+)\}/g, (_, x) =>
+      /^[A-Za-z0-9]+$/.test(x.trim()) ? `√${x}` : `√(${x})`
+    );
+
+    const replacements = [
+      [/\\times\b/g, "×"],
+      [/\\div\b/g, "÷"],
+      [/\\cdot\b/g, "·"],
+      [/\\pm\b/g, "±"],
+      [/\\mp\b/g, "∓"],
+      [/\\leq?\b/g, "≤"],
+      [/\\geq?\b/g, "≥"],
+      [/\\neq?\b/g, "≠"],
+      [/\\approx\b/g, "≈"],
+      [/\\equiv\b/g, "≡"],
+      [/\\propto\b/g, "∝"],
+      [/\\infty\b/g, "∞"],
+      [/\\rightarrow\b|\\to\b/g, "→"],
+      [/\\leftarrow\b/g, "←"],
+      [/\\leftrightarrow\b/g, "↔"],
+      [/\\Rightarrow\b/g, "⇒"],
+      [/\\degree\b|\^\\circ\b|\\circ\b/g, "°"],
+      [/\\pi\b/g, "π"],
+      [/\\theta\b/g, "θ"],
+      [/\\alpha\b/g, "α"],
+      [/\\beta\b/g, "β"],
+      [/\\gamma\b/g, "γ"],
+      [/\\delta\b/g, "δ"],
+      [/\\Delta\b/g, "Δ"],
+      [/\\lambda\b/g, "λ"],
+      [/\\mu\b/g, "μ"],
+      [/\\nu\b/g, "ν"],
+      [/\\rho\b/g, "ρ"],
+      [/\\sigma\b/g, "σ"],
+      [/\\varphi\b|\\phi\b/g, "φ"],
+      [/\\omega\b/g, "ω"],
+      [/\\Omega\b/g, "Ω"],
+      [/\\varepsilon\b|\\epsilon\b/g, "ε"],
+      [/\\tau\b/g, "τ"],
+      [/\\int\b/g, "∫"],
+      [/\\sum\b/g, "∑"],
+      [/\\partial\b/g, "∂"],
+      [/\\(sin|cos|tan|log|ln)\b/g, "$1"],
+      [/\\left\b|\\right\b/g, ""],
+      [/\\(?:text|mathrm|mathbf|mathit)\s*\{([^{}]+)\}/g, "$1"],
+    ];
+    for (const [pat, rep] of replacements) {
+      s = s.replace(pat, rep);
+    }
+
+    s = s.replace(/\^\{([0-9+\-]+)\}/g, (_, exp) => toSuperscript(exp));
+    s = s.replace(/\^(-?[0-9])(?![0-9])/g, (_, exp) => toSuperscript(exp));
+    s = s.replace(/[ \t]{2,}/g, " ");
+    return s.trim();
+  }
+
+  function normalizePaperMath(paper) {
+    if (!paper || typeof paper !== "object") return paper;
+    for (const k of ["paperTitle", "difficulty", "paperMode"]) {
+      if (typeof paper[k] === "string") paper[k] = normalizeMathText(paper[k]);
+    }
+    if (Array.isArray(paper.generalInstructions)) {
+      paper.generalInstructions = paper.generalInstructions.map((x) => normalizeMathText(x));
+    }
+    for (const sec of paper.sections || []) {
+      if (!sec) continue;
+      if (typeof sec.sectionName === "string") sec.sectionName = normalizeMathText(sec.sectionName);
+      if (typeof sec.description === "string") sec.description = normalizeMathText(sec.description);
+      for (const q of sec.questions || []) {
+        if (!q) continue;
+        for (const f of ["questionText", "correctAnswer", "stepByStepSolution", "pyqReference", "chapter"]) {
+          if (typeof q[f] === "string") q[f] = normalizeMathText(q[f]);
+        }
+        if (Array.isArray(q.options)) {
+          q.options = q.options.map((o) => normalizeMathText(o));
+        }
+        if (q.orQuestion && typeof q.orQuestion === "object") {
+          for (const f of ["questionText", "correctAnswer", "stepByStepSolution"]) {
+            if (typeof q.orQuestion[f] === "string") q.orQuestion[f] = normalizeMathText(q.orQuestion[f]);
+          }
+        }
+      }
+    }
+    return paper;
+  }
+
+  function enforceMcqConsistency(paper) {
+    normalizePaperMath(paper);
+    for (const sec of paper?.sections || []) {
+      for (const q of sec?.questions || []) {
+        const opts = q?.options || [];
+        if (!opts.length) continue;
+        const ans = String(q.correctAnswer || "").trim();
+        const m1 = ans.match(/^(?:option\s*)?\(?([A-Da-d])\)?\.?$/i);
+        if (m1) {
+          const idx = m1[1].toUpperCase().charCodeAt(0) - 65;
+          if (idx >= 0 && idx < opts.length) {
+            q.correctAnswer = opts[idx];
+            continue;
+          }
+        }
+        const m2 = ans.match(/^\(?([A-Da-d])[).:]\s*(.+)$/i);
+        if (m2) {
+          const idx = m2[1].toUpperCase().charCodeAt(0) - 65;
+          if (idx >= 0 && idx < opts.length) q.correctAnswer = opts[idx];
+        }
+      }
+    }
+    return paper;
+  }
+
   function extractJsonFromText(text) {
     const cleaned = String(text || "").trim();
     if (!cleaned) throw new Error("Gemini returned an empty response.");
+
+    const tryParse = (cand) => {
+      const repaired = repairJsonLatexEscapes(cand);
+      try {
+        return JSON.parse(repaired);
+      } catch (_) {
+        return JSON.parse(cand);
+      }
+    };
+
     try {
-      return JSON.parse(cleaned);
+      return tryParse(cleaned);
     } catch (_) {}
 
     const fenced = cleaned.match(/```(?:json)?\s*([\s\S]*?)```/i);
     if (fenced) {
       try {
-        return JSON.parse(fenced[1].trim());
+        return tryParse(fenced[1].trim());
       } catch (_) {}
     }
 
     const first = cleaned.indexOf("{");
     const last = cleaned.lastIndexOf("}");
     if (first !== -1 && last > first) {
-      return JSON.parse(cleaned.slice(first, last + 1));
+      return tryParse(cleaned.slice(first, last + 1));
     }
     throw new Error("Model response did not contain a valid JSON object.");
   }
@@ -628,11 +792,11 @@ Return ONLY a single valid JSON object:
           "difficulty": "Easy | Medium | Hard",
           "probabilityTag": "e.g. 93% High-Yield Match",
           "pyqReference": "e.g. Authentic PYQ 2014, 2019, 2024",
-          "questionText": "Full question text.",
+          "questionText": "Full self-contained question text with ALL numerical values, physical constants (e.g. g = 9.8 m/s², π = 22/7), and complete geometric/circuit descriptions. NEVER refer to missing/undrawn figures.",
+          "stepByStepSolution": "Work out EVERY arithmetic step explicitly from given numbers to final result BEFORE filling options/answer (2-4 concise lines).",
+          "correctAnswer": "Exact final value or verbatim matching MCQ option text",
           "options": ["Option A", "Option B", "Option C", "Option D"],
-          "orQuestion": null,
-          "correctAnswer": "Exact answer",
-          "stepByStepSolution": "Concise board marking-scheme steps (2-4 lines)."
+          "orQuestion": null
         }
       ]
     }
@@ -642,9 +806,10 @@ Return ONLY a single valid JSON object:
 STRICT RULES:
 1. Number questions 1..${questionCount}. Total MUST equal ${questionCount}.
 2. Subjective questions MUST have "options": [].
-3. Include internal OR choices ("orQuestion": {"questionText": "...", "correctAnswer": "...", "stepByStepSolution": "..."}) where standard for the board.
+3. Include internal OR choices ("orQuestion": {"questionText": "...", "stepByStepSolution": "...", "correctAnswer": "..."}) where standard for the board.
 4. Count of MCQ questions MUST BE <= ${maxMcqs}.
-5. NEVER include topics deleted/excluded for ${appearingYear}. Use Unicode symbols instead of unescaped LaTeX backslashes.`;
+5. SOLVABILITY & ARITHMETIC ACCURACY (CRITICAL): Design numbers backward from clean exact results. Every required constant, value, and condition MUST appear in questionText. NEVER reference unseen diagrams. Double-check every +, -, ×, ÷, power, root, and unit conversion. For MCQs, correctAnswer MUST match ONE option verbatim and all 4 options must be distinct.
+6. NEVER include topics deleted/excluded for ${appearingYear}. Write math in plain Unicode (×, ÷, √, π, ±, ², ³, ⁻¹) — no raw $...$ or LaTeX backslashes.`;
 
         try {
           const { parsed, grounding } = await callGeminiWithSearch({
@@ -656,7 +821,8 @@ STRICT RULES:
             timeoutMs: 140000,
           });
           validateAndAnnotatePaper(parsed, questionCount, maxMcqs, appearingYear, allowTolerance);
-          return { idx, paper: parsed, grounding };
+          const audited = await auditAndRepairPaperBrowser({ apiKey: payload.apiKey, model, paper: parsed, appearingYear });
+          return { idx, paper: audited, grounding };
         } catch (err) {
           const msg = err.message || String(err);
           if (msg.includes("API_KEY_INVALID") || msg.includes("HTTP 401")) throw err;
@@ -820,9 +986,94 @@ STRICT RULES:
     });
   }
 
+  async function auditAndRepairPaperBrowser({ apiKey, model, paper, appearingYear }) {
+    enforceMcqConsistency(paper);
+    const compact = [];
+    for (const sec of paper?.sections || []) {
+      for (const q of sec?.questions || []) {
+        compact.push({
+          number: q.number,
+          type: q.type,
+          marks: q.marks,
+          questionText: q.questionText,
+          options: q.options || [],
+          correctAnswer: q.correctAnswer,
+          stepByStepSolution: q.stepByStepSolution,
+          orQuestion: q.orQuestion || null,
+        });
+      }
+    }
+    if (!compact.length) return paper;
+
+    const systemInstruction =
+      "You are an unforgiving Mathematics, Physics, Chemistry, and Exam Quality Auditor. Independently re-solve EVERY question from scratch. Respond ONLY with valid JSON.";
+    const prompt = `Audit every question below for ${paper.exam} ${paper.subject} (${appearingYear}).
+
+For EACH question (and its orQuestion if non-null), verify:
+1. SOLVABILITY: Are all numerical values, constants, units, and conditions explicitly given so it is 100% solvable without missing figures/data? Rewrite questionText minimally if anything is missing or contradictory.
+2. ARITHMETIC ACCURACY: Independently recompute every +, -, ×, ÷, fraction, exponent, root, sign, and unit conversion. Fix any wrong calculation in stepByStepSolution and correctAnswer.
+3. MCQ ALIGNMENT: If options is non-empty, ensure correctAnswer equals ONE option verbatim and all 4 options are distinct.
+
+Questions:
+${JSON.stringify(compact)}
+
+Return ONLY JSON (include ONLY questions that needed fixes; return {"patches": []} if all are 100% accurate):
+{
+  "patches": [
+    {
+      "number": 1,
+      "questionText": "optional fixed questionText",
+      "options": ["optional fixed 4 options"],
+      "correctAnswer": "verified answer",
+      "stepByStepSolution": "verified step-by-step arithmetic solution",
+      "orQuestion": null
+    }
+  ]
+}
+Use plain Unicode math symbols (×, ÷, √, π, ±, ², ³) — no LaTeX backslashes.`;
+
+    let patchedCount = 0;
+    try {
+      const { parsed } = await callGeminiWithSearch({
+        apiKey,
+        model,
+        prompt,
+        systemInstruction,
+        temperature: 0.0,
+        timeoutMs: 90000,
+      });
+      const patches = parsed?.patches || [];
+      const byNum = new Map();
+      for (const p of patches) {
+        if (p && p.number !== undefined && p.number !== null) byNum.set(p.number, p);
+      }
+      for (const sec of paper.sections || []) {
+        for (const q of sec.questions || []) {
+          const patch = byNum.get(q.number);
+          if (!patch) continue;
+          if (patch.questionText) q.questionText = patch.questionText;
+          if (Array.isArray(patch.options) && patch.options.length) q.options = patch.options;
+          if (patch.correctAnswer !== undefined && patch.correctAnswer !== null) q.correctAnswer = patch.correctAnswer;
+          if (patch.stepByStepSolution) q.stepByStepSolution = patch.stepByStepSolution;
+          if (patch.orQuestion && typeof patch.orQuestion === "object" && patch.orQuestion.questionText) {
+            q.orQuestion = patch.orQuestion;
+          }
+          patchedCount += 1;
+        }
+      }
+      enforceMcqConsistency(paper);
+      paper.auditMeta = { verified: true, patchedCount };
+    } catch (_) {
+      enforceMcqConsistency(paper);
+      paper.auditMeta = { verified: false, patchedCount: 0 };
+    }
+    return paper;
+  }
+
   function buildDocxBlobBrowser(papers, includeSolutions = true) {
     const paras = [];
-    papers.forEach((paper, pIdx) => {
+    papers.forEach((rawPaper, pIdx) => {
+      const paper = normalizePaperMath(structuredClone(rawPaper));
       if (pIdx > 0) paras.push(docxP("", { pageBreakBefore: true, spaceAfter: 0 }));
       const exam = paper.exam || "Board Examination";
       const subject = paper.subject || "";
@@ -919,7 +1170,7 @@ STRICT RULES:
       {
         name: "word/styles.xml",
         content:
-          '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:cs="Times New Roman"/><w:sz w:val="22"/><w:szCs w:val="22"/></w:rPr></w:rPrDefault></w:docDefaults><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:pPr><w:spacing w:after="100" w:line="260" w:lineRule="auto"/></w:pPr></w:style></w:styles>',
+          '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="Arial"/><w:sz w:val="22"/><w:szCs w:val="22"/></w:rPr></w:rPrDefault></w:docDefaults><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:pPr><w:spacing w:after="100" w:line="260" w:lineRule="auto"/></w:pPr></w:style></w:styles>',
       },
       { name: "word/document.xml", content: documentXml },
     ]);
@@ -930,5 +1181,6 @@ STRICT RULES:
     analyzePyqsBrowser,
     generateMultiplePapersBrowser,
     buildDocxBlobBrowser,
+    normalizePaperMath,
   };
 })();

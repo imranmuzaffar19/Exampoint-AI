@@ -1,5 +1,5 @@
 """
-Pure-Python OOXML (.docx) exporter for Exampoint AI Board Sample Papers.
+Pure-Python OOXML (.docx) exporter & math-symbol normalizer for Exampoint AI.
 
 Generates an authentic two-part Microsoft Word (.docx) document with zero
 third-party dependencies:
@@ -9,6 +9,7 @@ third-party dependencies:
 """
 
 import io
+import re
 from xml.sax.saxutils import escape as xml_escape
 import zipfile
 
@@ -39,7 +40,7 @@ STYLES_XML = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
   <w:docDefaults>
     <w:rPrDefault>
       <w:rPr>
-        <w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:cs="Times New Roman"/>
+        <w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="Arial"/>
         <w:sz w:val="22"/>
         <w:szCs w:val="22"/>
       </w:rPr>
@@ -51,6 +52,149 @@ STYLES_XML = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
   </w:style>
 </w:styles>
 """
+
+_SUPERSCRIPTS = str.maketrans("0123456789+-", "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻")
+
+_LATEX_SYMBOL_MAP = [
+    (r"\\times\b", "×"),
+    (r"\\div\b", "÷"),
+    (r"\\cdot\b", "·"),
+    (r"\\pm\b", "±"),
+    (r"\\mp\b", "∓"),
+    (r"\\leq\b|\\le\b", "≤"),
+    (r"\\geq\b|\\ge\b", "≥"),
+    (r"\\neq\b|\\ne\b", "≠"),
+    (r"\\approx\b", "≈"),
+    (r"\\equiv\b", "≡"),
+    (r"\\propto\b", "∝"),
+    (r"\\infty\b", "∞"),
+    (r"\\rightarrow\b|\\to\b", "→"),
+    (r"\\leftarrow\b", "←"),
+    (r"\\leftrightarrow\b", "↔"),
+    (r"\\Rightarrow\b", "⇒"),
+    (r"\\degree\b|\^\\circ\b|\\circ\b", "°"),
+    (r"\\pi\b", "π"),
+    (r"\\theta\b", "θ"),
+    (r"\\alpha\b", "α"),
+    (r"\\beta\b", "β"),
+    (r"\\gamma\b", "γ"),
+    (r"\\delta\b", "δ"),
+    (r"\\Delta\b", "Δ"),
+    (r"\\lambda\b", "λ"),
+    (r"\\mu\b", "μ"),
+    (r"\\nu\b", "ν"),
+    (r"\\rho\b", "ρ"),
+    (r"\\sigma\b", "σ"),
+    (r"\\phi\b|\\varphi\b", "φ"),
+    (r"\\omega\b", "ω"),
+    (r"\\Omega\b", "Ω"),
+    (r"\\epsilon\b|\\varepsilon\b", "ε"),
+    (r"\\tau\b", "τ"),
+    (r"\\int\b", "∫"),
+    (r"\\sum\b", "∑"),
+    (r"\\partial\b", "∂"),
+    (r"\\sin\b", "sin"),
+    (r"\\cos\b", "cos"),
+    (r"\\tan\b", "tan"),
+    (r"\\log\b", "log"),
+    (r"\\ln\b", "ln"),
+    (r"\\left\b|\\right\b", ""),
+]
+
+
+def repair_json_latex_escapes(raw_text: str) -> str:
+    """Escape raw LaTeX backslashes inside JSON text before json.loads()."""
+    # Fix invalid JSON escapes like \d, \s, \c, \p, \l, \g, \a, \o, \i, \m
+    # AND LaTeX commands starting with valid JSON escapes (\times, \theta, \tau, \tan, \frac, \beta, \rho, \right, \neq)
+    raw_text = re.sub(
+        r'(?<!\\)\\(times|theta|tau|tan|to|frac|forall|beta|binom|rho|right|rightarrow|neq|nu|nabla)\b',
+        r'\\\\\1',
+        raw_text,
+    )
+    # Any remaining single backslash not followed by valid JSON escape char (", \, /, b, f, n, r, t, uXXXX)
+    raw_text = re.sub(r'(?<!\\)\\(?!(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))', r'\\\\', raw_text)
+    return raw_text
+
+
+def normalize_math_text(text: str) -> str:
+    """Convert raw/corrupted LaTeX or caret notation into clean, readable arithmetic & Unicode math."""
+    if text is None:
+        return ""
+    s = str(text)
+
+    # Recover control characters accidentally produced by unescaped JSON \t, \f, \b, \r in LaTeX
+    s = re.sub(r"\x09(imes|heta|au|an\b|o\b)", lambda m: {"imes": "×", "heta": "θ", "au": "τ", "an": "tan", "o": "→"}[m.group(1)], s)
+    s = re.sub(r"\x0c(rac)\b", lambda _: r"\frac", s)
+    s = re.sub(r"\x08(eta)\b", "β", s)
+    s = re.sub(r"\x0d(ho|ightarrow|ight)\b", lambda m: {"ho": "ρ", "ightarrow": "→", "ight": ""}[m.group(1)], s)
+
+    # Strip $...$ or $$...$$ delimiters
+    s = re.sub(r"\$\$([^$]+)\$\$", r"\1", s)
+    s = re.sub(r"\$([^$\n]+)\$", r"\1", s)
+
+    # Convert \frac{a}{b} (handles simple nested braces up to 2 levels)
+    for _ in range(3):
+        s = re.sub(
+            r"\\frac\s*\{([^{}]+)\}\s*\{([^{}]+)\}",
+            lambda m: f"{m.group(1)}/{m.group(2)}"
+            if re.fullmatch(r"[A-Za-z0-9.π]+", m.group(1).strip()) and re.fullmatch(r"[A-Za-z0-9.π]+", m.group(2).strip())
+            else f"({m.group(1)})/({m.group(2)})",
+            s,
+        )
+
+    # Convert \sqrt{x} -> √(x) or √x
+    s = re.sub(
+        r"\\sqrt\s*\{([^{}]+)\}",
+        lambda m: f"√{m.group(1)}" if re.fullmatch(r"[A-Za-z0-9]+", m.group(1).strip()) else f"√({m.group(1)})",
+        s,
+    )
+
+    # Replace LaTeX commands with crisp Unicode math operators/symbols
+    for pattern, repl in _LATEX_SYMBOL_MAP:
+        s = re.sub(pattern, repl, s)
+
+    # Convert ^{exp} or ^2, ^3, ^-1 etc. into Unicode superscripts
+    s = re.sub(r"\^\{([0-9+\-]+)\}", lambda m: m.group(1).translate(_SUPERSCRIPTS), s)
+    s = re.sub(r"\^(-?[0-9])(?![0-9])", lambda m: m.group(1).translate(_SUPERSCRIPTS), s)
+
+    # Convert \text{...} or \mathrm{...} -> plain inner text
+    s = re.sub(r"\\(?:text|mathrm|mathbf|mathit)\s*\{([^{}]+)\}", r"\1", s)
+
+    # Clean redundant whitespace without collapsing newlines
+    s = re.sub(r"[ \t]{2,}", " ", s)
+    return s.strip()
+
+
+def normalize_paper_math(paper: dict) -> dict:
+    """Recursively normalize math symbols across all text fields of a sample paper."""
+    if not isinstance(paper, dict):
+        return paper
+    for key in ("paperTitle", "difficulty", "paperMode"):
+        if key in paper and isinstance(paper[key], str):
+            paper[key] = normalize_math_text(paper[key])
+    if isinstance(paper.get("generalInstructions"), list):
+        paper["generalInstructions"] = [normalize_math_text(x) for x in paper["generalInstructions"]]
+
+    for sec in paper.get("sections") or []:
+        if not isinstance(sec, dict):
+            continue
+        if isinstance(sec.get("sectionName"), str):
+            sec["sectionName"] = normalize_math_text(sec["sectionName"])
+        if isinstance(sec.get("description"), str):
+            sec["description"] = normalize_math_text(sec["description"])
+        for q in sec.get("questions") or []:
+            if not isinstance(q, dict):
+                continue
+            for field in ("questionText", "correctAnswer", "stepByStepSolution", "pyqReference", "chapter"):
+                if isinstance(q.get(field), str):
+                    q[field] = normalize_math_text(q[field])
+            if isinstance(q.get("options"), list):
+                q["options"] = [normalize_math_text(o) for o in q["options"]]
+            if isinstance(q.get("orQuestion"), dict):
+                for field in ("questionText", "correctAnswer", "stepByStepSolution"):
+                    if isinstance(q["orQuestion"].get(field), str):
+                        q["orQuestion"][field] = normalize_math_text(q["orQuestion"][field])
+    return paper
 
 
 def _p(
@@ -93,6 +237,7 @@ def _p(
 
 def _render_paper_paragraphs(paper: dict, include_solutions: bool = True) -> list[str]:
     """Convert one sample paper dictionary into OOXML paragraphs."""
+    paper = normalize_paper_math(dict(paper))
     paras: list[str] = []
 
     exam = paper.get("exam") or "Board Examination"
@@ -195,9 +340,7 @@ def build_papers_docx_bytes(papers: list[dict], include_solutions: bool = True) 
     all_paragraphs: list[str] = []
     for idx, paper in enumerate(papers):
         if idx > 0:
-            all_paragraphs.append(
-                _p("", page_break_before=True, space_after=0)
-            )
+            all_paragraphs.append(_p("", page_break_before=True, space_after=0))
         all_paragraphs.extend(_render_paper_paragraphs(paper, include_solutions=include_solutions))
 
     document_xml = (

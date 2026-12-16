@@ -1,9 +1,16 @@
 """
-Verified Historical PYQ Question Bank, Document/OCR Ingestion & Repetition Intelligence Engine.
+Verified Historical PYQ Question Bank, Bilingual English-Only Extractor,
+Document/OCR Ingestion & Research Selection Engine for Exampoint AI.
 
-Uses Python stdlib sqlite3 + pypdf (optional Gemini Vision fallback for scanned/image PDFs)
-to store authentic past-paper questions with strict source traceability, structural & semantic
-deduplication, repetition classification, and evidence-backed frequency calculation.
+Features:
+- SQLite-backed centralized historical question bank with automatic schema migration.
+- Bilingual Hindi+English -> STRICT English-Only extraction & side-by-side preview/approval
+  staging workflow (never translates Hindi into English; flags missing/corrupt English).
+- Source traceability: examination, level, session, year, paper/set code, original Q#, PDF page,
+  extraction confidence, verification status, and official vs AI-generated distinction.
+- Evidence-based research analytics (never fabricates frequencies or years) and mode-specific
+  candidate selection across HIGH MOCK, MOST REPEATED QUESTIONS, COMPETENCY-BASED,
+  NUMERICAL AND MULTI-STEP, and RANK BOOSTER CHALLENGE.
 """
 
 from __future__ import annotations
@@ -28,13 +35,32 @@ except ImportError:  # pragma: no cover
 DEFAULT_DB_PATH = Path(__file__).resolve().parent / "exampoint_pyq.db"
 
 REPETITION_CLASSES = (
-    "Exact Repeated",
-    "Modified Wording",
-    "Repeated Archetype",
-    "Repeated Concept",
-    "Formula Application",
-    "New AI Practice",
+    "Exact historical PYQ",
+    "Modified historical PYQ",
+    "Recurring question archetype",
+    "Recurring concept",
+    "Newly AI-generated question",
 )
+
+# Backwards-compatible alias map for any legacy records
+_LEGACY_CLASS_MAP = {
+    "Exact Repeated": "Exact historical PYQ",
+    "Exact": "Exact historical PYQ",
+    "Modified Wording": "Modified historical PYQ",
+    "Repeated Archetype": "Recurring question archetype",
+    "Repeated Concept": "Recurring concept",
+    "Formula Application": "Recurring concept",
+    "New AI Practice": "Newly AI-generated question",
+}
+
+DEVANAGARI_RE = re.compile(r"[\u0900-\u097F]")
+DEVANAGARI_WORD_RE = re.compile(r"[\u0900-\u097F]+")
+LATIN_LETTER_RE = re.compile(r"[A-Za-z]")
+
+
+def contains_hindi_text(text: str) -> bool:
+    """Return True if text contains Devanagari Unicode script."""
+    return bool(DEVANAGARI_RE.search(str(text or "")))
 
 
 def _normalize_text(text: str) -> str:
@@ -82,17 +108,22 @@ def structural_similarity(a: str, b: str) -> float:
     sb = compute_structural_signature(b)
     if not sa or not sb:
         return 0.0
-    seq = SequenceMatcher(None, sa[:500], sb[:500]).ratio()
-    jac = jaccard_similarity(sa, sb)
-    return max(seq, jac)
+    return SequenceMatcher(None, sa[:500], sb[:500]).ratio()
 
 
-def classify_repetition(candidate_text: str, candidate_chapter: str, candidate_topic: str, existing_rows: list[dict[str, Any]]) -> dict[str, Any]:
+def classify_repetition(
+    candidate_text: str,
+    candidate_chapter: str,
+    candidate_topic: str,
+    existing_rows: list[dict[str, Any]],
+    *,
+    is_historical_extract: bool = False,
+) -> dict[str, Any]:
     """Compare a question against verified historical questions using text & mathematical structure."""
     c_fp = compute_fingerprint(candidate_text)
     best: dict[str, Any] | None = None
     best_score = 0.0
-    best_kind = "New AI Practice"
+    best_kind = "Exact historical PYQ" if is_historical_extract else "Newly AI-generated question"
 
     for row in existing_rows:
         r_text = str(row.get("questionText") or row.get("question_text") or "")
@@ -100,13 +131,14 @@ def classify_repetition(candidate_text: str, candidate_chapter: str, candidate_t
             continue
         if c_fp == (row.get("fingerprint") or compute_fingerprint(r_text)):
             return {
-                "classification": "Exact Repeated",
+                "classification": "Exact historical PYQ",
                 "similarity": 1.0,
                 "matchedId": row.get("id"),
                 "matchedClusterId": row.get("clusterId") or row.get("cluster_id"),
                 "matchedYear": row.get("examYear") or row.get("exam_year"),
                 "matchedSet": row.get("paperSetCode") or row.get("paper_set_code") or "",
                 "matchedSource": row.get("sourcePdf") or row.get("source_pdf") or "",
+                "matchedQNo": row.get("originalQNo") or row.get("original_q_no") or "",
             }
         tok_sim = jaccard_similarity(candidate_text, r_text)
         str_sim = structural_similarity(candidate_text, r_text)
@@ -115,14 +147,14 @@ def classify_repetition(candidate_text: str, candidate_chapter: str, candidate_t
             best_score = score
             best = row
             if tok_sim >= 0.78:
-                best_kind = "Modified Wording"
+                best_kind = "Modified historical PYQ"
             elif str_sim >= 0.72:
-                best_kind = "Repeated Archetype"
+                best_kind = "Recurring question archetype"
             elif candidate_chapter and str(row.get("chapter") or "").lower() == candidate_chapter.lower():
                 if candidate_topic and str(row.get("topic") or "").lower() == candidate_topic.lower():
-                    best_kind = "Repeated Concept"
+                    best_kind = "Recurring concept"
                 elif re.search(r"formula|law|ohm|bayes|gauss|integral|derivative|determinant|matrix", r_text, re.I):
-                    best_kind = "Formula Application"
+                    best_kind = "Recurring concept"
 
     if best and best_score >= 0.62:
         return {
@@ -133,20 +165,249 @@ def classify_repetition(candidate_text: str, candidate_chapter: str, candidate_t
             "matchedYear": best.get("examYear") or best.get("exam_year"),
             "matchedSet": best.get("paperSetCode") or best.get("paper_set_code") or "",
             "matchedSource": best.get("sourcePdf") or best.get("source_pdf") or "",
+            "matchedQNo": best.get("originalQNo") or best.get("original_q_no") or "",
         }
     return {
-        "classification": "New AI Practice",
+        "classification": "Exact historical PYQ" if is_historical_extract else "Newly AI-generated question",
         "similarity": round(best_score, 3),
         "matchedId": None,
         "matchedClusterId": None,
         "matchedYear": None,
         "matchedSet": "",
         "matchedSource": "",
+        "matchedQNo": "",
     }
 
 
+def _strip_isolated_devanagari_lines(text: str) -> tuple[str, int]:
+    """
+    Remove lines that are purely Devanagari Hindi lines while preserving all English,
+    equations, option markers, and subparts untouched. Never translates Hindi!
+    """
+    lines = str(text or "").splitlines()
+    kept: list[str] = []
+    stripped_count = 0
+    for ln in lines:
+        s = ln.strip()
+        if DEVANAGARI_RE.search(s) and not LATIN_LETTER_RE.search(s):
+            stripped_count += 1
+            continue
+        kept.append(ln)
+    return "\n".join(kept).strip(), stripped_count
+
+
+def audit_bilingual_english_only(item: dict[str, Any]) -> dict[str, Any]:
+    """
+    Enforce the English-Only requirement on an extracted historical question without
+    ever translating or guessing missing text:
+    - Removes pure isolated Hindi lines only when English wording is intact.
+    - Flags `needsManualReview=True` and `verificationStatus='flagged_uncertain'` if any
+      inline Devanagari remains, if English text is missing/unreadable, or if confidence < 0.72.
+    """
+    q_raw = str(item.get("questionText") or item.get("question_text") or "").strip()
+    opts_raw = item.get("options") or []
+    ans_raw = str(item.get("verifiedAnswer") or item.get("correctAnswer") or "").strip()
+    sol_raw = str(item.get("solutionText") or item.get("stepByStepSolution") or "").strip()
+
+    stripped_lines = 0
+    q_clean, c1 = _strip_isolated_devanagari_lines(q_raw)
+    stripped_lines += c1
+
+    clean_opts: list[str] = []
+    for o in opts_raw:
+        oc, co = _strip_isolated_devanagari_lines(str(o))
+        stripped_lines += co
+        if oc:
+            clean_opts.append(oc)
+
+    ans_clean, ca = _strip_isolated_devanagari_lines(ans_raw)
+    sol_clean, cs = _strip_isolated_devanagari_lines(sol_raw)
+    stripped_lines += ca + cs
+
+    reasons: list[str] = []
+    if item.get("englishMissingOrUnreadable"):
+        reasons.append("Original English text flagged missing or unreadable by extractor — manual review required.")
+
+    mixed_hindi_fields = []
+    if contains_hindi_text(q_clean):
+        mixed_hindi_fields.append("questionText")
+    if any(contains_hindi_text(o) for o in clean_opts):
+        mixed_hindi_fields.append("options")
+    if contains_hindi_text(ans_clean) or contains_hindi_text(sol_clean):
+        mixed_hindi_fields.append("answer/solution")
+    if mixed_hindi_fields:
+        reasons.append(
+            f"Devanagari Hindi characters remain inline inside {', '.join(mixed_hindi_fields)} — never guessed/translated; requires manual cleanup."
+        )
+
+    ascii_letters = len(LATIN_LETTER_RE.findall(q_clean))
+    if ascii_letters < 8:
+        reasons.append("Insufficient readable English text extracted (<8 Latin letters) — flagged for manual review.")
+
+    try:
+        conf = float(item.get("extractionConfidence") if item.get("extractionConfidence") is not None else 0.9)
+    except (TypeError, ValueError):
+        conf = 0.65
+    conf = max(0.0, min(1.0, conf))
+    if conf < 0.72:
+        reasons.append(f"Low extraction confidence ({conf:.2f}) — flagged for manual verification.")
+
+    if item.get("flagReason"):
+        reasons.append(str(item["flagReason"]).strip())
+
+    needs_review = bool(reasons)
+    status = "flagged_uncertain" if needs_review else str(item.get("verificationStatus") or "pending_review")
+    if status not in ("pending_review", "verified", "flagged_uncertain", "rejected"):
+        status = "flagged_uncertain" if needs_review else "pending_review"
+
+    enriched = dict(item)
+    enriched["questionText"] = q_clean
+    enriched["options"] = clean_opts
+    enriched["verifiedAnswer"] = ans_clean
+    enriched["solutionText"] = sol_clean
+    enriched["extractionConfidence"] = round(conf, 3)
+    enriched["hindiLinesStripped"] = stripped_lines + int(item.get("hindiCounterpartsExcluded") or 0)
+    enriched["containsRemainingHindi"] = bool(mixed_hindi_fields)
+    enriched["needsManualReview"] = needs_review
+    enriched["verificationStatus"] = status
+    enriched["reviewReason"] = " | ".join(dict.fromkeys(reasons))
+    return enriched
+
+
+def _is_predominantly_hindi_line(s: str) -> bool:
+    """True when line contains Devanagari script and no real English multi-letter prose (only single-letter math symbols allowed)."""
+    dev_chars = len(DEVANAGARI_RE.findall(s))
+    if dev_chars == 0:
+        return False
+    eng_words = [w for w in re.findall(r"[A-Za-z]{2,}", s) if w.lower() not in ("sin", "cos", "tan", "sec", "csc", "cot", "log", "det", "lim", "cm", "mm", "kg")]
+    return dev_chars >= 2 and len(eng_words) == 0
+
+
+def fallback_extract_bilingual_page_text(page_text: str, page_ref: str) -> list[dict[str, Any]]:
+    """
+    Deterministic regex fallback when an LLM extraction callback is not passed (e.g. offline/unit tests).
+    Detects Hindi vs English lines cleanly regardless of order, retains original English question blocks verbatim,
+    and flags items where English is missing/unreadable or mixed inline with Devanagari.
+    """
+    raw_lines = [ln.rstrip() for ln in str(page_text or "").splitlines()]
+    items: list[dict[str, Any]] = []
+    q_start_re = re.compile(r"^\s*(?:Q\.?\s*(\d+)|(\d+)\.)\s+(.*)$", re.IGNORECASE)
+
+    current_q: dict[str, Any] | None = None
+    hindi_skipped = 0
+    pending_hindi_qnos: dict[str, int] = {}
+    emitted_qnos: set[str] = set()
+
+    def _flush():
+        nonlocal current_q
+        if current_q is not None:
+            txt = "\n".join(current_q["lines"]).strip()
+            if txt:
+                qno_lbl = current_q["qno"]
+                emitted_qnos.add(qno_lbl)
+                h_cnt = current_q["hindi_count"] + pending_hindi_qnos.pop(qno_lbl, 0)
+                missing_eng = not bool(LATIN_LETTER_RE.search(txt))
+                raw_item = {
+                    "originalQNo": qno_lbl,
+                    "questionText": txt if txt else "[ENGLISH TEXT MISSING — ONLY HINDI DETECTED ON PAGE]",
+                    "marks": current_q["marks"],
+                    "questionType": "MCQ" if current_q["options"] or re.search(r"\([A-Da-d]\)|\b[a-d]\)", txt) else "Subjective",
+                    "options": current_q["options"],
+                    "pageRef": page_ref,
+                    "extractionConfidence": 0.35 if missing_eng else 0.92,
+                    "englishMissingOrUnreadable": missing_eng,
+                    "hindiCounterpartsExcluded": h_cnt,
+                }
+                items.append(audit_bilingual_english_only(raw_item))
+            current_q = None
+
+    for ln in raw_lines:
+        s = ln.strip()
+        if not s:
+            continue
+        has_dev = contains_hindi_text(s)
+        is_hindi = _is_predominantly_hindi_line(s)
+        m = q_start_re.match(s)
+
+        if is_hindi:
+            _flush()
+            hindi_skipped += 1
+            if m:
+                qno_lbl = f"Q{m.group(1) or m.group(2) or '?'}"
+                pending_hindi_qnos[qno_lbl] = pending_hindi_qnos.get(qno_lbl, 0) + 1
+            elif items:
+                items[-1]["hindiLinesStripped"] = int(items[-1].get("hindiLinesStripped") or 0) + 1
+            continue
+
+        if m:
+            _flush()
+            qno = m.group(1) or m.group(2) or ""
+            body = m.group(3).strip()
+            m_marks = re.search(r"\[(\d+)\s*(?:M|Marks?)?\]|\((\d+)\s*Marks?\)", s, re.IGNORECASE)
+            marks_val = float(m_marks.group(1) or m_marks.group(2)) if m_marks else 1.0
+            current_q = {
+                "qno": f"Q{qno}",
+                "lines": [body],
+                "options": [],
+                "marks": marks_val,
+                "hindi_count": 0,
+            }
+        elif current_q is not None:
+            m_opt = re.match(r"^\(?([A-Da-d])\)\s+(.+)$", s)
+            if m_opt:
+                current_q["options"].append(f"({m_opt.group(1).upper()}) {m_opt.group(2).strip()}")
+            else:
+                current_q["lines"].append(s)
+        elif has_dev:
+            # Mixed Hindi+English line outside a clean English Q header -> flag cleanly
+            current_q = {
+                "qno": "",
+                "lines": [s],
+                "options": [],
+                "marks": 1.0,
+                "hindi_count": 1,
+            }
+
+    _flush()
+
+    # Emit flagged manual-review stubs for any Hindi Q# whose English version was missing from the page
+    for orphan_qno, h_cnt in pending_hindi_qnos.items():
+        if orphan_qno not in emitted_qnos:
+            items.append(
+                audit_bilingual_english_only(
+                    {
+                        "originalQNo": orphan_qno,
+                        "questionText": "[ENGLISH TEXT MISSING — HINDI VERSION DETECTED ON PAGE]",
+                        "pageRef": page_ref,
+                        "extractionConfidence": 0.15,
+                        "englishMissingOrUnreadable": True,
+                        "hindiCounterpartsExcluded": h_cnt,
+                    }
+                )
+            )
+        else:
+            for it in items:
+                if it.get("originalQNo") == orphan_qno:
+                    it["hindiLinesStripped"] = int(it.get("hindiLinesStripped") or 0) + h_cnt
+
+    if not items and hindi_skipped > 0:
+        items.append(
+            audit_bilingual_english_only(
+                {
+                    "originalQNo": "?",
+                    "questionText": "[NO ENGLISH VERSION FOUND ON THIS PAGE]",
+                    "pageRef": page_ref,
+                    "extractionConfidence": 0.1,
+                    "englishMissingOrUnreadable": True,
+                    "hindiCounterpartsExcluded": hindi_skipped,
+                }
+            )
+        )
+    return items
+
+
 class PyqBank:
-    """Centralized SQLite-backed Verified Historical Question Bank."""
+    """Centralized SQLite-backed Verified Historical Question Bank with schema migration."""
 
     def __init__(self, db_path: Path = DEFAULT_DB_PATH) -> None:
         self.db_path = Path(db_path)
@@ -171,7 +432,9 @@ class PyqBank:
                     topic TEXT DEFAULT '',
                     subtopic TEXT DEFAULT '',
                     exam_year INTEGER,
+                    academic_session TEXT DEFAULT '',
                     paper_set_code TEXT DEFAULT '',
+                    original_q_no TEXT DEFAULT '',
                     question_text TEXT NOT NULL,
                     marks REAL DEFAULT 1,
                     question_type TEXT DEFAULT 'Subjective',
@@ -181,10 +444,16 @@ class PyqBank:
                     verified_answer TEXT DEFAULT '',
                     solution_text TEXT DEFAULT '',
                     options_json TEXT DEFAULT '[]',
+                    extraction_confidence REAL DEFAULT 1.0,
+                    verification_status TEXT DEFAULT 'pending_review',
+                    needs_manual_review INTEGER DEFAULT 0,
+                    review_reason TEXT DEFAULT '',
+                    has_diagram_or_table INTEGER DEFAULT 0,
+                    language_audit TEXT DEFAULT 'english_only',
                     fingerprint TEXT NOT NULL,
                     archetype_sig TEXT NOT NULL,
                     cluster_id TEXT NOT NULL,
-                    repetition_kind TEXT DEFAULT 'Exact',
+                    repetition_kind TEXT DEFAULT 'Exact historical PYQ',
                     source_kind TEXT NOT NULL DEFAULT 'verified_pyq',
                     created_at REAL NOT NULL
                 );
@@ -208,9 +477,28 @@ class PyqBank:
                 );
                 """
             )
+            # Safe non-destructive migration for pre-existing DBs
+            existing_cols = {
+                row["name"] for row in conn.execute("PRAGMA table_info(questions)").fetchall()
+            }
+            migrations = [
+                ("academic_session", "TEXT DEFAULT ''"),
+                ("original_q_no", "TEXT DEFAULT ''"),
+                ("extraction_confidence", "REAL DEFAULT 1.0"),
+                ("verification_status", "TEXT DEFAULT 'pending_review'"),
+                ("needs_manual_review", "INTEGER DEFAULT 0"),
+                ("review_reason", "TEXT DEFAULT ''"),
+                ("has_diagram_or_table", "INTEGER DEFAULT 0"),
+                ("language_audit", "TEXT DEFAULT 'english_only'"),
+            ]
+            for col_name, col_def in migrations:
+                if col_name not in existing_cols:
+                    conn.execute(f"ALTER TABLE questions ADD COLUMN {col_name} {col_def}")
 
     @staticmethod
     def _row_to_dict(row: sqlite3.Row) -> dict[str, Any]:
+        rep_raw = row["repetition_kind"] or "Exact historical PYQ"
+        rep_norm = _LEGACY_CLASS_MAP.get(rep_raw, rep_raw)
         return {
             "id": row["id"],
             "board": row["board"],
@@ -221,7 +509,9 @@ class PyqBank:
             "topic": row["topic"],
             "subtopic": row["subtopic"],
             "examYear": row["exam_year"],
+            "academicSession": row["academic_session"] or "",
             "paperSetCode": row["paper_set_code"],
+            "originalQNo": row["original_q_no"] or "",
             "questionText": row["question_text"],
             "marks": row["marks"],
             "questionType": row["question_type"],
@@ -231,10 +521,16 @@ class PyqBank:
             "verifiedAnswer": row["verified_answer"],
             "solutionText": row["solution_text"],
             "options": json.loads(row["options_json"] or "[]"),
+            "extractionConfidence": row["extraction_confidence"] if row["extraction_confidence"] is not None else 1.0,
+            "verificationStatus": row["verification_status"] or "pending_review",
+            "needsManualReview": bool(row["needs_manual_review"]),
+            "reviewReason": row["review_reason"] or "",
+            "hasDiagramOrTable": bool(row["has_diagram_or_table"]),
+            "languageAudit": row["language_audit"] or "english_only",
             "fingerprint": row["fingerprint"],
             "archetypeSig": row["archetype_sig"],
             "clusterId": row["cluster_id"],
-            "repetitionKind": row["repetition_kind"],
+            "repetitionKind": rep_norm,
             "sourceKind": row["source_kind"],
             "createdAt": row["created_at"],
         }
@@ -246,7 +542,8 @@ class PyqBank:
         subject: str = "",
         chapter: str = "",
         source_kind: str = "",
-        limit: int = 200,
+        verification_status: str = "",
+        limit: int = 500,
     ) -> list[dict[str, Any]]:
         clauses: list[str] = []
         params: list[Any] = []
@@ -262,12 +559,86 @@ class PyqBank:
         if source_kind:
             clauses.append("source_kind = ?")
             params.append(source_kind)
+        if verification_status:
+            clauses.append("verification_status = ?")
+            params.append(verification_status)
         where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
         sql = f"SELECT * FROM questions {where_sql} ORDER BY COALESCE(exam_year, 0) DESC, id DESC LIMIT ?"
-        params.append(max(1, min(int(limit), 1000)))
+        params.append(max(1, min(int(limit), 2000)))
         with self._connect() as conn:
             rows = conn.execute(sql, params).fetchall()
         return [self._row_to_dict(r) for r in rows]
+
+    def update_question_review(
+        self,
+        question_id: int,
+        *,
+        verification_status: str | None = None,
+        question_text: str | None = None,
+        verified_answer: str | None = None,
+        solution_text: str | None = None,
+        chapter: str | None = None,
+        topic: str | None = None,
+        marks: float | None = None,
+        exam_year: int | None = None,
+        paper_set_code: str | None = None,
+        original_q_no: str | None = None,
+        review_reason: str | None = None,
+    ) -> dict[str, Any] | None:
+        """Manually review, edit, approve, or flag an extracted historical question."""
+        with self._connect() as conn:
+            row = conn.execute("SELECT * FROM questions WHERE id = ?", (int(question_id),)).fetchone()
+            if not row:
+                return None
+
+            new_q_text = row["question_text"] if question_text is None else str(question_text).strip()
+            new_ans = row["verified_answer"] if verified_answer is None else str(verified_answer).strip()
+            new_sol = row["solution_text"] if solution_text is None else str(solution_text).strip()
+
+            # Block silent approval if Hindi still remains inside edited question/answer text!
+            if verification_status == "verified" and (
+                contains_hindi_text(new_q_text) or contains_hindi_text(new_ans) or contains_hindi_text(new_sol)
+            ):
+                verification_status = "flagged_uncertain"
+                review_reason = (review_reason or "") + " Cannot mark verified while Devanagari Hindi text remains."
+
+            new_status = verification_status or row["verification_status"] or "pending_review"
+            needs_rev = 1 if new_status == "flagged_uncertain" else (0 if new_status == "verified" else row["needs_manual_review"])
+            fp = compute_fingerprint(new_q_text)
+            sig = compute_structural_signature(new_q_text)
+
+            conn.execute(
+                """
+                UPDATE questions SET
+                    question_text = ?, verified_answer = ?, solution_text = ?,
+                    chapter = ?, topic = ?, marks = ?, exam_year = ?,
+                    paper_set_code = ?, original_q_no = ?, verification_status = ?,
+                    needs_manual_review = ?, review_reason = ?,
+                    fingerprint = ?, archetype_sig = ?,
+                    language_audit = ?
+                WHERE id = ?
+                """,
+                (
+                    new_q_text,
+                    new_ans,
+                    new_sol,
+                    row["chapter"] if chapter is None else chapter.strip(),
+                    row["topic"] if topic is None else topic.strip(),
+                    row["marks"] if marks is None else float(marks),
+                    row["exam_year"] if exam_year is None else int(exam_year),
+                    row["paper_set_code"] if paper_set_code is None else paper_set_code.strip(),
+                    row["original_q_no"] if original_q_no is None else original_q_no.strip(),
+                    new_status,
+                    needs_rev,
+                    row["review_reason"] if review_reason is None else review_reason.strip(),
+                    fp,
+                    sig,
+                    "flagged_hindi_mixed" if contains_hindi_text(new_q_text) else "english_only",
+                    int(question_id),
+                ),
+            )
+            updated = conn.execute("SELECT * FROM questions WHERE id = ?", (int(question_id),)).fetchone()
+        return self._row_to_dict(updated) if updated else None
 
     def add_questions(
         self,
@@ -277,26 +648,34 @@ class PyqBank:
         default_exam: str = "",
         default_level: str = "",
         default_subject: str = "",
+        default_session: str = "",
         default_source_pdf: str = "",
         source_kind: str = "verified_pyq",
+        auto_verify_clean: bool = False,
     ) -> dict[str, Any]:
-        """Insert structured questions into the bank with deduplication & variation clustering."""
-        existing = self.list_questions(exam_name=default_exam, subject=default_subject, source_kind="verified_pyq", limit=500)
+        """Insert structured questions into the bank with bilingual English-only enforcement & deduplication."""
+        existing = self.list_questions(exam_name=default_exam, subject=default_subject, source_kind="verified_pyq", limit=800)
         inserted = 0
         duplicates_linked = 0
+        flagged_count = 0
         added_ids: list[int] = []
         now = time.time()
 
         with self._connect() as conn:
-            for item in items:
-                q_text = str(item.get("questionText") or item.get("question_text") or "").strip()
-                if len(q_text) < 8:
+            for raw_item in items:
+                item = audit_bilingual_english_only(raw_item)
+                q_text = item["questionText"]
+                if len(q_text) < 4:
                     continue
+
                 fp = compute_fingerprint(q_text)
                 sig = compute_structural_signature(q_text)
                 chapter = str(item.get("chapter") or "").strip()
                 topic = str(item.get("topic") or "").strip()
                 subtopic = str(item.get("subtopic") or "").strip()
+                orig_qno = str(item.get("originalQNo") or item.get("original_q_no") or "").strip()
+                acad_session = str(item.get("academicSession") or item.get("academic_session") or default_session).strip()
+
                 exam_year = item.get("examYear") or item.get("exam_year")
                 try:
                     exam_year = int(exam_year) if exam_year not in (None, "", 0) else None
@@ -306,7 +685,7 @@ class PyqBank:
                 src_pdf = str(item.get("sourcePdf") or item.get("source_pdf") or default_source_pdf).strip()
                 page_ref = str(item.get("pageRef") or item.get("page_ref") or "").strip()
 
-                # Skip exact duplicate from same year & set
+                # Strict deduplication: never count duplicate document uploads as independent historical appearances
                 dup_row = conn.execute(
                     "SELECT id FROM questions WHERE fingerprint = ? AND COALESCE(exam_year, -1) = ? AND COALESCE(paper_set_code, '') = ?",
                     (fp, exam_year if exam_year is not None else -1, set_code),
@@ -315,22 +694,39 @@ class PyqBank:
                     duplicates_linked += 1
                     continue
 
-                match = classify_repetition(q_text, chapter, topic, existing)
-                cluster_id = match.get("matchedClusterId") or f"clu_{fp[:12]}"
-                rep_kind = match["classification"] if match.get("matchedClusterId") else (
-                    "Exact" if source_kind == "verified_pyq" else "New AI Practice"
+                match = classify_repetition(
+                    q_text,
+                    chapter,
+                    topic,
+                    existing,
+                    is_historical_extract=(source_kind == "verified_pyq"),
                 )
+                cluster_id = match.get("matchedClusterId") or f"clu_{fp[:12]}"
+                rep_kind = match["classification"]
                 if match.get("matchedClusterId"):
                     duplicates_linked += 1
+
+                if item["needsManualReview"]:
+                    ver_status = "flagged_uncertain"
+                    flagged_count += 1
+                elif auto_verify_clean:
+                    ver_status = "verified"
+                else:
+                    ver_status = item["verificationStatus"]
+
+                lang_audit = "flagged_hindi_mixed" if item["containsRemainingHindi"] else "english_only"
 
                 cur = conn.execute(
                     """
                     INSERT INTO questions (
                         board, exam_name, level_class, subject, chapter, topic, subtopic,
-                        exam_year, paper_set_code, question_text, marks, question_type, difficulty,
+                        exam_year, academic_session, paper_set_code, original_q_no,
+                        question_text, marks, question_type, difficulty,
                         source_pdf, page_ref, verified_answer, solution_text, options_json,
+                        extraction_confidence, verification_status, needs_manual_review,
+                        review_reason, has_diagram_or_table, language_audit,
                         fingerprint, archetype_sig, cluster_id, repetition_kind, source_kind, created_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         str(item.get("board") or default_board).strip() or default_exam,
@@ -341,16 +737,24 @@ class PyqBank:
                         topic,
                         subtopic,
                         exam_year,
+                        acad_session,
                         set_code,
+                        orig_qno,
                         q_text,
                         float(item.get("marks") or 1),
                         str(item.get("questionType") or item.get("type") or "Subjective").strip(),
                         str(item.get("difficulty") or "Medium").strip(),
                         src_pdf,
                         page_ref,
-                        str(item.get("verifiedAnswer") or item.get("correctAnswer") or "").strip(),
-                        str(item.get("solutionText") or item.get("stepByStepSolution") or "").strip(),
-                        json.dumps(item.get("options") or [], ensure_ascii=False),
+                        item["verifiedAnswer"],
+                        item["solutionText"],
+                        json.dumps(item["options"], ensure_ascii=False),
+                        float(item["extractionConfidence"]),
+                        ver_status,
+                        1 if item["needsManualReview"] else 0,
+                        item["reviewReason"],
+                        1 if item.get("hasDiagramOrTable") else 0,
+                        lang_audit,
                         fp,
                         sig,
                         cluster_id,
@@ -373,23 +777,32 @@ class PyqBank:
                         "examYear": exam_year,
                         "paperSetCode": set_code,
                         "sourcePdf": src_pdf,
+                        "originalQNo": orig_qno,
                     }
                 )
 
         return {
             "inserted": inserted,
             "duplicatesOrVariationsLinked": duplicates_linked,
+            "flaggedForReview": flagged_count,
             "insertedIds": added_ids,
         }
 
     def analyze_evidence(self, *, exam_name: str, subject: str) -> dict[str, Any]:
-        """Compute strictly verified frequencies and appearances; never invent statistics."""
-        rows = self.list_questions(exam_name=exam_name, subject=subject, source_kind="verified_pyq", limit=1000)
+        """Compute strictly verified historical frequencies, topic distributions & review metrics; never fabricate."""
+        all_rows = self.list_questions(exam_name=exam_name, subject=subject, source_kind="verified_pyq", limit=1500)
+        # Exclude rejected rows from frequency analytics
+        rows = [r for r in all_rows if r.get("verificationStatus") != "rejected"]
+        flagged_rows = [r for r in rows if r.get("needsManualReview") or r.get("verificationStatus") == "flagged_uncertain"]
+        verified_clean_rows = [r for r in rows if r.get("verificationStatus") == "verified"]
+
         distinct_papers = {
             (r["examYear"], r["paperSetCode"] or r["sourcePdf"] or "default")
             for r in rows
             if r.get("examYear")
         }
+        distinct_years = sorted({int(r["examYear"]) for r in rows if r.get("examYear")})
+        source_docs = sorted({str(r["sourcePdf"]) for r in rows if r.get("sourcePdf")})
         paper_count = len(distinct_papers)
 
         if len(rows) < 3 or paper_count < 2:
@@ -397,32 +810,51 @@ class PyqBank:
                 "sufficientData": False,
                 "status": "Insufficient historical data",
                 "verifiedQuestionCount": len(rows),
+                "approvedVerifiedCount": len(verified_clean_rows),
+                "flaggedReviewCount": len(flagged_rows),
                 "verifiedPaperCount": paper_count,
+                "distinctYears": distinct_years,
+                "sourceDocuments": source_docs,
                 "calculationMethod": (
                     "Frequency % = (Distinct verified historical papers featuring the concept / Total ingested historical papers). "
-                    f"Currently {len(rows)} verified question(s) across {paper_count} year/paper(s) exist in the Question Bank — upload PDFs/images or structured PYQs to enable verified frequency metrics."
+                    f"Currently {len(rows)} extracted historical question(s) across {paper_count} year/paper(s) exist in the Question Bank — upload authentic past-paper PDFs/images to compute verified historical statistics."
                 ),
                 "conceptFrequencies": [],
                 "chapterDistribution": [],
+                "topicDistribution": [],
+                "questionTypeDistribution": [],
                 "variationClusters": [],
             }
 
-        # Group by topic/concept and by cluster
         concept_years: dict[str, dict[int, set[str]]] = {}
         chapter_counts: dict[str, dict[str, Any]] = {}
+        topic_counts: dict[str, dict[str, Any]] = {}
+        qtype_counts: dict[str, int] = {}
         clusters: dict[str, list[dict[str, Any]]] = {}
 
         for r in rows:
             concept_key = r["topic"] or r["chapter"] or "Uncategorized"
             yr = r.get("examYear")
             if yr:
-                concept_years.setdefault(concept_key, {}).setdefault(int(yr), set()).add(r.get("paperSetCode") or r.get("sourcePdf") or "Main")
+                concept_years.setdefault(concept_key, {}).setdefault(int(yr), set()).add(
+                    r.get("paperSetCode") or r.get("sourcePdf") or "Main"
+                )
             ch_key = r["chapter"] or "General"
             c_rec = chapter_counts.setdefault(ch_key, {"chapter": ch_key, "questions": 0, "totalMarks": 0.0, "years": set()})
             c_rec["questions"] += 1
             c_rec["totalMarks"] += float(r.get("marks") or 0)
             if yr:
                 c_rec["years"].add(int(yr))
+
+            tp_key = f"{ch_key} :: {r['topic'] or 'Core Concept'}"
+            t_rec = topic_counts.setdefault(tp_key, {"chapter": ch_key, "topic": r["topic"] or "Core Concept", "questions": 0, "years": set()})
+            t_rec["questions"] += 1
+            if yr:
+                t_rec["years"].add(int(yr))
+
+            qt = r.get("questionType") or "Subjective"
+            qtype_counts[qt] = qtype_counts.get(qt, 0) + 1
+
             clusters.setdefault(r["clusterId"], []).append(r)
 
         freq_list: list[dict[str, Any]] = []
@@ -448,8 +880,24 @@ class PyqBank:
                 "questionCount": c["questions"],
                 "totalMarks": round(c["totalMarks"], 1),
                 "yearsSeen": sorted(c["years"]),
+                "sharePercent": round((c["questions"] / max(1, len(rows))) * 100.0, 1),
             }
             for c in sorted(chapter_counts.values(), key=lambda x: (-x["totalMarks"], -x["questions"]))
+        ]
+
+        topic_list = [
+            {
+                "chapter": t["chapter"],
+                "topic": t["topic"],
+                "questionCount": t["questions"],
+                "yearsSeen": sorted(t["years"]),
+            }
+            for t in sorted(topic_counts.values(), key=lambda x: (-x["questions"], x["chapter"]))
+        ]
+
+        qtype_list = [
+            {"questionType": k, "count": v, "sharePercent": round((v / max(1, len(rows))) * 100.0, 1)}
+            for k, v in sorted(qtype_counts.items(), key=lambda kv: -kv[1])
         ]
 
         var_clusters = []
@@ -467,6 +915,7 @@ class PyqBank:
                                 "id": m["id"],
                                 "year": m["examYear"],
                                 "set": m["paperSetCode"],
+                                "qNo": m["originalQNo"],
                                 "pageRef": m["pageRef"],
                                 "kind": m["repetitionKind"],
                                 "text": m["questionText"],
@@ -475,147 +924,311 @@ class PyqBank:
                         ],
                     }
                 )
+        var_clusters.sort(key=lambda x: -x["appearances"])
 
         return {
             "sufficientData": True,
             "status": "Evidence Verified",
             "verifiedQuestionCount": len(rows),
+            "approvedVerifiedCount": len(verified_clean_rows),
+            "flaggedReviewCount": len(flagged_rows),
             "verifiedPaperCount": paper_count,
+            "distinctYears": distinct_years,
+            "sourceDocuments": source_docs,
             "calculationMethod": (
-                "Frequency % = (Verified distinct appearance years or sets / Total documented papers in the Verified Historical Question Bank) × 100. "
-                "No estimated or invented percentages are shown."
+                "Frequency % = (Verified distinct appearance years / Total documented papers in the Verified Historical Question Bank) × 100. "
+                "Duplicate document uploads on identical year & set are deduplicated. Zero synthetic percentages are added."
             ),
-            "conceptFrequencies": freq_list[:20],
+            "conceptFrequencies": freq_list[:25],
             "chapterDistribution": ch_list,
-            "variationClusters": var_clusters[:20],
+            "topicDistribution": topic_list[:40],
+            "questionTypeDistribution": qtype_list,
+            "variationClusters": var_clusters[:25],
         }
 
-    def select_diverse_candidates(self, *, exam_name: str, subject: str, deleted_patterns: list[str] = None, limit: int = 25) -> list[dict[str, Any]]:
-        """Select non-redundant verified historical PYQs prioritized by appearance count and chapter diversity."""
-        rows = self.list_questions(exam_name=exam_name, subject=subject, source_kind="verified_pyq", limit=500)
+    def select_research_candidates(
+        self,
+        *,
+        mode: str = "HIGH MOCK",
+        exam_name: str,
+        subject: str,
+        deleted_patterns: list[str] | None = None,
+        limit: int = 18,
+    ) -> dict[str, Any]:
+        """
+        Evidence-based candidate selector supporting each of the 5 distinct sample-paper modes.
+        Automatically filters deleted topics and prioritizes verified English-only records.
+        """
+        all_rows = self.list_questions(exam_name=exam_name, subject=subject, source_kind="verified_pyq", limit=800)
+        rows = [
+            r for r in all_rows
+            if r.get("verificationStatus") != "rejected"
+            and not r.get("needsManualReview")
+            and not contains_hindi_text(r.get("questionText") or "")
+        ]
         if not rows:
-            return []
+            return {"candidates": [], "omittedDeletedCount": 0, "mode": mode}
+
         del_res = [re.compile(p, re.IGNORECASE) for p in (deleted_patterns or [])]
         cluster_counts: dict[str, int] = {}
+        cluster_years: dict[str, set[int]] = {}
         for r in rows:
-            cluster_counts[r["clusterId"]] = cluster_counts.get(r["clusterId"], 0) + 1
+            cid = r["clusterId"]
+            cluster_counts[cid] = cluster_counts.get(cid, 0) + 1
+            if r.get("examYear"):
+                cluster_years.setdefault(cid, set()).add(int(r["examYear"]))
 
-        ranked = sorted(
-            rows,
-            key=lambda r: (-cluster_counts.get(r["clusterId"], 1), -(r.get("examYear") or 0)),
-        )
+        mode_up = str(mode or "HIGH MOCK").upper()
+
+        def _score_row(r: dict[str, Any]) -> tuple[float, int]:
+            txt = (r.get("questionText") or "").lower()
+            qtype = (r.get("questionType") or "").lower()
+            diff = (r.get("difficulty") or "Medium").lower()
+            freq = len(cluster_years.get(r["clusterId"], set())) or cluster_counts.get(r["clusterId"], 1)
+            ver_bonus = 2.0 if r.get("verificationStatus") == "verified" else 0.0
+
+            if "REPEATED" in mode_up:
+                return (freq * 10.0 + ver_bonus + cluster_counts.get(r["clusterId"], 1), r.get("examYear") or 0)
+            if "COMPETENCY" in mode_up:
+                comp_hits = sum(1 for kw in ("assertion", "reason", "case", "explain", "why", "justify", "deduce", "graph", "application", "real") if kw in txt or kw in qtype)
+                return (comp_hits * 5.0 + ver_bonus + freq, r.get("examYear") or 0)
+            if "NUMERICAL" in mode_up or "MULTI-STEP" in mode_up:
+                num_hits = sum(1 for kw in ("calculate", "evaluate", "find", "determine", "solve", "integrate", "differentiate", "derive", "compute") if kw in txt)
+                digit_bonus = 3.0 if re.search(r"\d", txt) else 0.0
+                return (num_hits * 4.0 + digit_bonus + ver_bonus + float(r.get("marks") or 1), r.get("examYear") or 0)
+            if "RANK" in mode_up or "BOOSTER" in mode_up:
+                diff_bonus = 8.0 if "hard" in diff else (3.0 if float(r.get("marks") or 1) >= 4 else 0.0)
+                return (diff_bonus + ver_bonus + float(r.get("marks") or 1), r.get("examYear") or 0)
+            # HIGH MOCK: balanced medium + recent year + clean chapter distribution
+            bal_bonus = 4.0 if "medium" in diff else 2.0
+            return (bal_bonus + freq * 1.5 + ver_bonus, r.get("examYear") or 0)
+
+        ranked = sorted(rows, key=_score_row, reverse=True)
         selected: list[dict[str, Any]] = []
         seen_clusters: set[str] = set()
         seen_concept_pairs: set[tuple[str, str]] = set()
+        omitted_deleted = 0
+
         for r in ranked:
             q_text = r["questionText"]
             if any(dre.search(q_text) for dre in del_res):
+                omitted_deleted += 1
                 continue
             cid = r["clusterId"]
             if cid in seen_clusters:
                 continue
             pair = (r["chapter"].lower(), r["topic"].lower()) if r["topic"] else (r["chapter"].lower(), r["archetypeSig"][:40])
-            if pair in seen_concept_pairs:
+            # For MOST REPEATED QUESTIONS allow top archetypes from same chapter as long as cluster is unique
+            if "REPEATED" not in mode_up and pair in seen_concept_pairs:
                 continue
             seen_clusters.add(cid)
             seen_concept_pairs.add(pair)
-            selected.append(r)
+            yr_list = sorted(cluster_years.get(cid, set()))
+            enriched = dict(r)
+            enriched["historicalAppearances"] = max(len(yr_list), cluster_counts.get(cid, 1))
+            enriched["historicalYears"] = yr_list
+            selected.append(enriched)
             if len(selected) >= limit:
                 break
-        return selected
 
-    def ingest_document(
+        return {"candidates": selected, "omittedDeletedCount": omitted_deleted, "mode": mode}
+
+    def select_diverse_candidates(self, *, exam_name: str, subject: str, deleted_patterns: list[str] = None, limit: int = 25) -> list[dict[str, Any]]:
+        """Backwards-compatible wrapper returning diverse candidate list."""
+        res = self.select_research_candidates(
+            mode="HIGH MOCK",
+            exam_name=exam_name,
+            subject=subject,
+            deleted_patterns=deleted_patterns,
+            limit=limit,
+        )
+        return res["candidates"]
+
+    def preview_document_extraction(
         self,
         *,
         filename: str,
         raw_bytes: bytes | None = None,
         plain_text: str = "",
         mime_type: str = "",
-        board: str,
         exam_name: str,
-        level_class: str = "",
         subject: str,
         exam_year: int | None = None,
+        academic_session: str = "",
         paper_set_code: str = "",
+        page_numbers: list[int] | None = None,
         llm_extract_text_fn: Callable[[str, str], list[dict[str, Any]]] | None = None,
         llm_ocr_fn: Callable[[bytes, str, str], list[dict[str, Any]]] | None = None,
     ) -> dict[str, Any]:
         """
-        Extract structured historical questions from a PDF (via pypdf + OCR fallback),
-        image (via multimodal OCR), or plain pasted paper text, then store in SQLite.
+        Stage 1 (Non-destructive Preview): Extract English-Only questions from representative pages
+        of a bilingual Hindi+English PDF/image/text WITHOUT committing to SQLite yet.
+        Returns side-by-side original page excerpts + extracted English-only items + audit flags.
         """
-        extracted_items: list[dict[str, Any]] = []
+        fname_low = str(filename or "").lower()
+        preview_pages: list[dict[str, Any]] = []
         total_pages = 1
         ocr_used = False
-        fname_low = str(filename or "").lower()
 
-        if plain_text.strip() and llm_extract_text_fn:
-            extracted_items = llm_extract_text_fn(plain_text.strip(), "Pasted/Text Input")
+        if plain_text.strip():
+            raw_items = (
+                llm_extract_text_fn(plain_text.strip(), "Text Input")
+                if llm_extract_text_fn
+                else fallback_extract_bilingual_page_text(plain_text.strip(), "Text Input")
+            )
+            audited = [audit_bilingual_english_only({**it, "pageRef": it.get("pageRef") or "Text Input"}) for it in raw_items]
+            preview_pages.append(
+                {
+                    "pageNumber": 1,
+                    "pageRef": "Text Input",
+                    "originalExcerpt": plain_text.strip()[:3500],
+                    "hasDevanagariOnOriginalPage": contains_hindi_text(plain_text),
+                    "extractedQuestions": audited,
+                }
+            )
         elif raw_bytes:
             is_pdf = fname_low.endswith(".pdf") or mime_type == "application/pdf"
             if is_pdf and PdfReader is not None:
                 reader = PdfReader(io.BytesIO(raw_bytes))
                 total_pages = len(reader.pages)
-                sparse_pages = 0
-                page_texts: list[tuple[int, str]] = []
-                for idx, page in enumerate(reader.pages, 1):
-                    txt = (page.extract_text() or "").strip()
-                    if len(txt) < 80:
-                        sparse_pages += 1
+                target_pages = (
+                    [p for p in page_numbers if 1 <= p <= total_pages]
+                    if page_numbers
+                    else list(range(1, total_pages + 1))
+                )
+                sparse_pages: list[int] = []
+                for p_num in target_pages:
+                    p_txt = (reader.pages[p_num - 1].extract_text() or "").strip()
+                    p_ref = f"Page {p_num}"
+                    if len(p_txt) < 60:
+                        sparse_pages.append(p_num)
+                        if llm_ocr_fn:
+                            continue  # handled by OCR below
+                        preview_pages.append(
+                            {
+                                "pageNumber": p_num,
+                                "pageRef": p_ref,
+                                "originalExcerpt": p_txt or "[Scanned / image-based page with minimal embedded text]",
+                                "hasDevanagariOnOriginalPage": contains_hindi_text(p_txt),
+                                "extractedQuestions": [
+                                    audit_bilingual_english_only(
+                                        {
+                                            "originalQNo": "?",
+                                            "questionText": "[SCANNED PAGE — RUN WITH GEMINI API KEY FOR MULTIMODAL OCR]",
+                                            "pageRef": p_ref,
+                                            "extractionConfidence": 0.1,
+                                            "englishMissingOrUnreadable": True,
+                                        }
+                                    )
+                                ],
+                            }
+                        )
                     else:
-                        page_texts.append((idx, txt))
+                        raw_items = (
+                            llm_extract_text_fn(p_txt, p_ref)
+                            if llm_extract_text_fn
+                            else fallback_extract_bilingual_page_text(p_txt, p_ref)
+                        )
+                        audited = [audit_bilingual_english_only({**it, "pageRef": it.get("pageRef") or p_ref}) for it in raw_items]
+                        preview_pages.append(
+                            {
+                                "pageNumber": p_num,
+                                "pageRef": p_ref,
+                                "originalExcerpt": p_txt[:3500],
+                                "hasDevanagariOnOriginalPage": contains_hindi_text(p_txt),
+                                "extractedQuestions": audited,
+                            }
+                        )
 
-                if page_texts and llm_extract_text_fn:
-                    for p_num, p_txt in page_texts:
-                        qs = llm_extract_text_fn(p_txt, f"Page {p_num}")
-                        for q in qs:
-                            q.setdefault("pageRef", f"Page {p_num}")
-                        extracted_items.extend(qs)
-
-                if (sparse_pages == total_pages or len(extracted_items) == 0) and llm_ocr_fn:
+                if sparse_pages and llm_ocr_fn:
                     ocr_used = True
-                    qs = llm_ocr_fn(raw_bytes, "application/pdf", f"PDF 1-{total_pages}")
-                    extracted_items.extend(qs)
-            elif is_pdf and llm_ocr_fn:
-                ocr_used = True
-                extracted_items = llm_ocr_fn(raw_bytes, "application/pdf", "PDF")
-            elif llm_ocr_fn:
-                ocr_used = True
-                mtype = mime_type or ("image/png" if fname_low.endswith(".png") else "image/jpeg")
-                extracted_items = llm_ocr_fn(raw_bytes, mtype, "Image 1")
-
-        # Fallback regex splitter if plain text given without LLM callback
-        if not extracted_items and plain_text.strip():
-            chunks = re.split(r"(?:^|\n)\s*(?:Q\.?\s*\d+[.)]|\d+[.)])\s+", plain_text.strip())
-            for chunk in chunks:
-                c = chunk.strip()
-                if len(c) >= 12:
-                    extracted_items.append(
+                    p_label = f"Pages {','.join(str(x) for x in sparse_pages)}"
+                    ocr_items = llm_ocr_fn(raw_bytes, "application/pdf", p_label)
+                    audited = [audit_bilingual_english_only(it) for it in ocr_items]
+                    preview_pages.append(
                         {
-                            "questionText": c,
-                            "pageRef": "Text Input",
-                            "examYear": exam_year,
-                            "paperSetCode": paper_set_code,
+                            "pageNumber": sparse_pages[0],
+                            "pageRef": p_label,
+                            "originalExcerpt": f"[Multimodal OCR processed scanned {p_label} of {filename}]",
+                            "hasDevanagariOnOriginalPage": True,
+                            "extractedQuestions": audited,
                         }
                     )
+            elif llm_ocr_fn:
+                ocr_used = True
+                mtype = mime_type or ("application/pdf" if is_pdf else "image/png" if fname_low.endswith(".png") else "image/jpeg")
+                ocr_items = llm_ocr_fn(raw_bytes, mtype, "Scanned Document")
+                audited = [audit_bilingual_english_only(it) for it in ocr_items]
+                preview_pages.append(
+                    {
+                        "pageNumber": 1,
+                        "pageRef": "Scanned Document",
+                        "originalExcerpt": f"[Multimodal OCR processed {filename}]",
+                        "hasDevanagariOnOriginalPage": True,
+                        "extractedQuestions": audited,
+                    }
+                )
 
-        for item in extracted_items:
-            if exam_year and not item.get("examYear"):
-                item["examYear"] = exam_year
-            if paper_set_code and not item.get("paperSetCode"):
-                item["paperSetCode"] = paper_set_code
-            item.setdefault("sourcePdf", filename or "Uploaded Document")
+        all_extracted: list[dict[str, Any]] = []
+        dev_remaining = 0
+        flagged_cnt = 0
+        hindi_excluded_lines = 0
+        for pg in preview_pages:
+            for q in pg["extractedQuestions"]:
+                q["examName"] = exam_name
+                q["subject"] = subject
+                q["examYear"] = q.get("examYear") or exam_year
+                q["academicSession"] = q.get("academicSession") or academic_session
+                q["paperSetCode"] = q.get("paperSetCode") or paper_set_code
+                q["sourcePdf"] = filename or "Uploaded Document"
+                if q.get("containsRemainingHindi"):
+                    dev_remaining += 1
+                if q.get("needsManualReview"):
+                    flagged_cnt += 1
+                hindi_excluded_lines += int(q.get("hindiLinesStripped") or 0)
+                all_extracted.append(q)
 
+        return {
+            "sourcePdf": filename or "Uploaded Document",
+            "totalPages": total_pages,
+            "testedPageCount": len(preview_pages),
+            "ocrUsed": ocr_used,
+            "extractedCount": len(all_extracted),
+            "flaggedCount": flagged_cnt,
+            "devanagariRemainingCount": dev_remaining,
+            "hindiSegmentsExcluded": hindi_excluded_lines,
+            "previewPages": preview_pages,
+            "questions": all_extracted,
+        }
+
+    def commit_reviewed_questions(
+        self,
+        *,
+        questions: list[dict[str, Any]],
+        filename: str,
+        board: str,
+        exam_name: str,
+        level_class: str = "",
+        subject: str,
+        exam_year: int | None = None,
+        academic_session: str = "",
+        paper_set_code: str = "",
+        total_pages: int = 1,
+        ocr_used: bool = False,
+        approve_clean: bool = True,
+    ) -> dict[str, Any]:
+        """Stage 2: Commit user-approved English-only historical questions into SQLite PYQ Bank."""
         store_res = self.add_questions(
-            extracted_items,
+            questions,
             default_board=board,
             default_exam=exam_name,
             default_level=level_class,
             default_subject=subject,
-            default_source_pdf=filename or "Uploaded Document",
+            default_session=academic_session,
+            default_source_pdf=filename or "Approved Document",
             source_kind="verified_pyq",
+            auto_verify_clean=approve_clean,
         )
-
         with self._connect() as conn:
             conn.execute(
                 """
@@ -635,13 +1248,64 @@ class PyqBank:
                     time.time(),
                 ),
             )
-
         return {
-            "sourcePdf": filename or "Text/Upload",
+            "sourcePdf": filename or "Approved Document",
             "totalPages": total_pages,
             "ocrUsed": ocr_used,
-            "extractedCount": len(extracted_items),
+            "extractedCount": len(questions),
             **store_res,
+        }
+
+    def ingest_document(
+        self,
+        *,
+        filename: str,
+        raw_bytes: bytes | None = None,
+        plain_text: str = "",
+        mime_type: str = "",
+        board: str,
+        exam_name: str,
+        level_class: str = "",
+        subject: str,
+        exam_year: int | None = None,
+        academic_session: str = "",
+        paper_set_code: str = "",
+        llm_extract_text_fn: Callable[[str, str], list[dict[str, Any]]] | None = None,
+        llm_ocr_fn: Callable[[bytes, str, str], list[dict[str, Any]]] | None = None,
+    ) -> dict[str, Any]:
+        """Direct extraction + bilingual validation + storage (preserves legacy ingest API)."""
+        preview = self.preview_document_extraction(
+            filename=filename,
+            raw_bytes=raw_bytes,
+            plain_text=plain_text,
+            mime_type=mime_type,
+            exam_name=exam_name,
+            subject=subject,
+            exam_year=exam_year,
+            academic_session=academic_session,
+            paper_set_code=paper_set_code,
+            llm_extract_text_fn=llm_extract_text_fn,
+            llm_ocr_fn=llm_ocr_fn,
+        )
+        commit_res = self.commit_reviewed_questions(
+            questions=preview["questions"],
+            filename=filename,
+            board=board,
+            exam_name=exam_name,
+            level_class=level_class,
+            subject=subject,
+            exam_year=exam_year,
+            academic_session=academic_session,
+            paper_set_code=paper_set_code,
+            total_pages=preview["totalPages"],
+            ocr_used=preview["ocrUsed"],
+            approve_clean=False,  # direct ingest puts clean rows into pending_review until verified
+        )
+        return {
+            **commit_res,
+            "previewPages": preview["previewPages"],
+            "hindiSegmentsExcluded": preview["hindiSegmentsExcluded"],
+            "devanagariRemainingCount": preview["devanagariRemainingCount"],
         }
 
 

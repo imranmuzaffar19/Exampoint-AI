@@ -6,11 +6,11 @@
   const STORAGE_KEY_HISTORY = "exampoint_history_v1";
 
   const SET_TYPE_NAMES = [
-    "High-Yield Core Mock",
-    "Most Repeated PYQs",
-    "Conceptual & Competency",
-    "Numerical & Multi-Step",
-    "Rank-Booster Challenge",
+    "HIGH MOCK",
+    "MOST REPEATED QUESTIONS",
+    "COMPETENCY-BASED",
+    "NUMERICAL AND MULTI-STEP",
+    "RANK BOOSTER CHALLENGE",
   ];
 
   const state = {
@@ -119,14 +119,29 @@
     qualityReportPanel: document.getElementById("qualityReportPanel"),
 
     pyqBankBadge: document.getElementById("pyqBankBadge"),
+    researchBadge: document.getElementById("researchBadge"),
     pyqFileInput: document.getElementById("pyqFileInput"),
     pyqYearInput: document.getElementById("pyqYearInput"),
     pyqSetInput: document.getElementById("pyqSetInput"),
+    pyqPagesInput: document.getElementById("pyqPagesInput"),
     pyqPasteInput: document.getElementById("pyqPasteInput"),
+    pyqPreviewBtn: document.getElementById("pyqPreviewBtn"),
     pyqIngestBtn: document.getElementById("pyqIngestBtn"),
     pyqRefreshBtn: document.getElementById("pyqRefreshBtn"),
+    pyqExportBtn: document.getElementById("pyqExportBtn"),
+    pyqStatusFilter: document.getElementById("pyqStatusFilter"),
+    pyqStagingCard: document.getElementById("pyqStagingCard"),
+    pyqStagingStats: document.getElementById("pyqStagingStats"),
+    pyqStagingBody: document.getElementById("pyqStagingBody"),
+    pyqCommitBtn: document.getElementById("pyqCommitBtn"),
+    pyqDiscardStagingBtn: document.getElementById("pyqDiscardStagingBtn"),
     pyqEvidenceSummary: document.getElementById("pyqEvidenceSummary"),
     pyqQuestionList: document.getElementById("pyqQuestionList"),
+    refreshResearchBtn: document.getElementById("refreshResearchBtn"),
+    printResearchReportBtn: document.getElementById("printResearchReportBtn"),
+    exportResearchMdBtn: document.getElementById("exportResearchMdBtn"),
+    exportResearchJsonBtn: document.getElementById("exportResearchJsonBtn"),
+    researchReportBody: document.getElementById("researchReportBody"),
 
     questionEditModal: document.getElementById("questionEditModal"),
     questionEditMeta: document.getElementById("questionEditMeta"),
@@ -347,11 +362,11 @@
 
   function buildFivePreviewPapers(analysis, primaryDemoPaper) {
     const sets = [
-      { setLabel: "Paper 1 (Set A)", focusTitle: "High-Yield Core Mock" },
-      { setLabel: "Paper 2 (Set B)", focusTitle: "Most Repeated PYQ Archetypes" },
-      { setLabel: "Paper 3 (Set C)", focusTitle: "Conceptual & Competency Focus" },
-      { setLabel: "Paper 4 (Set D)", focusTitle: "Numerical & Multi-Step Drill" },
-      { setLabel: "Paper 5 (Set E)", focusTitle: "Rank-Booster Challenge Mock" },
+      { setLabel: "Paper 1 (Set A)", focusTitle: "HIGH MOCK" },
+      { setLabel: "Paper 2 (Set B)", focusTitle: "MOST REPEATED QUESTIONS" },
+      { setLabel: "Paper 3 (Set C)", focusTitle: "COMPETENCY-BASED" },
+      { setLabel: "Paper 4 (Set D)", focusTitle: "NUMERICAL AND MULTI-STEP" },
+      { setLabel: "Paper 5 (Set E)", focusTitle: "RANK BOOSTER CHALLENGE" },
     ];
     const chapters = analysis.chapterWeightage || [];
     const concepts = analysis.mostRepeatedConcepts || [];
@@ -371,19 +386,19 @@
 
       const questions = shiftedChapters.slice(0, 4).map((ch, idx) => ({
         number: idx + 1,
-        type: setIdx === 2 ? "Conceptual / Case-Study" : setIdx === 3 ? "Numerical" : "High-Yield Concept",
+        type: setIdx === 2 ? "Conceptual / Case-Study" : setIdx === 3 ? "Numerical" : "Blueprint Illustrative",
         marks: analysis.exam.includes("JEE") || analysis.exam.includes("NEET") ? 4 : 3,
         negativeMarks: analysis.exam.includes("JEE") || analysis.exam.includes("NEET") ? 1 : 0,
         chapter: ch.chapter,
         difficulty: setIdx === 4 ? "Hard" : idx === 0 ? "Easy" : "Medium",
-        probabilityTag: `${Math.min(96, 82 + ((4 - idx + setIdx) % 5) * 3)}% High-Yield Match`,
-        pyqReference: `${s.focusTitle} · Weightage: ${ch.weightagePercent}%`,
+        probabilityTag: "Preview Blueprint Illustrative Item",
+        pyqReference: `${s.focusTitle} · Official Weightage Reference`,
         questionText:
-          `${s.setLabel} Preview (${ch.chapter}): Solve a ${s.focusTitle.toLowerCase()} question on ${(ch.highYieldSubtopics || ["Core Concept"])[idx % Math.max(1, (ch.highYieldSubtopics || []).length)]} for ${analysis.exam}.` +
-          `\n\n(Click "Generate 5 Sample Papers" to generate full, original Gemini-powered questions for all 5 sets.)`,
+          `${s.setLabel} Preview (${ch.chapter}): Solve a ${s.focusTitle} problem on ${(ch.highYieldSubtopics || ["Core Concept"])[idx % Math.max(1, (ch.highYieldSubtopics || []).length)]} for ${analysis.exam}.` +
+          `\n\n(Click "Generate Sample Papers" to generate full, verified English-only questions for all 5 modes.)`,
         options: [],
         correctAnswer: `Key subtopics: ${(ch.highYieldSubtopics || []).join(", ")}`,
-        stepByStepSolution: concepts[(idx + setIdx) % Math.max(1, concepts.length)]?.tip || "Apply standard 10-year PYQ formula variations.",
+        stepByStepSolution: concepts[(idx + setIdx) % Math.max(1, concepts.length)]?.tip || "Apply standard official-blueprint steps.",
       }));
 
       return {
@@ -416,6 +431,8 @@
     el.tabPanels.forEach((p) => p.classList.toggle("active", p.id === `tab-${tabName}`));
     if (tabName === "pyqbank") {
       loadPyqBank();
+    } else if (tabName === "research") {
+      loadResearchReport();
     }
   }
 
@@ -649,20 +666,18 @@
     }
 
     el.predictionsWrap.innerHTML = preds
-      .map(
-        (p) => `
+      .map((p) => {
+        const tierLabel = p.priorityTier || (p.confidencePercent ? `${p.confidencePercent}% Historical Share` : "Priority Focus");
+        return `
           <div class="prediction-item">
             <div class="prediction-head">
               <strong>${escapeHtml(p.topic)}</strong>
-              <span class="pill">${escapeHtml(p.confidencePercent)}% confidence</span>
+              <span class="pill">${escapeHtml(tierLabel)}</span>
             </div>
-            <div class="qtype-bar-bg" style="margin:0.35rem 0;">
-              <div class="qtype-bar-fill" style="width:${Math.min(100, Number(p.confidencePercent || 0))}%"></div>
-            </div>
-            <div class="muted">${escapeHtml(p.reason || "")}</div>
+            <div class="muted" style="margin-top:0.25rem;">${escapeHtml(p.reason || "")}</div>
           </div>
-        `
-      )
+        `;
+      })
       .join("");
   }
 
@@ -918,6 +933,7 @@
 
     return `
       <div class="paper-header">
+        <div class="practice-disclaimer-bar">${escapeHtml(paper.practiceDisclaimer || "PRACTICE SAMPLE PAPER (AI-GENERATED RESEARCH MATERIAL — NOT AN OFFICIAL EXAMINATION PAPER)")}</div>
         <div class="board-official-strip">
           <span><strong>Roll No.:</strong> ___________________</span>
           <span><strong>QP / Set Code:</strong> ${escapeHtml(paper.qpCode || paper.setLabel || "SET-A")}</span>
@@ -950,7 +966,7 @@
       ${sectionsHtml}
       <div class="print-only-marking ${includeMarking ? "include-marking" : ""}">
         <div class="paper-header">
-          <h1>${escapeHtml(paper.answerKeyTitle || (paper.sourceOrigin === "official_board_sqp" ? `OFFICIAL MARKING SCHEME & SOLUTIONS (${paper.qpCode || paper.setLabel || "SET-A"})` : `SUGGESTED ANSWER KEY & DETAILED SOLUTIONS (${paper.qpCode || paper.setLabel || "SET-A"})`))}</h1>
+          <h1>${escapeHtml(paper.answerKeyTitle || (paper.sourceOrigin === "official_board_sqp" ? `OFFICIAL MARKING SCHEME & SOLUTIONS (${paper.qpCode || paper.setLabel || "SET-A"})` : `SUGGESTED ANSWER KEY AND DETAILED SOLUTIONS (${paper.qpCode || paper.setLabel || "SET-A"})`))}</h1>
           <div class="paper-meta-row">
             <span><strong>${escapeHtml(paper.exam)} — ${escapeHtml(paper.subject)}</strong></span>
             <span><strong>Maximum Marks:</strong> ${escapeHtml(paper.maxMarks ?? 70)}</span>
@@ -1276,21 +1292,30 @@
     }
   }
 
+  let _stagedPyqPreview = null;
+
   async function loadPyqBank() {
     if (!el.pyqEvidenceSummary || !el.pyqQuestionList) return;
-    if (state.staticHostMode) {
-      el.pyqEvidenceSummary.innerHTML = `<p class="muted"><strong>Static Host Mode:</strong> Run local server (<code>python3 server.py</code>) to access the persistent SQLite Verified Historical Question Bank &amp; PDF/OCR ingestion pipeline.</p>`;
-      el.pyqQuestionList.innerHTML = "";
-      return;
-    }
     const exam = getEffectiveExamName();
     const subject = getEffectiveSubjectName();
+    const statusFilter = el.pyqStatusFilter?.value || "";
     try {
-      const resp = await fetch(`./api/pyq/bank?exam=${encodeURIComponent(exam)}&subject=${encodeURIComponent(subject)}`);
-      const data = await resp.json();
+      let data;
+      if (state.staticHostMode) {
+        const cli = window.EXAMPOINT_BROWSER_CLIENT;
+        data = {
+          questions: cli.listPyqBankBrowser({ examName: exam, subject, statusFilter }),
+          evidence: cli.analyzeEvidenceBrowser({ examName: exam, subject }),
+        };
+      } else {
+        const resp = await fetch(
+          `./api/pyq/bank?exam=${encodeURIComponent(exam)}&subject=${encodeURIComponent(subject)}&status=${encodeURIComponent(statusFilter)}`
+        );
+        data = await resp.json();
+      }
       const ev = data.evidence || {};
       const qs = data.questions || [];
-      if (el.pyqBankBadge) el.pyqBankBadge.textContent = String(qs.length);
+      if (el.pyqBankBadge) el.pyqBankBadge.textContent = String(ev.verifiedQuestionCount ?? qs.length);
 
       const freqsHtml = (ev.conceptFrequencies || []).length
         ? `<div style="margin-top:0.75rem;"><strong>Verified Concept Frequencies:</strong><div class="concept-list" style="margin-top:0.45rem;">${ev.conceptFrequencies
@@ -1305,7 +1330,7 @@
         <div class="card-head" style="margin-bottom:0.5rem;">
           <div>
             <h2>Historical Evidence Status — ${escapeHtml(exam)} (${escapeHtml(subject)})</h2>
-            <p class="muted">${escapeHtml(ev.status || "Insufficient historical data")} · ${escapeHtml(ev.verifiedQuestionCount || 0)} verified question(s) across ${escapeHtml(ev.verifiedPaperCount || 0)} paper(s)</p>
+            <p class="muted">${escapeHtml(ev.status || "Insufficient historical data")} · ${escapeHtml(ev.verifiedQuestionCount || 0)} record(s) across ${escapeHtml(ev.verifiedPaperCount || 0)} paper(s) (${escapeHtml(ev.approvedVerifiedCount || 0)} Approved Verified · ${escapeHtml(ev.flaggedReviewCount || 0)} Flagged)</p>
           </div>
           <span class="pill">${ev.sufficientData ? "Evidence Ready" : "Insufficient Data"}</span>
         </div>
@@ -1315,77 +1340,349 @@
 
       el.pyqQuestionList.innerHTML = qs.length
         ? qs
-            .slice(0, 60)
-            .map(
-              (q) => `
-              <div class="concept-item">
+            .slice(0, 80)
+            .map((q) => {
+              const vst = q.verificationStatus || "pending_review";
+              const badgeCls = vst === "verified" ? "verified" : vst === "flagged_uncertain" ? "failed" : "manual";
+              return `
+              <div class="concept-item" data-pyqid="${escapeHtml(q.id)}">
                 <div class="concept-head">
-                  <strong>${escapeHtml(q.chapter || "General")} ${q.topic ? `· ${escapeHtml(q.topic)}` : ""}</strong>
-                  <span class="freq-badge">${escapeHtml(q.examYear || "Year Unspecified")} ${q.paperSetCode ? `· ${escapeHtml(q.paperSetCode)}` : ""} · ${escapeHtml(q.marks || 1)}M</span>
+                  <strong>${q.originalQNo ? `${escapeHtml(q.originalQNo)} · ` : ""}${escapeHtml(q.chapter || "General")} ${q.topic ? `· ${escapeHtml(q.topic)}` : ""}</strong>
+                  <div style="display:flex; gap:0.35rem; flex-wrap:wrap; align-items:center;">
+                    <span class="q-verify-pill ${badgeCls}">${escapeHtml(vst)}</span>
+                    <span class="freq-badge">${escapeHtml(q.examYear || "Year Unspecified")} ${q.paperSetCode ? `· ${escapeHtml(q.paperSetCode)}` : ""} · ${escapeHtml(q.marks || 1)}M</span>
+                  </div>
                 </div>
-                <div style="font-size:0.9rem; margin:0.3rem 0;">${escapeHtml(q.questionText)}</div>
-                <div class="small muted">Source: ${escapeHtml(q.sourcePdf || "Upload")} (${escapeHtml(q.pageRef || "Ref N/A")}) · Kind: ${escapeHtml(q.repetitionKind || "Exact")} ${q.verifiedAnswer ? `· Ans: ${escapeHtml(q.verifiedAnswer)}` : ""}</div>
-              </div>`
-            )
+                <div style="font-size:0.9rem; margin:0.35rem 0; white-space:pre-line;">${escapeHtml(q.questionText)}</div>
+                <div class="small muted">Source: ${escapeHtml(q.sourcePdf || "Upload")} (${escapeHtml(q.pageRef || "Ref N/A")}) · Kind: ${escapeHtml(q.repetitionKind || "Exact historical PYQ")} · Conf: ${escapeHtml(q.extractionConfidence ?? 1.0)} · Lang: ${escapeHtml(q.languageAudit || "english_only")} ${q.verifiedAnswer ? `· Ans: ${escapeHtml(q.verifiedAnswer)}` : ""}</div>
+                ${q.reviewReason ? `<div class="small" style="color:#f59e0b; margin-top:0.25rem;">Flag Reason: ${escapeHtml(q.reviewReason)}</div>` : ""}
+                <div class="no-print" style="display:flex; gap:0.4rem; margin-top:0.45rem;">
+                  <button type="button" class="btn btn-secondary pyq-action-btn" data-qid="${escapeHtml(q.id)}" data-status="verified" style="padding:0.28rem 0.6rem; font-size:0.78rem;">Approve Verified</button>
+                  <button type="button" class="btn btn-ghost pyq-action-btn" data-qid="${escapeHtml(q.id)}" data-status="flagged_uncertain" style="padding:0.28rem 0.6rem; font-size:0.78rem;">Flag Review</button>
+                  <button type="button" class="btn btn-ghost pyq-action-btn" data-qid="${escapeHtml(q.id)}" data-status="rejected" style="padding:0.28rem 0.6rem; font-size:0.78rem;">Reject</button>
+                </div>
+              </div>`;
+            })
             .join("")
-        : `<p class="muted">No verified historical questions ingested yet for ${escapeHtml(exam)} (${escapeHtml(subject)}). Upload a past-paper PDF/image or paste text above.</p>`;
+        : `<p class="muted">No historical questions matching filter for ${escapeHtml(exam)} (${escapeHtml(subject)}). Upload a bilingual/English past-paper PDF or paste text above and test extract side-by-side.</p>`;
+
+      el.pyqQuestionList.querySelectorAll(".pyq-action-btn").forEach((btn) => {
+        btn.addEventListener("click", () => verifyPyqRecord(Number(btn.dataset.qid), btn.dataset.status));
+      });
     } catch (err) {
       el.pyqEvidenceSummary.innerHTML = `<p class="muted">Could not load PYQ bank: ${escapeHtml(err.message)}</p>`;
     }
   }
 
-  async function handlePyqIngest() {
-    if (state.staticHostMode) {
-      showBanner("PYQ PDF/OCR database ingestion requires the local Python server.", "error");
+  async function verifyPyqRecord(qid, nextStatus) {
+    try {
+      let data;
+      if (state.staticHostMode) {
+        data = window.EXAMPOINT_BROWSER_CLIENT.updatePyqRecordBrowser(qid, nextStatus);
+        if (!data) throw new Error(`PYQ Record #${qid} not found.`);
+      } else {
+        const resp = await fetch("./api/pyq/verify-record", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ questionId: qid, verificationStatus: nextStatus }),
+        });
+        data = await resp.json();
+        if (!resp.ok) throw new Error(data.error || `HTTP ${resp.status}`);
+      }
+      await loadPyqBank();
+      showBanner(`PYQ Record #${qid} updated to '${data.question?.verificationStatus}'.`, "success");
+    } catch (err) {
+      showBanner(`Record update failed: ${err.message}`, "error");
+    }
+  }
+
+  function renderPyqStagingPreview(preview) {
+    _stagedPyqPreview = preview;
+    if (!el.pyqStagingCard || !el.pyqStagingBody) return;
+    if (!preview) {
+      el.pyqStagingCard.classList.add("hidden");
+      el.pyqStagingBody.innerHTML = "";
       return;
     }
+    el.pyqStagingCard.classList.remove("hidden");
+    if (el.pyqStagingStats) {
+      el.pyqStagingStats.textContent = `Source: ${preview.sourcePdf} · Tested ${preview.testedPageCount}/${preview.totalPages} page(s) · Extracted ${preview.extractedCount} English-only Q(s) · Hindi segments excluded: ${preview.hindiSegmentsExcluded} · Remaining Devanagari alerts: ${preview.devanagariRemainingCount} · Flagged for manual review: ${preview.flaggedCount}`;
+    }
+    const pagesHtml = (preview.previewPages || [])
+      .map((pg) => {
+        const qsHtml = (pg.extractedQuestions || [])
+          .map(
+            (q, idx) => `
+              <div class="concept-item" style="margin-bottom:0.45rem;">
+                <div class="concept-head">
+                  <strong>${escapeHtml(q.originalQNo || `Item ${idx + 1}`)} · ${escapeHtml(q.questionType || "Subjective")} (${escapeHtml(q.marks || 1)}M)</strong>
+                  <span class="q-verify-pill ${q.needsManualReview ? "failed" : "verified"}">${q.needsManualReview ? "Flagged Manual Review" : `Clean English-Only (${q.extractionConfidence ?? 0.9})`}</span>
+                </div>
+                <div class="small" style="white-space:pre-line; margin:0.25rem 0;">${escapeHtml(q.questionText)}</div>
+                ${(q.options || []).length ? `<div class="small muted">Options: ${escapeHtml(q.options.join(" | "))}</div>` : ""}
+                ${q.reviewReason ? `<div class="small" style="color:#f59e0b;">Note: ${escapeHtml(q.reviewReason)}</div>` : ""}
+              </div>`
+          )
+          .join("");
+        return `
+          <div class="two-col" style="margin-bottom:0.85rem; align-items:start;">
+            <div class="info-box small" style="white-space:pre-wrap; max-height:320px; overflow:auto;">
+              <strong>Original Page ${escapeHtml(pg.pageNumber)} (${escapeHtml(pg.pageRef)}) ${pg.hasDevanagariOnOriginalPage ? "· Bilingual Hindi+English Detected" : ""}</strong>\n${escapeHtml(pg.originalExcerpt || "")}
+            </div>
+            <div>
+              <div class="small muted" style="margin-bottom:0.35rem;"><strong>Extracted English-Only Questions (${(pg.extractedQuestions || []).length})</strong></div>
+              ${qsHtml || '<p class="muted small">No questions extracted on this page.</p>'}
+            </div>
+          </div>`;
+      })
+      .join("");
+    el.pyqStagingBody.innerHTML = pagesHtml;
+  }
+
+  async function readSelectedPyqPayload() {
+    const file = el.pyqFileInput?.files?.[0];
+    const plainText = el.pyqPasteInput?.value?.trim() || "";
+    let fileBase64 = "";
+    let mimeType = "";
+    if (file) {
+      mimeType = file.type || "";
+      fileBase64 = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ""));
+        reader.onerror = reject;
+        reader.readAsDataURL(file);
+      });
+    }
+    return {
+      filename: file ? file.name : "Pasted_PYQ_Excerpt.txt",
+      fileBase64,
+      mimeType,
+      plainText,
+      board: getEffectiveExamName(),
+      examName: getEffectiveExamName(),
+      subject: getEffectiveSubjectName(),
+      academicSession: el.appearingYearSelect?.value || "",
+      examYear: el.pyqYearInput?.value ? Number(el.pyqYearInput.value) : null,
+      paperSetCode: el.pyqSetInput?.value?.trim() || "",
+      pageNumbers: el.pyqPagesInput?.value?.trim() || "",
+      model: el.modelSelect.value,
+      apiKey: getSavedApiKey(),
+    };
+  }
+
+  async function previewBilingualPyq() {
+    const file = el.pyqFileInput?.files?.[0];
+    const plainText = el.pyqPasteInput?.value?.trim() || "";
+    if (!file && !plainText) {
+      showBanner("Select a PDF/image file or paste a bilingual/English paper excerpt to preview.", "error");
+      return;
+    }
+    if (state.staticHostMode && !hasLiveKey()) {
+      openApiModal();
+      showBanner("Add your Google Gemini API key in API Settings to extract PDF/image PYQs in browser mode.", "error");
+      return;
+    }
+    el.pyqPreviewBtn.disabled = true;
+    showBanner("Running Bilingual English-Only extraction preview (original document unchanged)...", "info");
+    try {
+      const payload = await readSelectedPyqPayload();
+      let data;
+      if (state.staticHostMode) {
+        data = await window.EXAMPOINT_BROWSER_CLIENT.previewBilingualExtractionBrowser(payload);
+      } else {
+        const resp = await fetch("./api/pyq/preview-extract", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        data = await resp.json();
+        if (!resp.ok) throw new Error(data.error || `HTTP ${resp.status}`);
+      }
+      renderPyqStagingPreview(data.preview);
+      showBanner(
+        `Preview ready: ${data.preview.extractedCount} English-only Q(s) extracted (${data.preview.flaggedCount} flagged, ${data.preview.devanagariRemainingCount} with remaining Devanagari). Inspect side-by-side and click 'Approve & Save Clean Questions'.`,
+        data.preview.devanagariRemainingCount ? "info" : "success"
+      );
+    } catch (err) {
+      showBanner(`Preview extraction failed: ${err.message}`, "error");
+    } finally {
+      el.pyqPreviewBtn.disabled = false;
+    }
+  }
+
+  async function commitStagedPyqs() {
+    if (!_stagedPyqPreview?.questions?.length) return;
+    el.pyqCommitBtn.disabled = true;
+    try {
+      const commitPayload = {
+        questions: _stagedPyqPreview.questions,
+        filename: _stagedPyqPreview.sourcePdf,
+        board: getEffectiveExamName(),
+        examName: getEffectiveExamName(),
+        subject: getEffectiveSubjectName(),
+        academicSession: el.appearingYearSelect?.value || "",
+        examYear: el.pyqYearInput?.value ? Number(el.pyqYearInput.value) : null,
+        paperSetCode: el.pyqSetInput?.value?.trim() || "",
+        totalPages: _stagedPyqPreview.totalPages || 1,
+        ocrUsed: Boolean(_stagedPyqPreview.ocrUsed),
+        approveClean: true,
+      };
+      let data;
+      if (state.staticHostMode) {
+        data = window.EXAMPOINT_BROWSER_CLIENT.commitReviewedQuestionsBrowser(commitPayload);
+      } else {
+        const resp = await fetch("./api/pyq/commit-batch", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(commitPayload),
+        });
+        data = await resp.json();
+        if (!resp.ok) throw new Error(data.error || `HTTP ${resp.status}`);
+      }
+      const c = data.commit || {};
+      renderPyqStagingPreview(null);
+      if (el.pyqFileInput) el.pyqFileInput.value = "";
+      if (el.pyqPasteInput) el.pyqPasteInput.value = "";
+      await loadPyqBank();
+      showBanner(
+        `Committed ${c.inserted || 0} PYQ(s) to Verified Bank (${c.duplicatesOrVariationsLinked || 0} duplicates/variations linked, ${c.flaggedForReview || 0} quarantined for review).`,
+        "success"
+      );
+    } catch (err) {
+      showBanner(`Commit failed: ${err.message}`, "error");
+    } finally {
+      el.pyqCommitBtn.disabled = false;
+    }
+  }
+
+  let _latestResearchReport = null;
+  let _latestResearchMarkdown = "";
+
+  async function loadResearchReport() {
+    if (!el.researchReportBody) return;
+    const exam = getEffectiveExamName();
+    const subject = getEffectiveSubjectName();
+    const appearingYear = el.appearingYearSelect.value;
+    const years = Number(el.yearsSelect.value || 15);
+    try {
+      let data;
+      if (state.staticHostMode) {
+        data = window.EXAMPOINT_BROWSER_CLIENT.generateResearchReportBrowser({
+          exam,
+          subject,
+          appearingYear,
+          years,
+          papers: state.papers,
+        });
+      } else {
+        const resp = await fetch("./api/research-report", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            exam,
+            subject,
+            appearingYear,
+            years,
+            papers: state.papers,
+            analysisContext: state.currentAnalysis,
+          }),
+        });
+        data = await resp.json();
+        if (!resp.ok) throw new Error(data.error || `HTTP ${resp.status}`);
+      }
+      _latestResearchReport = data.report;
+      _latestResearchMarkdown = data.markdown || "";
+      const rep = data.report;
+      const qa = rep.qaSummary || {};
+
+      const sectionsHtml = (rep.sections || [])
+        .map(
+          (s) => `
+          <div class="concept-item" style="margin-bottom:0.6rem;">
+            <div class="concept-head"><strong>${escapeHtml(s.number)}. ${escapeHtml(s.title)}</strong></div>
+            ${s.content ? `<div class="small" style="margin-top:0.25rem; line-height:1.55;">${escapeHtml(s.content)}</div>` : ""}
+            ${(s.items || []).length ? `<ul class="small" style="margin:0.35rem 0 0 1.2rem;">${s.items.map((it) => `<li>${escapeHtml(it)}</li>`).join("")}</ul>` : ""}
+          </div>`
+        )
+        .join("");
+
+      const qaPapersHtml = (qa.papers || [])
+        .map(
+          (p) => `
+          <div class="qa-metric-box" style="padding:0.6rem;">
+            <strong>${escapeHtml(p.setLabel)} · ${escapeHtml(p.mode)}</strong>
+            <div>Score: <strong>${escapeHtml(p.score)} / 100</strong> (${escapeHtml(p.statusLabel)})</div>
+            <div class="small muted">Solver-Verified: ${escapeHtml(p.verificationStats?.independentlyVerified ?? 0)} | Academic Review: ${escapeHtml(p.verificationStats?.manualReviewNeeded ?? 0)} | Critical: ${escapeHtml((p.criticalErrors || []).length)}</div>
+          </div>`
+        )
+        .join("");
+
+      el.researchReportBody.innerHTML = `
+        <div class="paper-header">
+          <div class="practice-disclaimer-bar">${escapeHtml(rep.institution || "Sudhir Tutorials — Exampoint AI Research Studio")}</div>
+          <h1>${escapeHtml(rep.reportTitle)}</h1>
+          <div class="paper-meta-row">
+            <span><strong>Documented Historical Papers:</strong> ${escapeHtml(rep.evidenceSummary?.verifiedPaperCount ?? 0)}</span>
+            <span><strong>Verified Questions:</strong> ${escapeHtml(rep.evidenceSummary?.verifiedQuestionCount ?? 0)}</span>
+            <span><strong>Generated Sample Sets:</strong> ${escapeHtml(qa.paperCount ?? 0)}</span>
+            <span><strong>Bundle Avg QA Score:</strong> ${escapeHtml(qa.averageQualityScore ?? 0)} / 100</span>
+          </div>
+        </div>
+        ${qaPapersHtml ? `<div style="margin:0.85rem 0;"><h3>Deliverable 6: Sample-Paper Bundle Quality-Assurance Summary</h3><div class="qa-bars-grid">${qaPapersHtml}</div></div>` : ""}
+        <div>${sectionsHtml}</div>
+      `;
+    } catch (err) {
+      el.researchReportBody.innerHTML = `<p class="muted">Could not generate Research Report: ${escapeHtml(err.message)}</p>`;
+    }
+  }
+
+  async function handlePyqIngest() {
     const file = el.pyqFileInput?.files?.[0];
     const plainText = el.pyqPasteInput?.value?.trim() || "";
     if (!file && !plainText) {
       showBanner("Select a PDF/image file or paste raw past-paper questions first.", "error");
       return;
     }
-    const examName = getEffectiveExamName();
-    const subject = getEffectiveSubjectName();
+    if (state.staticHostMode && !hasLiveKey()) {
+      openApiModal();
+      showBanner("Add your Google Gemini API key in API Settings to extract PDF/image PYQs in browser mode.", "error");
+      return;
+    }
     el.pyqIngestBtn.disabled = true;
-    showBanner(`Extracting & deduplicating PYQs from ${file ? file.name : "pasted text"}...`, "info");
+    showBanner(`Extracting (English-only) & deduplicating PYQs from ${file ? file.name : "pasted text"}...`, "info");
     try {
-      let fileBase64 = "";
-      let mimeType = "";
-      if (file) {
-        mimeType = file.type || "";
-        fileBase64 = await new Promise((resolve, reject) => {
-          const reader = new FileReader();
-          reader.onload = () => resolve(String(reader.result || ""));
-          reader.onerror = reject;
-          reader.readAsDataURL(file);
+      const payload = await readSelectedPyqPayload();
+      let ing;
+      if (state.staticHostMode) {
+        const prev = await window.EXAMPOINT_BROWSER_CLIENT.previewBilingualExtractionBrowser(payload);
+        const committed = window.EXAMPOINT_BROWSER_CLIENT.commitReviewedQuestionsBrowser({
+          questions: prev.preview.questions,
+          filename: prev.preview.sourcePdf,
+          examName: payload.examName,
+          subject: payload.subject,
+          academicSession: payload.academicSession,
+          examYear: payload.examYear,
+          paperSetCode: payload.paperSetCode,
+          totalPages: prev.preview.totalPages,
+          ocrUsed: prev.preview.ocrUsed,
+          approveClean: false,
         });
+        ing = { ...committed.commit, ocrUsed: prev.preview.ocrUsed };
+      } else {
+        const resp = await fetch("./api/pyq/ingest", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        const data = await resp.json();
+        if (!resp.ok) throw new Error(data.error || `HTTP ${resp.status}`);
+        ing = data.ingest || {};
       }
-      const resp = await fetch("./api/pyq/ingest", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          filename: file ? file.name : "Pasted_PYQ_Paper.txt",
-          fileBase64,
-          mimeType,
-          plainText,
-          board: examName,
-          examName,
-          subject,
-          examYear: el.pyqYearInput?.value ? Number(el.pyqYearInput.value) : null,
-          paperSetCode: el.pyqSetInput?.value?.trim() || "",
-          model: el.modelSelect.value,
-          apiKey: getSavedApiKey(),
-        }),
-      });
-      const data = await resp.json();
-      if (!resp.ok) throw new Error(data.error || `HTTP ${resp.status}`);
-      const ing = data.ingest || {};
       if (el.pyqFileInput) el.pyqFileInput.value = "";
       if (el.pyqPasteInput) el.pyqPasteInput.value = "";
       await loadPyqBank();
       showBanner(
-        `Ingested ${ing.inserted || 0} verified PYQ(s) (${ing.duplicatesOrVariationsLinked || 0} duplicates/variations linked${ing.ocrUsed ? ", OCR used" : ""}).`,
+        `Ingested ${ing.inserted || 0} PYQ(s) into queue (${ing.duplicatesOrVariationsLinked || 0} duplicates linked, ${ing.flaggedForReview || 0} flagged${ing.ocrUsed ? ", OCR used" : ""}).`,
         "success"
       );
     } catch (err) {
@@ -2249,10 +2546,10 @@
   }
 
   async function printSpecialReport(clsName, title, subtitle) {
-    document.body.classList.remove("printing-analysis", "printing-pyq", "printing-all");
+    document.body.classList.remove("printing-analysis", "printing-pyq", "printing-research", "printing-all");
     document.body.classList.add(clsName);
     const cleanup = () => {
-      document.body.classList.remove("printing-analysis", "printing-pyq");
+      document.body.classList.remove("printing-analysis", "printing-pyq", "printing-research");
       window.removeEventListener("afterprint", cleanup);
     };
     window.addEventListener("afterprint", cleanup);
@@ -2304,7 +2601,7 @@
         const mdHeading =
           p.sourceOrigin === "official_board_sqp"
             ? `Official Marking Scheme & Solutions (${p.qpCode || p.setLabel || "SET-A"})`
-            : `Suggested Answer Key & Detailed Solutions (${p.qpCode || p.setLabel || "SET-A"})`;
+            : `SUGGESTED ANSWER KEY AND DETAILED SOLUTIONS (${p.qpCode || p.setLabel || "SET-A"})`;
         lines.push("", `## ${mdHeading}`, "");
         for (const sec of p.sections || []) {
           for (const q of sec.questions || []) {
@@ -2485,8 +2782,45 @@
     el.printPyqReportBtn?.addEventListener("click", () =>
       printSpecialReport("printing-pyq", "Forging Verified PYQ Frequency Report (PDF)...", `${getEffectiveExamName()} · ${getEffectiveSubjectName()}`)
     );
+    el.pyqPreviewBtn?.addEventListener("click", previewBilingualPyq);
+    el.pyqCommitBtn?.addEventListener("click", commitStagedPyqs);
+    el.pyqDiscardStagingBtn?.addEventListener("click", () => renderPyqStagingPreview(null));
+    el.pyqStatusFilter?.addEventListener("change", loadPyqBank);
+    el.pyqExportBtn?.addEventListener("click", () => {
+      const ex = getEffectiveExamName();
+      const sb = getEffectiveSubjectName();
+      if (state.staticHostMode) {
+        const cli = window.EXAMPOINT_BROWSER_CLIENT;
+        const payload = {
+          exam: ex,
+          subject: sb,
+          evidence: cli.analyzeEvidenceBrowser({ examName: ex, subject: sb }),
+          questions: cli.listPyqBankBrowser({ examName: ex, subject: sb }),
+        };
+        downloadFile("verified_pyq_bank.json", JSON.stringify(payload, null, 2), "application/json;charset=utf-8");
+      } else {
+        window.open(`./api/pyq/export?exam=${encodeURIComponent(ex)}&subject=${encodeURIComponent(sb)}`, "_blank");
+      }
+    });
     el.pyqIngestBtn?.addEventListener("click", handlePyqIngest);
     el.pyqRefreshBtn?.addEventListener("click", loadPyqBank);
+    el.refreshResearchBtn?.addEventListener("click", loadResearchReport);
+    el.printResearchReportBtn?.addEventListener("click", async () => {
+      await loadResearchReport();
+      await printSpecialReport("printing-research", "Forging Academic Research & QA Report (PDF)...", `${getEffectiveExamName()} · ${getEffectiveSubjectName()}`);
+    });
+    el.exportResearchMdBtn?.addEventListener("click", async () => {
+      await loadResearchReport();
+      if (_latestResearchMarkdown) {
+        downloadFile("exampoint_academic_research_report.md", _latestResearchMarkdown, "text/markdown;charset=utf-8");
+      }
+    });
+    el.exportResearchJsonBtn?.addEventListener("click", async () => {
+      await loadResearchReport();
+      if (_latestResearchReport) {
+        downloadFile("exampoint_research_and_qa_deliverables.json", JSON.stringify(_latestResearchReport, null, 2), "application/json;charset=utf-8");
+      }
+    });
     el.closeEditQModalBtn?.addEventListener("click", closeQuestionEditModal);
     el.cancelEditQBtn?.addEventListener("click", closeQuestionEditModal);
     el.saveEditQBtn?.addEventListener("click", saveEditedQuestion);

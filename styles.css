@@ -2254,6 +2254,25 @@ code {
   color: #fca5a5;
 }
 
+.practice-disclaimer-bar {
+  font-size: 0.76rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  text-align: center;
+  padding: 0.34rem 0.7rem;
+  margin-bottom: 0.55rem;
+  border-radius: 8px;
+  background: rgba(245, 158, 11, 0.14);
+  border: 1px solid rgba(245, 158, 11, 0.42);
+  color: #fbbf24;
+}
+
+[data-theme="light"] .practice-disclaimer-bar {
+  color: #92400e;
+  background: rgba(245, 158, 11, 0.12);
+}
+
 [data-theme="light"] .q-verify-pill.verified { color: #047857; }
 [data-theme="light"] .q-verify-pill.manual { color: #b45309; }
 [data-theme="light"] .q-verify-pill.failed { color: #b91c1c; }
@@ -2412,6 +2431,27 @@ code {
   }
   body.printing-pyq #tab-pyqbank {
     display: block !important;
+  }
+  body.printing-research #tab-paper,
+  body.printing-research #tab-analysis,
+  body.printing-research #tab-pyqbank {
+    display: none !important;
+  }
+  body.printing-research #tab-research {
+    display: block !important;
+  }
+  body.printing-research .card,
+  body.printing-research .concept-item {
+    background: #ffffff !important;
+    color: #000000 !important;
+    border-color: #94a3b8 !important;
+    box-shadow: none !important;
+    break-inside: avoid;
+  }
+  .practice-disclaimer-bar {
+    background: #ffffff !important;
+    color: #000000 !important;
+    border: 1px solid #000000 !important;
   }
   body.print-questions-only .print-only-marking {
     display: none !important;

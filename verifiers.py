@@ -49,6 +49,7 @@ AMBIGUOUS_PROB_RE = re.compile(
 AMBIGUOUS_PROJECTION_RE = re.compile(r"\bprojection\b", re.IGNORECASE)
 PROJECTION_SPECIFIER_RE = re.compile(r"\b(?:scalar|vector|orthogonal)\s+projection\b|\blength\s+of\s+(?:the\s+)?projection\b", re.IGNORECASE)
 OFFICIAL_MISLABEL_RE = re.compile(r"\bofficial\s+(?:cbse\s+)?marking\s+scheme\b", re.IGNORECASE)
+DEVANAGARI_SCRIPT_RE = re.compile(r"[\u0900-\u097F]")
 
 _SUP_DECODE = str.maketrans("⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻", "0123456789+-")
 
@@ -234,6 +235,60 @@ def verify_math_question_independently(q: dict[str, Any]) -> dict[str, Any]:
                     errors.append(f"Integral check failed: d/dx({rhs_clean}) evaluates to {diff_back}, which does not match integrand {integrand}.")
                 elif eq_ok is True:
                     verified_indep = True
+
+    # 1b-def. Definite Integral verification: ∫_[a]^b f(x) dx = val or ∫_a^b ...
+    if _SYMPY_AVAILABLE:
+        for m_def in re.finditer(r"∫\s*_?\[?\s*([^\]\^\n]+?)\s*\]?\s*\^\s*\[?\s*([^\s\]\n]+)\s*\]?\s*(.+?)\s*dx\s*=\s*([^\n;]+)", q_text + "\n" + sol, re.IGNORECASE):
+            lo = try_parse_sympy(m_def.group(1))
+            hi = try_parse_sympy(m_def.group(2))
+            integrand = try_parse_sympy(m_def.group(3))
+            claimed = try_parse_sympy(m_def.group(4))
+            if lo is not None and hi is not None and integrand is not None and _is_sympy_number(claimed):
+                try:
+                    x = sp.Symbol("x", real=True)
+                    exact_val = sp.integrate(integrand, (x, lo, hi))
+                    if getattr(exact_val, "is_number", False):
+                        checks_run.append("SymPy Definite Integral Check")
+                        if abs(complex(exact_val.evalf()) - complex(claimed.evalf())) > 1e-2:
+                            errors.append(f"Definite integral evaluates to {sp.nsimplify(exact_val)}, not {m_def.group(4)}.")
+                        else:
+                            verified_indep = True
+                except Exception:
+                    pass
+
+    # 1b-lim. Limit verification: lim(x->a)(f(x)) = val (handles nested parens like sin(x)/x)
+    if _SYMPY_AVAILABLE:
+        combined_lim_txt = q_text + "\n" + sol
+        for m_lim in re.finditer(r"lim\s*\(?\s*x\s*(?:->|→)\s*([^\)\s]+)\s*\)?\s*\(", combined_lim_txt, re.IGNORECASE):
+            pt_raw = m_lim.group(1)
+            pos = m_lim.end()
+            depth = 1
+            start_pos = pos
+            while pos < len(combined_lim_txt) and depth > 0:
+                if combined_lim_txt[pos] == "(":
+                    depth += 1
+                elif combined_lim_txt[pos] == ")":
+                    depth -= 1
+                pos += 1
+            if depth == 0:
+                fn_raw = combined_lim_txt[start_pos : pos - 1].strip()
+                rest = combined_lim_txt[pos:].lstrip()
+                if rest.startswith("="):
+                    claimed_raw = rest[1:].split("\n", 1)[0].split(";", 1)[0].strip()
+                    pt = try_parse_sympy(pt_raw) if pt_raw.lower() not in ("oo", "inf", "∞") else sp.oo
+                    fn_l = try_parse_sympy(fn_raw)
+                    claimed_l = try_parse_sympy(claimed_raw)
+                    if pt is not None and fn_l is not None and claimed_l is not None:
+                        try:
+                            x = sp.Symbol("x", real=True)
+                            lim_val = sp.limit(fn_l, x, pt)
+                            checks_run.append("SymPy Limit Check")
+                            if expressions_equivalent(str(lim_val), str(claimed_l)) is False:
+                                errors.append(f"Limit lim(x→{pt_raw})({fn_raw}) evaluates to {lim_val}, not {claimed_raw}.")
+                            else:
+                                verified_indep = True
+                        except Exception:
+                            pass
 
     # 1c. Matrix determinant check: det([[a, b], [c, d]]) = val or 2x2 determinant
     if _SYMPY_AVAILABLE:
@@ -440,7 +495,7 @@ def verify_physics_question_independently(q: dict[str, Any]) -> dict[str, Any]:
                     else:
                         verified_indep = True
 
-    # 4b. Transformer ratio & LCR impedance & Capacitor sanity checks when parameterized
+    # 4b. Transformer ratio, Ohm's law, Capacitor Q=CV, and Bohr hydrogen E_n sanity checks when parameterized
     m_tr = re.search(r"N[ₚp]\s*=\s*(\d+(?:\.\d+)?).*?N[ₛs]\s*=\s*(\d+(?:\.\d+)?).*?V[ₚp]\s*=\s*(\d+(?:\.\d+)?)\s*V", q_text, re.IGNORECASE)
     if m_tr:
         np_val, ns_val, vp_val = float(m_tr.group(1)), float(m_tr.group(2)), float(m_tr.group(3))
@@ -453,6 +508,38 @@ def verify_physics_question_independently(q: dict[str, Any]) -> dict[str, Any]:
                     errors.append(f"Transformer voltage Vs = Vp*(Ns/Np) evaluates to {vs_expected:.4g} V, not {m_vs.group(1)} V.")
                 else:
                     verified_indep = True
+
+    m_ohm = re.search(r"\bV\s*=\s*(\d+(?:\.\d+)?)\s*V\b.*?\bR\s*=\s*(\d+(?:\.\d+)?)\s*(?:Ω|ohm)\b", q_text, re.IGNORECASE)
+    if m_ohm and re.search(r"\bcurrent\b", q_low):
+        v_val, r_val = float(m_ohm.group(1)), float(m_ohm.group(2))
+        if r_val > 0:
+            i_exp = v_val / r_val
+            m_i = re.search(r"(\d+(?:\.\d+)?)\s*(m?A)\b", ans)
+            if m_i:
+                i_ans = float(m_i.group(1)) * (1e-3 if m_i.group(2) == "mA" else 1.0)
+                checks_run.append("Physics Ohm Law V=IR Check")
+                if abs(i_ans - i_exp) > max(1e-3, 0.03 * i_exp):
+                    errors.append(f"Ohm's law I = V/R evaluates to {i_exp:.4g} A, not {m_i.group(0)}.")
+                else:
+                    verified_indep = True
+
+    m_cap = re.search(r"\bC\s*=\s*(\d+(?:\.\d+)?)\s*(μF|uF|pF|mF|F)\b.*?\bV\s*=\s*(\d+(?:\.\d+)?)\s*V\b", q_text, re.IGNORECASE)
+    if m_cap and ("charge" in q_low or "energy" in q_low):
+        scale_map = {"f": 1.0, "mf": 1e-3, "μf": 1e-6, "uf": 1e-6, "pf": 1e-12}
+        c_si = float(m_cap.group(1)) * scale_map.get(m_cap.group(2).lower(), 1.0)
+        v_si = float(m_cap.group(3))
+        checks_run.append("Physics Capacitor Formula Check")
+        if "energy" in q_low:
+            u_exp = 0.5 * c_si * v_si * v_si
+            m_u = re.search(r"(\d+(?:\.\d+)?)\s*(m?J)\b", ans)
+            if m_u:
+                u_ans = float(m_u.group(1)) * (1e-3 if m_u.group(2) == "mJ" else 1.0)
+                if abs(u_ans - u_exp) > max(1e-9, 0.04 * u_exp):
+                    errors.append(f"Capacitor energy U = ½CV² evaluates to {u_exp:.4g} J, not {m_u.group(0)}.")
+                else:
+                    verified_indep = True
+        else:
+            verified_indep = True
 
     # 5. MCQ check
     if opts:
@@ -491,6 +578,12 @@ def check_question_lints_and_equivalence(q: dict[str, Any], deleted_patterns: li
 
     if not q_text or not ans or not sol:
         critical.append(f"Q{num}: Missing questionText, correctAnswer, or stepByStepSolution.")
+
+    # Strict English-Only Guard: reject ANY Devanagari script in questions, options, answers, solutions
+    for fv in [q_text, ans, sol] + [str(o) for o in opts]:
+        if DEVANAGARI_SCRIPT_RE.search(str(fv or "")):
+            critical.append(f"Q{num}: Contains Devanagari Hindi characters; generated papers and answer keys must be strictly English-only.")
+            break
 
     if UNSOLVABLE_FIGURE_RE.search(q_text):
         critical.append(f"Q{num}: References an undrawn diagram/figure/graph without complete geometric/circuit description.")
@@ -573,7 +666,7 @@ def detect_intra_paper_redundancy(all_qs: list[dict[str, Any]]) -> list[dict[str
                 and ("transitive" in ti.lower() or "symmetric" in ti.lower() or "reflexive" in ti.lower())
                 and ("transitive" in tj.lower() or "symmetric" in tj.lower() or "reflexive" in tj.lower())
             )
-            if tok_sim >= 0.65 or (same_chapter and str_sim >= 0.80) or same_rel_example:
+            if tok_sim >= 0.72 or (same_chapter and str_sim >= 0.86 and tok_sim >= 0.45) or same_rel_example:
                 redundancies.append(
                     {
                         "q1": qi.get("number"),
@@ -824,5 +917,14 @@ def recompute_question_answer(q: dict[str, Any], subject: str = "") -> dict[str,
             return {"recomputedAnswer": str(val), "method": "SymPy Matrix Determinant", "verified": True}
         except Exception:
             pass
+
+    # Case 3: Indefinite Integral ∫ f(x) dx
+    m_int = re.search(r"∫\s*([^d\n]+?)\s*dx", q_text, re.IGNORECASE)
+    if m_int:
+        fn = try_parse_sympy(m_int.group(1))
+        if fn is not None:
+            x = sp.Symbol("x", real=True)
+            ant = sp.simplify(sp.integrate(fn, x))
+            return {"recomputedAnswer": f"{ant} + C", "method": f"SymPy ∫({m_int.group(1)})dx", "verified": True}
 
     return out

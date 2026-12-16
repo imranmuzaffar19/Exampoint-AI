@@ -10,7 +10,7 @@
   <link
     href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap"
     rel="stylesheet" />
-  <link rel="stylesheet" href="./styles.css?v=20261216v7" />
+  <link rel="stylesheet" href="./styles.css?v=20261216v9" />
 </head>
 
 <body>
@@ -151,16 +151,11 @@
         <span id="setTypesPromptLabel" class="set-types-label">Selected sample paper type(s) to generate (Sets
           A–E):</span>
         <div id="setTypesChipGroup" class="set-types-chips" role="group" aria-label="Sample Paper Set Types">
-          <button type="button" class="set-type-chip active" data-set-idx="0"><strong>Set A:</strong> High-Yield Core
-            Mock</button>
-          <button type="button" class="set-type-chip active" data-set-idx="1"><strong>Set B:</strong> Most Repeated
-            PYQs</button>
-          <button type="button" class="set-type-chip active" data-set-idx="2"><strong>Set C:</strong> Conceptual &amp;
-            Competency</button>
-          <button type="button" class="set-type-chip active" data-set-idx="3"><strong>Set D:</strong> Numerical &amp;
-            Multi-Step</button>
-          <button type="button" class="set-type-chip active" data-set-idx="4"><strong>Set E:</strong> Rank-Booster
-            Challenge</button>
+          <button type="button" class="set-type-chip active" data-set-idx="0"><strong>Set A:</strong> HIGH MOCK</button>
+          <button type="button" class="set-type-chip active" data-set-idx="1"><strong>Set B:</strong> MOST REPEATED QUESTIONS</button>
+          <button type="button" class="set-type-chip active" data-set-idx="2"><strong>Set C:</strong> COMPETENCY-BASED</button>
+          <button type="button" class="set-type-chip active" data-set-idx="3"><strong>Set D:</strong> NUMERICAL AND MULTI-STEP</button>
+          <button type="button" class="set-type-chip active" data-set-idx="4"><strong>Set E:</strong> RANK BOOSTER CHALLENGE</button>
         </div>
       </div>
 
@@ -183,6 +178,10 @@
       <button class="tab" data-tab="pyqbank" type="button">
         <span>Verified PYQ Bank</span>
         <span class="tab-badge" id="pyqBankBadge">0</span>
+      </button>
+      <button class="tab" data-tab="research" type="button">
+        <span>Research &amp; QA Report</span>
+        <span class="tab-badge" id="researchBadge">17 Sections</span>
       </button>
       <button class="tab" data-tab="history" type="button">
         <span>Saved Archive</span>
@@ -311,10 +310,11 @@
             <div class="field">
               <label for="paperModeSelect">Paper Blueprint Mode</label>
               <select id="paperModeSelect">
-                <option value="High-Yield Predicted Mock">High-Yield Predicted Mock (10-Yr Weighted)</option>
-                <option value="Full Official Pattern Mock">Full Official Pattern Mock</option>
-                <option value="Most Repeated PYQ Patterns">Most Repeated PYQ Patterns</option>
-                <option value="Competency & Numerical Drill">Competency &amp; Numerical Drill</option>
+                <option value="HIGH MOCK">HIGH MOCK (Official Full Blueprint)</option>
+                <option value="MOST REPEATED QUESTIONS">MOST REPEATED QUESTIONS (Evidence-Ranked PYQs)</option>
+                <option value="COMPETENCY-BASED">COMPETENCY-BASED (Case Study &amp; Assertion-Reason)</option>
+                <option value="NUMERICAL AND MULTI-STEP">NUMERICAL AND MULTI-STEP (Calculation Drill)</option>
+                <option value="RANK BOOSTER CHALLENGE">RANK BOOSTER CHALLENGE (Higher-Order Synthesis)</option>
               </select>
             </div>
 
@@ -448,18 +448,19 @@
         <div class="card no-print">
           <div class="card-head">
             <div>
-              <h2>Verified Historical PYQ Bank &amp; OCR Ingestion</h2>
-              <p class="muted">Upload past-paper PDFs, scanned PDFs, images, or paste raw text to store traceable verified questions &amp; real appearance counts</p>
+              <h2>Verified Historical PYQ Bank &amp; Bilingual English-Only Extractor</h2>
+              <p class="muted">For Hindi+English bilingual PDFs: test representative pages side-by-side first, verify ZERO Hindi text and accurate math/options, then approve into the Verified Historical PYQ Bank.</p>
             </div>
-            <div style="display:flex; gap:0.5rem;">
+            <div style="display:flex; flex-wrap:wrap; gap:0.5rem;">
               <button id="printPyqReportBtn" class="btn btn-secondary" type="button">Print PYQ Report (PDF)</button>
+              <button id="pyqExportBtn" class="btn btn-secondary" type="button">Export Bank (.JSON)</button>
               <button id="pyqRefreshBtn" class="btn btn-secondary" type="button">Refresh Bank</button>
             </div>
           </div>
 
           <div class="control-grid">
             <div class="field">
-              <label for="pyqFileInput">Past Paper File (PDF / Scanned PDF / PNG / JPG)</label>
+              <label for="pyqFileInput">Past Paper File (Bilingual/English PDF, Scanned PDF, Image)</label>
               <input id="pyqFileInput" type="file" accept=".pdf,image/png,image/jpeg,image/webp,.txt" />
             </div>
             <div class="field">
@@ -470,17 +471,37 @@
               <label for="pyqSetInput">Paper Set / QP Code (optional)</label>
               <input id="pyqSetInput" type="text" placeholder="e.g. 65/1/1 or Set A" />
             </div>
+            <div class="field">
+              <label for="pyqPagesInput">Test Pages (for representative preview)</label>
+              <input id="pyqPagesInput" type="text" placeholder="e.g. 1-2 or 1,3 (blank = all pages)" />
+            </div>
           </div>
 
           <div class="field" style="margin-top:0.85rem;">
-            <label for="pyqPasteInput">Or Paste Extracted / Raw Past Paper Questions</label>
-            <textarea id="pyqPasteInput" rows="3" placeholder="Paste numbered past-paper questions here if not uploading a PDF/image..."></textarea>
+            <label for="pyqPasteInput">Or Paste Bilingual / Raw Past Paper Excerpt</label>
+            <textarea id="pyqPasteInput" rows="3" placeholder="Paste numbered bilingual Hindi+English or English questions here for side-by-side English-only testing..."></textarea>
           </div>
 
           <div class="primary-actions" style="margin-top:0.85rem;">
-            <button id="pyqIngestBtn" class="btn btn-primary" type="button">Extract, Deduplicate &amp; Save to PYQ Bank</button>
-            <span class="muted small">Never fabricates missing years or percentages; links duplicates &amp; variations automatically.</span>
+            <button id="pyqPreviewBtn" class="btn btn-accent" type="button">1. Test Extract &amp; Preview Side-by-Side (English-Only)</button>
+            <button id="pyqIngestBtn" class="btn btn-secondary" type="button">Direct Ingest to Pending Queue</button>
+            <span class="muted small">Never translates Hindi into English; retains original English verbatim and flags missing/unreadable pages for manual review.</span>
           </div>
+        </div>
+
+        <!-- Two-Stage Side-by-Side Bilingual Preview & Approval Card -->
+        <div id="pyqStagingCard" class="card hidden no-print">
+          <div class="card-head">
+            <div>
+              <h2>Side-by-Side Bilingual Preview (Original Page vs. Extracted English-Only)</h2>
+              <p class="muted" id="pyqStagingStats">Inspect equations, diagrams, options, and confirm zero Hindi remains before approving.</p>
+            </div>
+            <div style="display:flex; gap:0.5rem;">
+              <button id="pyqDiscardStagingBtn" class="btn btn-ghost" type="button">Discard Preview</button>
+              <button id="pyqCommitBtn" class="btn btn-primary" type="button">2. Approve &amp; Save Clean Questions to PYQ Bank</button>
+            </div>
+          </div>
+          <div id="pyqStagingBody"></div>
         </div>
 
         <div id="pyqEvidenceSummary" class="card"></div>
@@ -488,14 +509,42 @@
           <div class="card-head">
             <div>
               <h2>Stored Historical Questions &amp; Traceability</h2>
-              <p class="muted">Showing verified historical questions indexed for your selected Exam &amp; Subject</p>
+              <p class="muted">Filter, inspect source traceability, or manually verify/flag extracted questions</p>
+            </div>
+            <div class="field" style="min-width:190px;">
+              <select id="pyqStatusFilter" aria-label="Filter PYQ verification status">
+                <option value="">All Statuses</option>
+                <option value="verified">Verified Only</option>
+                <option value="pending_review">Pending Review</option>
+                <option value="flagged_uncertain">Flagged for Review</option>
+                <option value="rejected">Rejected</option>
+              </select>
             </div>
           </div>
           <div id="pyqQuestionList" class="concept-list"></div>
         </div>
       </section>
 
-      <!-- TAB 4: SAVED ARCHIVE -->
+      <!-- TAB 4: ACADEMIC RESEARCH REPORT & QA DELIVERABLES -->
+      <section id="tab-research" class="tab-panel">
+        <div class="card no-print">
+          <div class="card-head">
+            <div>
+              <h2>Academic Research Report (17 Sections) &amp; QA Deliverables</h2>
+              <p class="muted">Sudhir Tutorials Research Documentation — computed strictly from verified PYQ records &amp; deterministic QA results (never fabricated)</p>
+            </div>
+            <div style="display:flex; flex-wrap:wrap; gap:0.5rem;">
+              <button id="refreshResearchBtn" class="btn btn-primary" type="button">Refresh Research &amp; QA Report</button>
+              <button id="printResearchReportBtn" class="btn btn-secondary" type="button">Download Research Report (PDF)</button>
+              <button id="exportResearchMdBtn" class="btn btn-accent" type="button">Export Report (.MD)</button>
+              <button id="exportResearchJsonBtn" class="btn btn-ghost" type="button">Export QA &amp; Report (.JSON)</button>
+            </div>
+          </div>
+        </div>
+        <div id="researchReportBody" class="card"></div>
+      </section>
+
+      <!-- TAB 5: SAVED ARCHIVE -->
       <section id="tab-history" class="tab-panel no-print">
         <div class="card">
           <div class="card-head">
@@ -664,9 +713,9 @@
     </div>
   </div>
 
-  <script src="./demo_data.js?v=20261216v7"></script>
-  <script src="./gemini_client.js?v=20261216v7"></script>
-  <script src="./app.js?v=20261216v7"></script>
+  <script src="./demo_data.js?v=20261216v9"></script>
+  <script src="./gemini_client.js?v=20261216v9"></script>
+  <script src="./app.js?v=20261216v9"></script>
 </body>
 
 </html>

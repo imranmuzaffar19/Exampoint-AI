@@ -27,6 +27,7 @@ import urllib.request
 import docx_exporter
 import exam_configs
 import pyq_engine
+import research_report
 import verifiers
 
 PYQ_BANK = pyq_engine.PyqBank()
@@ -580,8 +581,8 @@ Return ONLY a single valid JSON object with this exact structure:
   "predictedFocusNextExam": [
     {{
       "topic": "Topic name",
-      "confidencePercent": 92,
-      "reason": "Why it is strongly expected based on cyclical gap and recent trend"
+      "priorityTier": "High Priority Topic | Core Recurring Unit",
+      "reason": "Historical trend & syllabus basis (NEVER claim guaranteed appearance percentages like '95% chance')"
     }}
   ]
 }}
@@ -590,8 +591,8 @@ Rules:
 - Provide 8 to 12 realistic, well-ordered entries in `chapterWeightage` (sorted descending by `weightagePercent`, summing reasonably to ~80-100% of the paper).
 - Provide an entry for EVERY year from {start_year} to {end_year} in `yearByYearTrend` (difficultyScore on a 1.0 to 10.0 scale).
 - Provide 4 to 6 entries in `questionTypeBreakdown` summing to 100.
-- Provide 6 to 8 entries in `mostRepeatedConcepts`.
-- Provide 5 to 6 entries in `predictedFocusNextExam`.
+- Provide 6 to 8 entries in `mostRepeatedConcepts` in strict English-only notation.
+- Provide 5 to 6 entries in `predictedFocusNextExam` without inventing fake guarantee percentages.
 - Ensure all strings are valid JSON (escape quotes and use plain text or simple Unicode symbols like Δ, ∫, →, ± instead of unescaped LaTeX backslashes).
 """
     return system_instruction, prompt
@@ -600,112 +601,35 @@ Rules:
 PAPER_SET_BLUEPRINTS = [
     {
         "setLabel": "Paper 1 (Set A)",
-        "focusTitle": "High-Yield Core Mock",
-        "directive": "Prioritize the top 5 highest-weightage chapters from the 10-year analysis with balanced official difficulty.",
+        "focusTitle": "HIGH MOCK",
+        "modeKey": "HIGH MOCK",
+        "directive": "Simulate a realistic full-length official examination: strictly follow board/exam blueprint marks, section counts, balanced 20% Easy / 60% Medium / 20% Hard spread, full unit coverage, internal OR choices, and zero trivial duplication.",
     },
     {
         "setLabel": "Paper 2 (Set B)",
-        "focusTitle": "Most Repeated PYQ Archetypes",
-        "directive": "Model questions after concepts asked in 7+ out of the last 10 years, using fresh numerical values and scenarios.",
+        "focusTitle": "MOST REPEATED QUESTIONS",
+        "modeKey": "MOST REPEATED QUESTIONS",
+        "directive": "Prioritize verified historical recurring questions, modified wording variants, recurring archetypes, and repeatedly tested concepts from authentic past papers. Tag only genuinely verified PYQs with their real year/set/paper reference; mark freshly synthesized syllabus items honestly as Newly AI-generated question.",
     },
     {
         "setLabel": "Paper 3 (Set C)",
-        "focusTitle": "Conceptual & Competency Focus",
-        "directive": "Emphasize Assertion-Reason, Statement-I/II, graph interpretation, and real-world/case-study reasoning.",
+        "focusTitle": "COMPETENCY-BASED",
+        "modeKey": "COMPETENCY-BASED",
+        "directive": "Prioritize conceptual understanding, real-world application scenarios, analytical reasoning, graph/data interpretation, Assertion-Reason logic rigor, and competency-oriented case studies within official exam limits.",
     },
     {
         "setLabel": "Paper 4 (Set D)",
-        "focusTitle": "Numerical & Multi-Step Application",
-        "directive": "Emphasize multi-step calculations, formula combinations, and unit/sign-convention precision.",
+        "focusTitle": "NUMERICAL AND MULTI-STEP",
+        "modeKey": "NUMERICAL AND MULTI-STEP",
+        "directive": "Emphasize multi-step quantitative problem solving, algebraic/calculus calculations, physical formula combinations, SI unit conversions, vector/sign precision, and clean backward-designed exact numerical results.",
     },
     {
         "setLabel": "Paper 5 (Set E)",
-        "focusTitle": "Rank-Booster Challenge Mock",
-        "directive": "Include higher-discrimination twist questions, boundary cases, and predicted next-exam sleeper topics.",
+        "focusTitle": "RANK BOOSTER CHALLENGE",
+        "modeKey": "RANK BOOSTER CHALLENGE",
+        "directive": "Elevate cognitive demand to higher-order multi-concept synthesis, non-trivial boundary cases, challenging derivations, and subtle conceptual MCQ distractors strictly appropriate to the selected exam—always 100% solvable and unambiguous.",
     },
 ]
-
-
-OFFICIAL_CBSE_WEIGHTAGES = {
-    ("12th cbse", "physics"): [
-        {"unit": "Unit I & II: Electrostatics + Current Electricity", "chapters": ["Electric Charges and Fields", "Electrostatic Potential and Capacitance", "Current Electricity"], "marks": 16, "allocation": "3×1M + 1×2M + 2×3M + 1×5M"},
-        {"unit": "Unit III & IV: Magnetic Effects of Current & Magnetism + EMI & AC", "chapters": ["Moving Charges and Magnetism", "Magnetism and Matter", "Electromagnetic Induction", "Alternating Current"], "marks": 17, "allocation": "4×1M + 1×2M + 2×3M + 1×5M"},
-        {"unit": "Unit V & VI: Electromagnetic Waves + Optics", "chapters": ["Electromagnetic Waves", "Ray Optics and Optical Instruments", "Wave Optics"], "marks": 18, "allocation": "4×1M + 1×2M + 1×3M + 1×4M + 1×5M"},
-        {"unit": "Unit VII & VIII: Dual Nature of Radiation & Matter + Atoms & Nuclei", "chapters": ["Dual Nature of Radiation and Matter", "Atoms", "Nuclei"], "marks": 12, "allocation": "3×1M + 1×2M + 1×3M + 1×4M"},
-        {"unit": "Unit IX: Electronic Devices", "chapters": ["Semiconductor Electronics: Materials, Devices and Simple Circuits"], "marks": 7, "allocation": "2×1M + 1×2M + 1×3M"},
-    ],
-    ("12th cbse", "chemistry"): [
-        {"unit": "Solutions", "chapters": ["Solutions"], "marks": 7, "allocation": "2×1M + 1×2M + 1×3M"},
-        {"unit": "Electrochemistry", "chapters": ["Electrochemistry"], "marks": 9, "allocation": "1×1M + 1×3M + 1×5M"},
-        {"unit": "Chemical Kinetics", "chapters": ["Chemical Kinetics"], "marks": 7, "allocation": "2×1M + 1×5M"},
-        {"unit": "d- and f-Block Elements", "chapters": ["d- and f-Block Elements"], "marks": 7, "allocation": "2×1M + 1×2M + 1×3M"},
-        {"unit": "Coordination Compounds", "chapters": ["Coordination Compounds"], "marks": 7, "allocation": "1×1M + 1×2M + 1×4M"},
-        {"unit": "Haloalkanes and Haloarenes", "chapters": ["Haloalkanes and Haloarenes"], "marks": 6, "allocation": "1×1M + 1×2M + 1×3M"},
-        {"unit": "Alcohols, Phenols and Ethers", "chapters": ["Alcohols, Phenols and Ethers"], "marks": 6, "allocation": "3×1M + 1×3M"},
-        {"unit": "Aldehydes, Ketones and Carboxylic Acids", "chapters": ["Aldehydes, Ketones and Carboxylic Acids"], "marks": 8, "allocation": "1×3M + 1×5M"},
-        {"unit": "Amines", "chapters": ["Amines"], "marks": 6, "allocation": "1×1M + 1×2M + 1×3M"},
-        {"unit": "Biomolecules", "chapters": ["Biomolecules"], "marks": 7, "allocation": "3×1M + 1×4M"},
-    ],
-    ("12th cbse", "mathematics"): [
-        {"unit": "Unit I: Relations and Functions", "chapters": ["Relations and Functions", "Inverse Trigonometric Functions"], "marks": 8, "allocation": "3×1M + 1×2M + 1×3M"},
-        {"unit": "Unit II: Algebra", "chapters": ["Matrices", "Determinants"], "marks": 10, "allocation": "3×1M + 1×2M + 1×5M"},
-        {"unit": "Unit III: Calculus", "chapters": ["Continuity and Differentiability", "Applications of Derivatives", "Integrals", "Applications of Integrals", "Differential Equations"], "marks": 35, "allocation": "8×1M + 2×2M + 3×3M + 2×5M + 1×4M"},
-        {"unit": "Unit IV: Vectors and Three-Dimensional Geometry", "chapters": ["Vectors", "Three-Dimensional Geometry"], "marks": 14, "allocation": "3×1M + 1×2M + 1×5M + 1×4M"},
-        {"unit": "Unit V: Linear Programming", "chapters": ["Linear Programming"], "marks": 5, "allocation": "2×1M + 1×3M"},
-        {"unit": "Unit VI: Probability", "chapters": ["Probability"], "marks": 8, "allocation": "1×1M + 1×3M + 1×4M"},
-    ],
-    ("12th cbse", "biology"): [
-        {"unit": "Unit VI: Reproduction", "chapters": ["Sexual Reproduction in Flowering Plants", "Human Reproduction", "Reproductive Health"], "marks": 16, "allocation": "4×1M + 1×2M + 2×3M + 1×4M"},
-        {"unit": "Unit VII: Genetics and Evolution", "chapters": ["Principles of Inheritance and Variation", "Molecular Basis of Inheritance", "Evolution"], "marks": 20, "allocation": "3×1M + 1×2M + 2×3M + 1×4M + 1×5M"},
-        {"unit": "Unit VIII: Biology and Human Welfare", "chapters": ["Human Health and Diseases", "Microbes in Human Welfare"], "marks": 12, "allocation": "3×1M + 2×2M + 1×5M"},
-        {"unit": "Unit IX: Biotechnology and its Applications", "chapters": ["Biotechnology - Principles and Processes", "Biotechnology and its Applications"], "marks": 12, "allocation": "2×1M + 1×2M + 1×3M + 1×5M"},
-        {"unit": "Unit X: Ecology and Environment", "chapters": ["Organisms and Populations", "Ecosystem", "Biodiversity and Conservation"], "marks": 10, "allocation": "4×1M + 2×3M"},
-    ],
-    ("12th cbse", "computer science"): [
-        {"unit": "Unit 1: Computational Thinking and Programming - 2 (Python)", "chapters": ["Functions, File Handling, Stack (Data Structures)"], "marks": 40},
-        {"unit": "Unit 2: Computer Networks", "chapters": ["Computer Networks"], "marks": 10},
-        {"unit": "Unit 3: Database Management", "chapters": ["SQL & Python-MySQL Connectivity"], "marks": 20},
-    ],
-    ("12th cbse", "accountancy"): [
-        {"unit": "Part A Unit 1: Accounting for Partnership Firms", "chapters": ["Partnership Fundamentals, Goodwill, Admission, Retirement, Death, Dissolution"], "marks": 36},
-        {"unit": "Part A Unit 2: Accounting for Companies", "chapters": ["Share Capital, Debentures"], "marks": 24},
-        {"unit": "Part B Unit 3: Analysis of Financial Statements", "chapters": ["Financial Statements & Ratio Analysis"], "marks": 12},
-        {"unit": "Part B Unit 4: Cash Flow Statement", "chapters": ["Cash Flow Statement"], "marks": 8},
-    ],
-    ("12th cbse", "economics"): [
-        {"unit": "Part A: National Income and Related Aggregates", "chapters": ["National Income"], "marks": 10},
-        {"unit": "Part A: Money and Banking", "chapters": ["Money and Banking"], "marks": 6},
-        {"unit": "Part A: Determination of Income and Employment", "chapters": ["Aggregate Demand & Multiplier"], "marks": 12},
-        {"unit": "Part A: Government Budget and the Economy", "chapters": ["Government Budget"], "marks": 6},
-        {"unit": "Part A: Balance of Payments", "chapters": ["Balance of Payments & Foreign Exchange"], "marks": 6},
-        {"unit": "Part B: Development Experience (1947-90) & Reforms since 1991", "chapters": ["Indian Economy 1947-1991 & LPG Reforms"], "marks": 12},
-        {"unit": "Part B: Current Challenges Facing Indian Economy", "chapters": ["Human Capital, Rural Dev, Employment, Sustainable Dev"], "marks": 20},
-        {"unit": "Part B: Development Experience - Comparison with Neighbours", "chapters": ["India, China, Pakistan Comparison"], "marks": 8},
-    ],
-    ("12th cbse", "business studies"): [
-        {"unit": "Part A: Nature, Principles & Business Environment", "chapters": ["Management, Principles, Business Environment"], "marks": 16},
-        {"unit": "Part A: Planning & Organising", "chapters": ["Planning", "Organising"], "marks": 14},
-        {"unit": "Part A: Staffing, Directing & Controlling", "chapters": ["Staffing", "Directing", "Controlling"], "marks": 20},
-        {"unit": "Part B: Financial Management & Financial Markets", "chapters": ["Financial Management", "Financial Markets"], "marks": 15},
-        {"unit": "Part B: Marketing Management & Consumer Protection", "chapters": ["Marketing Management", "Consumer Protection"], "marks": 15},
-    ],
-    ("10th cbse", "science"): [
-        {"unit": "Unit I: Chemical Substances - Nature and Behaviour", "chapters": ["Chemical Reactions, Acids/Bases, Metals/Non-metals, Carbon Compounds"], "marks": 25},
-        {"unit": "Unit II: World of Living", "chapters": ["Life Processes, Control & Coordination, Reproduction, Heredity"], "marks": 25},
-        {"unit": "Unit III: Effects of Current", "chapters": ["Electricity", "Magnetic Effects of Electric Current"], "marks": 13},
-        {"unit": "Unit IV: Natural Phenomena", "chapters": ["Light - Reflection and Refraction", "Human Eye and Colourful World"], "marks": 12},
-        {"unit": "Unit V: Natural Resources", "chapters": ["Our Environment"], "marks": 5},
-    ],
-    ("10th cbse", "mathematics"): [
-        {"unit": "Unit I: Number Systems", "chapters": ["Real Numbers"], "marks": 6},
-        {"unit": "Unit II: Algebra", "chapters": ["Polynomials, Linear Equations, Quadratic Equations, Arithmetic Progressions"], "marks": 20},
-        {"unit": "Unit III: Coordinate Geometry", "chapters": ["Coordinate Geometry"], "marks": 6},
-        {"unit": "Unit IV: Geometry", "chapters": ["Triangles", "Circles"], "marks": 15},
-        {"unit": "Unit V: Trigonometry", "chapters": ["Intro to Trigonometry, Identities, Heights & Distances"], "marks": 12},
-        {"unit": "Unit VI: Mensuration", "chapters": ["Areas Related to Circles, Surface Areas and Volumes"], "marks": 10},
-        {"unit": "Unit VII: Statistics and Probability", "chapters": ["Statistics", "Probability"], "marks": 11},
-    ],
-}
 
 
 def resolve_official_cbse_weightage(exam: str, subject: str) -> list[dict]:
@@ -803,20 +727,29 @@ def build_paper_prompt(
     weightage_block = format_weightage_constraints(cbse_weightage, subject)
     deleted_topics_block = format_deleted_topics_constraint(exam, subject, appearing_year)
     deleted_patterns = exam_configs.resolve_deleted_topics(exam, subject, appearing_year)["patterns"]
-    verified_pyq_candidates = PYQ_BANK.select_diverse_candidates(
+    blueprint = PAPER_SET_BLUEPRINTS[set_index % len(PAPER_SET_BLUEPRINTS)]
+    set_label = blueprint["setLabel"]
+    set_letter = chr(65 + (set_index % 26))
+    qp_code = f"{'55' if 'physics' in subject.lower() else '56' if 'chem' in subject.lower() else '65'}/1/{set_letter}"
+    focus_title = blueprint["focusTitle"]
+    mode_key = blueprint.get("modeKey") or focus_title
+
+    cand_info = PYQ_BANK.select_research_candidates(
+        mode=mode_key,
         exam_name=exam,
         subject=subject,
         deleted_patterns=deleted_patterns,
-        limit=12,
+        limit=18,
     )
+    verified_pyq_candidates = cand_info["candidates"]
     pyq_bank_block = (
-        "- VERIFIED HISTORICAL QUESTION BANK EVIDENCE (prioritize adapting/incorporating these verified archetypes with full traceability, preserving diversity):\n  * "
+        f"- VERIFIED HISTORICAL QUESTION BANK EVIDENCE FOR MODE '{mode_key}' (prioritize incorporating/adapting these verified English-only PYQs with real traceability; {cand_info['omittedDeletedCount']} deleted-topic PYQ(s) auto-excluded):\n  * "
         + "\n  * ".join(
-            f"[{q.get('examYear') or 'Year N/A'} | {q.get('chapter') or 'Gen'} | {q.get('marks')}M] {str(q.get('questionText') or '')[:160]}"
+            f"[ID#{q.get('id')} | Years: {q.get('historicalYears') or [q.get('examYear') or 'N/A']} | Set: {q.get('paperSetCode') or 'N/A'} | Q#: {q.get('originalQNo') or '?'} | Appearances: {q.get('historicalAppearances', 1)} | {q.get('chapter') or 'Gen'} | {q.get('marks')}M] {str(q.get('questionText') or '')[:170]}"
             for q in verified_pyq_candidates
         )
         if verified_pyq_candidates
-        else "- VERIFIED PYQ BANK STATUS: No local uploaded past-paper PDFs matched this exam/subject. NEVER invent fake past-paper years, set codes, or percentages — tag `pyqReference` as 'AI Practice (Synthesized from Blueprint)' and `probabilityTag` as 'Blueprint High-Yield'."
+        else "- VERIFIED PYQ BANK STATUS: No local uploaded past-paper PDFs matched this exam/subject yet. NEVER invent fake past-paper years, set codes, or percentages — tag `pyqReference` as 'Synthesized from Official Blueprint' and `probabilityTag` as 'Newly AI-generated question'."
     )
     raw_q_count = payload.get("questionCount")
     if raw_q_count in (None, "", "board-standard"):
@@ -837,12 +770,6 @@ def build_paper_prompt(
             if max_mcqs == 0
             else f"AT MOST {max_mcqs} MCQs (with 4 choices in \"options\") AND at least {question_count - max_mcqs} SUBJECTIVE questions (with \"options\": [])."
         )
-
-    blueprint = PAPER_SET_BLUEPRINTS[set_index % len(PAPER_SET_BLUEPRINTS)]
-    set_label = blueprint["setLabel"]
-    set_letter = chr(65 + (set_index % 26))
-    qp_code = f"{'55' if 'physics' in subject.lower() else '56' if 'chem' in subject.lower() else '65'}/1/{set_letter}"
-    focus_title = blueprint["focusTitle"]
 
     high_yield_chapters = []
     if isinstance(analysis_context, dict):
@@ -969,7 +896,7 @@ STRICT RULES (DO NOT VIOLATE):
 6. SOLVABILITY & ARITHMETIC ACCURACY (CRITICAL): Design numbers backward from clean exact results so every calculation works cleanly. Always specify `"scalar projection"` or `"vector projection"` explicitly (never unqualified `"projection"`). Every required constant, value, condition, and replacement rule ("with replacement" or "without replacement") MUST appear in `questionText`. NEVER reference unseen diagrams. For every MCQ, `correctAnswer` MUST match ONE of the 4 strictly unique `options` verbatim.
 7. ONLY include topics present in the {appearing_year} syllabus; NEVER ask deleted/excluded topics (including ALL topics listed in Strictly Forbidden Deleted Topics above).
 8. Write clean textbook steps in `stepByStepSolution` (2-4 lines with mark-breakup like [1] + [1]) — NEVER write self-talk/notes to yourself. Never label an independently generated key as "Official CBSE Marking Scheme". For multi-part / Case Study questions with `(i)`, `(ii)`, etc., `correctAnswer` MUST state EVERY sub-part's answer `(i) ...; (ii) ...`.
-9. Write math in plain readable Unicode (`×`, `÷`, `√`, `π`, `Δ`, `θ`, `Ω`, `→`, `≤`, `≥`, `±`, `²`, `³`, `⁻¹`) — do NOT use raw `$...$` or LaTeX backslash commands.
+9. Write ALL text strictly in ENGLISH ONLY (NEVER output Hindi/Devanagari characters). Write math in plain readable Unicode (`×`, `÷`, `√`, `π`, `Δ`, `θ`, `Ω`, `→`, `≤`, `≥`, `±`, `²`, `³`, `⁻¹`) — do NOT use raw `$...$` or LaTeX backslash commands.
 10. CHAPTER MARKS ALLOCATION: Distribute compulsory question marks strictly according to the Official CBSE Unit/Chapter Marks Weightage table above (and total marks across all compulsory questions = {board_bp["maxMarks"]}).
 """
     return system_instruction, prompt
@@ -1468,10 +1395,11 @@ def audit_and_repair_paper(api_key: str, model: str, paper: dict, appearing_year
         except Exception:
             break
 
+    paper["practiceDisclaimer"] = "PRACTICE SAMPLE PAPER (AI-GENERATED RESEARCH MATERIAL — NOT AN OFFICIAL EXAMINATION PAPER)"
     paper["answerKeyTitle"] = (
         f"OFFICIAL MARKING SCHEME & SOLUTIONS ({paper.get('qpCode') or paper.get('setLabel') or 'SET-A'})"
         if paper.get("sourceOrigin") == "official_board_sqp"
-        else f"SUGGESTED ANSWER KEY & DETAILED SOLUTIONS ({paper.get('qpCode') or paper.get('setLabel') or 'SET-A'})"
+        else f"SUGGESTED ANSWER KEY AND DETAILED SOLUTIONS ({paper.get('qpCode') or paper.get('setLabel') or 'SET-A'})"
     )
     paper["qualityReport"] = qa_report
     paper["auditMeta"] = {
@@ -1921,9 +1849,27 @@ class ExampointHandler(BaseHTTPRequestHandler):
             exam_name = (qs.get("exam") or [""])[0].strip()
             subject = (qs.get("subject") or [""])[0].strip()
             chapter = (qs.get("chapter") or [""])[0].strip()
-            questions = PYQ_BANK.list_questions(exam_name=exam_name, subject=subject, chapter=chapter, limit=250)
+            vstatus = (qs.get("status") or [""])[0].strip()
+            questions = PYQ_BANK.list_questions(
+                exam_name=exam_name, subject=subject, chapter=chapter, verification_status=vstatus, limit=500
+            )
             evidence = PYQ_BANK.analyze_evidence(exam_name=exam_name, subject=subject)
             self._send_json(200, {"questions": questions, "evidence": evidence})
+            return
+
+        if path == "/api/pyq/export":
+            qs = urllib.parse.parse_qs(parsed.query or "")
+            exam_name = (qs.get("exam") or [""])[0].strip()
+            subject = (qs.get("subject") or [""])[0].strip()
+            questions = PYQ_BANK.list_questions(exam_name=exam_name, subject=subject, limit=2000)
+            evidence = PYQ_BANK.analyze_evidence(exam_name=exam_name, subject=subject)
+            body = json.dumps({"exam": exam_name, "subject": subject, "evidence": evidence, "questions": questions}, ensure_ascii=False, indent=2).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Disposition", 'attachment; filename="verified_pyq_bank.json"')
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
             return
 
         if path == "/api/progress":
@@ -1947,7 +1893,11 @@ class ExampointHandler(BaseHTTPRequestHandler):
             "/api/generate-papers",
             "/api/verify-papers",
             "/api/export-docx",
+            "/api/pyq/preview-extract",
+            "/api/pyq/commit-batch",
+            "/api/pyq/verify-record",
             "/api/pyq/ingest",
+            "/api/research-report",
             "/api/paper/validate",
             "/api/paper/regenerate-question",
             "/api/paper/regenerate-section",
@@ -1958,9 +1908,82 @@ class ExampointHandler(BaseHTTPRequestHandler):
             return
 
         try:
-            payload = self._read_json_body(max_bytes=20_000_000 if path == "/api/pyq/ingest" else 4_000_000)
+            large_post = path in ("/api/pyq/ingest", "/api/pyq/preview-extract", "/api/pyq/commit-batch")
+            payload = self._read_json_body(max_bytes=20_000_000 if large_post else 6_000_000)
         except ValueError as exc:
             self._send_json(400, {"error": str(exc)})
+            return
+
+        if path == "/api/research-report":
+            exam_name = str(payload.get("exam") or "12th CBSE").strip()
+            subject = str(payload.get("subject") or "Mathematics").strip()
+            appearing_year = str(payload.get("appearingYear") or "2026-27 (Appearing 2027)").strip()
+            years_window = int(payload.get("years") or 15)
+            papers = payload.get("papers") if isinstance(payload.get("papers"), list) else []
+            analysis_ctx = payload.get("analysisContext") if isinstance(payload.get("analysisContext"), dict) else None
+            rep = research_report.generate_academic_research_report(
+                exam_name=exam_name,
+                subject=subject,
+                appearing_year=appearing_year,
+                years_window=years_window,
+                pyq_bank=PYQ_BANK,
+                papers=papers,
+                analysis_context=analysis_ctx,
+            )
+            rep_md = research_report.render_research_report_markdown(rep)
+            self._send_json(200, {"report": rep, "markdown": rep_md})
+            return
+
+        if path == "/api/pyq/verify-record":
+            qid = int(payload.get("questionId") or 0)
+            if qid <= 0:
+                self._send_json(400, {"error": "Valid questionId required."})
+                return
+            updated = PYQ_BANK.update_question_review(
+                qid,
+                verification_status=payload.get("verificationStatus"),
+                question_text=payload.get("questionText"),
+                verified_answer=payload.get("verifiedAnswer"),
+                solution_text=payload.get("solutionText"),
+                chapter=payload.get("chapter"),
+                topic=payload.get("topic"),
+                marks=payload.get("marks"),
+                exam_year=payload.get("examYear"),
+                paper_set_code=payload.get("paperSetCode"),
+                original_q_no=payload.get("originalQNo"),
+                review_reason=payload.get("reviewReason"),
+            )
+            if not updated:
+                self._send_json(404, {"error": f"PYQ record #{qid} not found."})
+                return
+            evidence = PYQ_BANK.analyze_evidence(exam_name=updated["examName"], subject=updated["subject"])
+            self._send_json(200, {"question": updated, "evidence": evidence})
+            return
+
+        if path == "/api/pyq/commit-batch":
+            questions = payload.get("questions") or []
+            if not isinstance(questions, list) or not questions:
+                self._send_json(400, {"error": "No approved questions provided to commit."})
+                return
+            exam_name = str(payload.get("examName") or "12th CBSE").strip()
+            subject = str(payload.get("subject") or "Mathematics").strip()
+            commit_res = PYQ_BANK.commit_reviewed_questions(
+                questions=questions,
+                filename=str(payload.get("filename") or "Approved_PYQ_Batch").strip(),
+                board=str(payload.get("board") or exam_name).strip(),
+                exam_name=exam_name,
+                level_class=str(payload.get("levelClass") or "").strip(),
+                subject=subject,
+                exam_year=payload.get("examYear"),
+                academic_session=str(payload.get("academicSession") or "").strip(),
+                paper_set_code=str(payload.get("paperSetCode") or "").strip(),
+                total_pages=int(payload.get("totalPages") or 1),
+                ocr_used=bool(payload.get("ocrUsed")),
+                approve_clean=bool(payload.get("approveClean", True)),
+            )
+            evidence = PYQ_BANK.analyze_evidence(exam_name=exam_name, subject=subject)
+            stored_qs = PYQ_BANK.list_questions(exam_name=exam_name, subject=subject, limit=500)
+            self._send_json(200, {"commit": commit_res, "evidence": evidence, "questions": stored_qs})
             return
 
         if path == "/api/paper/validate":
@@ -2010,7 +2033,7 @@ class ExampointHandler(BaseHTTPRequestHandler):
             return
 
         api_key = get_api_key(payload)
-        if not api_key:
+        if not api_key and path != "/api/pyq/preview-extract":
             self._send_json(
                 401,
                 {
@@ -2089,12 +2112,13 @@ class ExampointHandler(BaseHTTPRequestHandler):
                         "papers": verified,
                     },
                 )
-            elif path == "/api/pyq/ingest":
+            elif path in ("/api/pyq/ingest", "/api/pyq/preview-extract"):
                 filename = str(payload.get("filename") or "Uploaded_PYQ").strip()
                 board = str(payload.get("board") or payload.get("examName") or "CBSE").strip()
                 exam_name = str(payload.get("examName") or "12th CBSE").strip()
                 level_class = str(payload.get("levelClass") or "").strip()
                 subject = str(payload.get("subject") or "Mathematics").strip()
+                academic_session = str(payload.get("academicSession") or "").strip()
                 exam_year = payload.get("examYear")
                 try:
                     exam_year = int(exam_year) if exam_year not in (None, "", 0) else None
@@ -2109,53 +2133,102 @@ class ExampointHandler(BaseHTTPRequestHandler):
                     raw_bytes, parsed_mime = pyq_engine.decode_base64_payload(raw_b64)
                     mime_type = mime_type or parsed_mime
 
+                raw_pages = payload.get("pageNumbers")
+                page_numbers = None
+                if isinstance(raw_pages, list) and raw_pages:
+                    page_numbers = [int(p) for p in raw_pages if str(p).isdigit()]
+                elif isinstance(raw_pages, str) and raw_pages.strip():
+                    page_numbers = []
+                    for tok in raw_pages.split(","):
+                        tok = tok.strip()
+                        if "-" in tok:
+                            a, b = tok.split("-", 1)
+                            if a.strip().isdigit() and b.strip().isdigit():
+                                page_numbers.extend(range(int(a), int(b) + 1))
+                        elif tok.isdigit():
+                            page_numbers.append(int(tok))
+                    page_numbers = sorted(set(page_numbers)) or None
+
+                bilingual_sys = (
+                    "You are an academic document archivist processing BILINGUAL Hindi+English Indian board examination papers. "
+                    "STRICT ENGLISH-ONLY MANDATE: Detect Hindi and English versions of each question regardless of side-by-side column, top/bottom, or interleaved page layout. "
+                    "Extract and retain ONLY the verbatim ORIGINAL ENGLISH version exactly as printed. "
+                    "COMPLETELY EXCLUDE ALL Hindi/Devanagari text. NEVER translate, paraphrase, rewrite, or guess an English version from Hindi! "
+                    "If the English version is missing, unreadable, cropped, or garbled, set `englishMissingOrUnreadable: true`, leave `questionText` empty/explanatory tag, and describe the reason in `flagReason`. "
+                    "Preserve exact original question numbers (`originalQNo`), subparts (i)/(ii)/(a)/(b), marks, 4 MCQ options, equations, symbols, scientific notation, tables, and diagram/graph labels. Respond ONLY with valid JSON."
+                )
+
                 def _extract_txt(chunk_text: str, page_ref: str) -> list[dict]:
-                    sys_i = "Extract authentic historical examination questions verbatim from raw document text. Never invent missing years or answers. Respond ONLY with JSON."
-                    pr = f"""Extract all examination questions from this document excerpt ({exam_name} {subject}, ref={page_ref}).
+                    pr = f"""Extract ONLY the verbatim ORIGINAL ENGLISH examination questions from this bilingual Hindi+English page excerpt ({exam_name} {subject}, ref={page_ref}).
 Return JSON:
 {{
   "questions": [
     {{
-      "questionText": "verbatim question text (preserve math, conditions & sub-parts)",
-      "chapter": "best matching chapter name",
+      "originalQNo": "e.g. Q1 or Q21(a)",
+      "questionText": "verbatim ENGLISH wording only (NO Hindi characters; preserve subparts, tables, equations, diagram labels/descriptions)",
+      "chapter": "best matching prescribed chapter name",
       "topic": "specific concept/topic",
       "subtopic": "",
       "marks": 1,
       "questionType": "MCQ | Assertion-Reason | Very Short Answer | Short Answer | Case Study | Long Answer",
-      "options": [],
-      "verifiedAnswer": "only if answer key present in excerpt, else ''",
+      "options": ["(A) ...", "(B) ...", "(C) ...", "(D) ..."],
+      "verifiedAnswer": "only if answer key is printed in excerpt, else ''",
+      "extractionConfidence": 0.95,
+      "hasDiagramOrTable": false,
+      "englishMissingOrUnreadable": false,
+      "flagReason": "",
+      "hindiCounterpartsExcluded": 1,
       "pageRef": "{page_ref}"
     }}
   ]
 }}
-Text:\n{chunk_text[:18000]}"""
-                    parsed_res, _ = call_gemini_with_search(api_key=api_key, model=model, prompt=pr, system_instruction=sys_i, temperature=0.0, timeout=90, use_search=False)
+Document Page Text:\n{chunk_text[:18000]}"""
+                    parsed_res, _ = call_gemini_with_search(api_key=api_key, model=model, prompt=pr, system_instruction=bilingual_sys, temperature=0.0, timeout=90, use_search=False)
                     return [q for q in (parsed_res.get("questions") or []) if isinstance(q, dict)]
 
                 def _ocr_bytes(doc_bytes: bytes, mtype: str, page_ref: str) -> list[dict]:
-                    sys_i = "Perform accurate OCR + math/physics symbol transcription on this scanned examination paper. Never invent missing text or years. Respond ONLY with JSON."
-                    pr = f"""Transcribe EVERY question from this scanned {exam_name} {subject} examination document accurately into Unicode math/physics notation.
-Return JSON: {{"questions": [{{"questionText": "...", "chapter": "...", "topic": "...", "marks": 1, "questionType": "MCQ | Assertion-Reason | VSA | SA | Case Study | LA", "options": [], "verifiedAnswer": "", "pageRef": "{page_ref}"}}]}}"""
+                    pr = f"""Perform bilingual Hindi+English OCR on this scanned {exam_name} {subject} page ({page_ref}).
+Extract ONLY the ORIGINAL ENGLISH wording verbatim (exclude all Hindi text, NEVER translate Hindi into English). Flag missing/unreadable English via `englishMissingOrUnreadable: true` + lower `extractionConfidence`.
+Return JSON: {{"questions": [{{"originalQNo": "Q1", "questionText": "...", "chapter": "...", "topic": "...", "marks": 1, "questionType": "MCQ | Assertion-Reason | VSA | SA | Case Study | LA", "options": [], "verifiedAnswer": "", "extractionConfidence": 0.9, "hasDiagramOrTable": false, "englishMissingOrUnreadable": false, "flagReason": "", "hindiCounterpartsExcluded": 1, "pageRef": "{page_ref}"}}]}}"""
                     extra = [{"inlineData": {"mimeType": mtype, "data": base64.b64encode(doc_bytes).decode("ascii")}}]
-                    parsed_res, _ = call_gemini_with_search(api_key=api_key, model=model, prompt=pr, system_instruction=sys_i, temperature=0.0, timeout=120, use_search=False, extra_parts=extra)
+                    parsed_res, _ = call_gemini_with_search(api_key=api_key, model=model, prompt=pr, system_instruction=bilingual_sys, temperature=0.0, timeout=120, use_search=False, extra_parts=extra)
                     return [q for q in (parsed_res.get("questions") or []) if isinstance(q, dict)]
 
-                res = PYQ_BANK.ingest_document(
-                    filename=filename,
-                    raw_bytes=raw_bytes,
-                    plain_text=plain_text,
-                    mime_type=mime_type,
-                    board=board,
-                    exam_name=exam_name,
-                    level_class=level_class,
-                    subject=subject,
-                    exam_year=exam_year,
-                    paper_set_code=paper_set_code,
-                    llm_extract_text_fn=_extract_txt,
-                    llm_ocr_fn=_ocr_bytes,
-                )
-                evidence = PYQ_BANK.analyze_evidence(exam_name=exam_name, subject=subject)
-                self._send_json(200, {"ingest": res, "evidence": evidence, "questions": PYQ_BANK.list_questions(exam_name=exam_name, subject=subject, limit=250)})
+                use_llm = bool(api_key) and not bool(payload.get("deterministicOnly"))
+                if path == "/api/pyq/preview-extract":
+                    preview = PYQ_BANK.preview_document_extraction(
+                        filename=filename,
+                        raw_bytes=raw_bytes,
+                        plain_text=plain_text,
+                        mime_type=mime_type,
+                        exam_name=exam_name,
+                        subject=subject,
+                        exam_year=exam_year,
+                        academic_session=academic_session,
+                        paper_set_code=paper_set_code,
+                        page_numbers=page_numbers,
+                        llm_extract_text_fn=_extract_txt if use_llm else None,
+                        llm_ocr_fn=_ocr_bytes if use_llm else None,
+                    )
+                    self._send_json(200, {"preview": preview})
+                else:
+                    res = PYQ_BANK.ingest_document(
+                        filename=filename,
+                        raw_bytes=raw_bytes,
+                        plain_text=plain_text,
+                        mime_type=mime_type,
+                        board=board,
+                        exam_name=exam_name,
+                        level_class=level_class,
+                        subject=subject,
+                        exam_year=exam_year,
+                        academic_session=academic_session,
+                        paper_set_code=paper_set_code,
+                        llm_extract_text_fn=_extract_txt,
+                        llm_ocr_fn=_ocr_bytes,
+                    )
+                    evidence = PYQ_BANK.analyze_evidence(exam_name=exam_name, subject=subject)
+                    self._send_json(200, {"ingest": res, "evidence": evidence, "questions": PYQ_BANK.list_questions(exam_name=exam_name, subject=subject, limit=500)})
             elif path == "/api/paper/regenerate-question":
                 paper = payload.get("paper")
                 q_num = int(payload.get("questionNumber") or 0)

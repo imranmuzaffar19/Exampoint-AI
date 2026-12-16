@@ -11,28 +11,28 @@
   const PAPER_SET_BLUEPRINTS = [
     {
       setLabel: "Paper 1 (Set A)",
-      focusTitle: "High-Yield Core Mock",
-      directive: "Prioritize the top 5 highest-weightage chapters from the 15-year analysis with balanced official difficulty.",
+      focusTitle: "HIGH MOCK",
+      directive: "Simulate a realistic full-length official examination: strictly follow board/exam blueprint marks, section counts, balanced 20% Easy / 60% Medium / 20% Hard spread, full unit coverage, internal OR choices, and zero trivial duplication.",
     },
     {
       setLabel: "Paper 2 (Set B)",
-      focusTitle: "Most Repeated PYQ Archetypes",
-      directive: "Model questions after concepts asked across the last 15 years, using fresh numerical values and scenarios.",
+      focusTitle: "MOST REPEATED QUESTIONS",
+      directive: "Prioritize verified historical recurring questions, modified wording variants, recurring archetypes, and repeatedly tested concepts. Cite only verified historical years/sets if backed by uploaded archives; otherwise label honestly as Newly AI-generated question.",
     },
     {
       setLabel: "Paper 3 (Set C)",
-      focusTitle: "Conceptual & Competency Focus",
-      directive: "Emphasize Assertion-Reason, Statement-I/II, graph interpretation, and real-world/case-study reasoning.",
+      focusTitle: "COMPETENCY-BASED",
+      directive: "Prioritize conceptual understanding, real-world application scenarios, analytical reasoning, graph/data interpretation, Assertion-Reason logic rigor, and competency-oriented case studies within official exam limits.",
     },
     {
       setLabel: "Paper 4 (Set D)",
-      focusTitle: "Numerical & Multi-Step Application",
-      directive: "Emphasize multi-step calculations, formula combinations, and unit/sign-convention precision.",
+      focusTitle: "NUMERICAL AND MULTI-STEP",
+      directive: "Emphasize multi-step quantitative problem solving, algebraic/calculus calculations, physical formula combinations, SI unit conversions, vector/sign precision, and clean backward-designed exact numerical results.",
     },
     {
       setLabel: "Paper 5 (Set E)",
-      focusTitle: "Rank-Booster Challenge Mock",
-      directive: "Include higher-discrimination twist questions, boundary cases, and predicted next-exam sleeper topics.",
+      focusTitle: "RANK BOOSTER CHALLENGE",
+      directive: "Elevate cognitive demand to higher-order multi-concept synthesis, non-trivial boundary cases, challenging derivations, and subtle conceptual MCQ distractors strictly appropriate to the selected exam—always 100% solvable and unambiguous.",
     },
   ];
 
@@ -309,7 +309,7 @@
     return { searchQueries: queries, webSources: sources };
   }
 
-  async function postGenerateContent({ apiKey, model, prompt, systemInstruction, temperature, useSearch, timeoutMs }) {
+  async function postGenerateContent({ apiKey, model, prompt, systemInstruction, temperature, useSearch, timeoutMs, extraParts = null }) {
     const safeModel = validateModelName(model);
     const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(safeModel)}:generateContent`;
 
@@ -321,9 +321,14 @@
       generationConfig.responseMimeType = "application/json";
     }
 
+    const userParts = [{ text: prompt }];
+    if (Array.isArray(extraParts) && extraParts.length) {
+      userParts.push(...extraParts);
+    }
+
     const body = {
       system_instruction: { parts: [{ text: systemInstruction }] },
-      contents: [{ role: "user", parts: [{ text: prompt }] }],
+      contents: [{ role: "user", parts: userParts }],
       generationConfig,
     };
     if (useSearch) {
@@ -358,7 +363,7 @@
     }
   }
 
-  async function callGeminiWithSearch({ apiKey, model, prompt, systemInstruction, temperature = 0.25, timeoutMs = 120000, useSearch = true }) {
+  async function callGeminiWithSearch({ apiKey, model, prompt, systemInstruction, temperature = 0.25, timeoutMs = 120000, useSearch = true, extraParts = null }) {
     const safeModel = validateModelName(model);
     const attempts = [];
     if (useSearch) attempts.push([safeModel, true, Math.min(timeoutMs, 30000)]);
@@ -405,6 +410,7 @@
             temperature,
             useSearch: candSearch,
             timeoutMs: candTimeout,
+            extraParts,
           });
           effectiveModel = candModel;
           if (!candSearch && useSearch && (lastError || searchCooled)) {
@@ -752,12 +758,12 @@ Return ONLY a single valid JSON object:
     { "concept": "Concept", "chapter": "Chapter", "frequencyCount": 8, "totalYearsAnalyzed": ${years}, "lastAskedYear": ${endYear}, "tip": "Exam tip" }
   ],
   "predictedFocusNextExam": [
-    { "topic": "Topic name", "confidencePercent": 92, "reason": "Reason" }
+    { "topic": "Topic name", "priorityTier": "High Priority Topic | Core Recurring Unit", "reason": "Historical trend & syllabus basis (NEVER claim guaranteed % odds)" }
   ]
 }
 
 Rules:
-- 8 to 12 entries in chapterWeightage; EVERY year from ${startYear} to ${endYear} in yearByYearTrend; 4-6 in questionTypeBreakdown; 6-8 in mostRepeatedConcepts; 5-6 in predictedFocusNextExam.`;
+- 8 to 12 entries in chapterWeightage; EVERY year from ${startYear} to ${endYear} in yearByYearTrend; 4-6 in questionTypeBreakdown; 6-8 concise English-only entries in mostRepeatedConcepts; 5-6 evidence-based entries in predictedFocusNextExam (NO fake percentages).`;
 
     const { parsed, grounding } = await callGeminiWithSearch({
       apiKey: payload.apiKey,
@@ -1172,7 +1178,7 @@ Return ONLY valid JSON:
       for (let attempt = 0; attempt < 3; attempt += 1) {
         const systemInstruction =
           "You are Exampoint AI, an official national/state board examination paper setter. Match the exact standard, section structure, marks distribution, internal OR choices, question count, and prescribed syllabus. Respond ONLY with a single valid JSON object.";
-        const prompt = `Generate an authentic, official board-standard sample question paper + separate official marking scheme grounded in authentic PYQs from the last ${years} years (${startYear}–2026):
+        const prompt = `Generate an authentic, official board-standard practice sample question paper + separate SUGGESTED ANSWER KEY AND DETAILED SOLUTIONS grounded in official syllabus & 15-year patterns (${startYear}–2026) in STRICT ENGLISH ONLY:
 - Exam: ${exam}
 - Subject: ${subject}
 - Appearing Exam Year: ${appearingYear}
@@ -1224,8 +1230,8 @@ Return ONLY a single valid JSON object:
           "chapter": "Prescribed Chapter Name",
           "unit": "Official Unit Name (from CBSE marks weightage table)",
           "difficulty": "Easy | Medium | Hard",
-          "probabilityTag": "e.g. 93% High-Yield Match",
-          "pyqReference": "e.g. Authentic PYQ 2014, 2019, 2024",
+          "probabilityTag": "Newly AI-generated question",
+          "pyqReference": "Synthesized from Official Blueprint (No Local Archive Match)",
           "questionText": "Full self-contained question text with ALL numerical values, physical constants (e.g. g = 9.8 m/s², π = 22/7), and complete geometric/circuit descriptions. NEVER refer to missing/undrawn figures.",
           "stepByStepSolution": "Work out EVERY arithmetic step explicitly from given numbers to final result BEFORE filling options/answer (2-4 concise lines).",
           "correctAnswer": "Exact final value or verbatim matching MCQ option text",
@@ -1243,7 +1249,7 @@ STRICT RULES:
 3. Include internal OR choices ("orQuestion": {"questionText": "...", "stepByStepSolution": "...", "correctAnswer": "..."} with ALL 3 non-empty fields; NEVER put (OR) inline in questionText) where standard for the board.
 4. Count of MCQ questions MUST BE <= ${maxMcqs}.
 5. SOLVABILITY & ARITHMETIC ACCURACY (CRITICAL): Design numbers backward from clean exact results. Every required constant, value, condition, and "with replacement" / "without replacement" rule MUST appear in questionText. NEVER reference unseen diagrams. Double-check every +, -, ×, ÷, power, root, back-substitution, and unit conversion. For MCQs, correctAnswer MUST match ONE option verbatim and all 4 options must be distinct.
-6. NEVER include deleted/excluded topics for ${appearingYear} (including ALL Strictly Forbidden Deleted Topics above). Write clean NCERT/CBSE textbook steps in stepByStepSolution (no AI chatter/notes). For multi-part / Case Study questions with (i), (ii), state EVERY sub-part's answer in correctAnswer "(i) ...; (ii) ..." (never "See stepByStepSolution" or "Derivation steps shown" — always write the final derived formula/result!). Write math in plain Unicode (×, ÷, √, π, ±, ², ³, ⁻¹) — no raw $...$ or LaTeX backslashes.
+6. NEVER include deleted/excluded topics for ${appearingYear} (including ALL Strictly Forbidden Deleted Topics above). Write strictly in ENGLISH ONLY (zero Hindi/Devanagari script). Write clean NCERT/CBSE textbook steps in stepByStepSolution (no AI chatter/notes). For multi-part / Case Study questions with (i), (ii), state EVERY sub-part's answer in correctAnswer "(i) ...; (ii) ..." (never "See stepByStepSolution" or "Derivation steps shown" — always write the final derived formula/result!). Write math in plain Unicode (×, ÷, √, π, ±, ², ³, ⁻¹) — no raw $...$ or LaTeX backslashes.
 7. CHAPTER MARKS ALLOCATION: Distribute compulsory question marks across units/chapters so the sum of marks per unit strictly matches the Official CBSE Unit/Chapter Marks Weightage table above (total = ${boardBp.maxMarks} marks).`;
 
         try {
@@ -1879,10 +1885,11 @@ Return ONLY valid JSON:
     }
 
     const qa = computeQualityReportBrowser(paper);
+    paper.practiceDisclaimer = "PRACTICE SAMPLE PAPER (AI-GENERATED RESEARCH MATERIAL — NOT AN OFFICIAL EXAMINATION PAPER)";
     paper.answerKeyTitle =
       paper.sourceOrigin === "official_board_sqp"
         ? `OFFICIAL MARKING SCHEME & SOLUTIONS (${paper.qpCode || paper.setLabel || "SET-A"})`
-        : `SUGGESTED ANSWER KEY & DETAILED SOLUTIONS (${paper.qpCode || paper.setLabel || "SET-A"})`;
+        : `SUGGESTED ANSWER KEY AND DETAILED SOLUTIONS (${paper.qpCode || paper.setLabel || "SET-A"})`;
     paper.qualityReport = qa;
     paper.auditMeta = {
       verified: batchesOk === batches.length && criticOk && qa.ready,
@@ -1905,7 +1912,13 @@ Return ONLY valid JSON:
     });
     const allQs = [];
     (paper?.sections || []).forEach((sec) => {
-      (sec?.questions || []).forEach((q) => allQs.push(q));
+      (sec?.questions || []).forEach((q) => {
+        allQs.push(q);
+        const fv = `${q.questionText || ""} ${q.correctAnswer || ""} ${q.stepByStepSolution || ""} ${(q.options || []).join(" ")}`;
+        if (/[\u0900-\u097F]/.test(fv)) {
+          crit.push(`Q${q.number}: Contains Devanagari Hindi characters — papers must be strictly English-only.`);
+        }
+      });
     });
     const nQs = Math.max(1, allQs.length);
     const deletedHits = crit.filter((c) => /deleted/i.test(c)).length;
@@ -2068,7 +2081,7 @@ Return ONLY valid JSON:
         const akHeading =
           paper.sourceOrigin === "official_board_sqp"
             ? `OFFICIAL MARKING SCHEME & SOLUTIONS — ${setCode}`
-            : `SUGGESTED ANSWER KEY & DETAILED SOLUTIONS — ${setCode}`;
+            : `SUGGESTED ANSWER KEY AND DETAILED SOLUTIONS — ${setCode}`;
         paras.push(
           docxP(akHeading, {
             bold: true,
@@ -2137,6 +2150,466 @@ Return ONLY valid JSON:
     };
   }
 
+  const BROWSER_PYQ_STORAGE_KEY = "exampoint_pyq_bank_v1";
+  const DEVANAGARI_RE = /[\u0900-\u097F]/;
+
+  function loadBrowserPyqBank() {
+    try {
+      const parsed = JSON.parse(localStorage.getItem(BROWSER_PYQ_STORAGE_KEY) || "{}");
+      return {
+        nextId: Number(parsed.nextId || 1),
+        questions: Array.isArray(parsed.questions) ? parsed.questions : [],
+        ingestJobs: Array.isArray(parsed.ingestJobs) ? parsed.ingestJobs : [],
+      };
+    } catch (_) {
+      return { nextId: 1, questions: [], ingestJobs: [] };
+    }
+  }
+
+  function saveBrowserPyqBank(db) {
+    localStorage.setItem(BROWSER_PYQ_STORAGE_KEY, JSON.stringify(db));
+  }
+
+  function fingerprintTextBrowser(text) {
+    return String(text || "")
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "")
+      .slice(0, 80);
+  }
+
+  function auditBilingualEnglishOnlyBrowser(rawItem) {
+    const item = { ...(rawItem || {}) };
+    const stripPureHindiLines = (txt) => {
+      const lines = String(txt || "").split(/\r?\n/);
+      let stripped = 0;
+      const kept = lines.filter((ln) => {
+        const s = ln.trim();
+        if (DEVANAGARI_RE.test(s) && !/[A-Za-z]{2,}/.test(s)) {
+          stripped += 1;
+          return false;
+        }
+        return true;
+      });
+      return { text: kept.join("\n").trim(), stripped };
+    };
+
+    const qRes = stripPureHindiLines(item.questionText || "");
+    let strippedTotal = qRes.stripped + Number(item.hindiCounterpartsExcluded || 0);
+    const cleanOpts = (item.options || []).map((o) => {
+      const r = stripPureHindiLines(o);
+      strippedTotal += r.stripped;
+      return r.text;
+    }).filter(Boolean);
+    const ansRes = stripPureHindiLines(item.verifiedAnswer || "");
+    const solRes = stripPureHindiLines(item.solutionText || "");
+
+    const reasons = [];
+    if (item.englishMissingOrUnreadable) {
+      reasons.push("Original English text flagged missing or unreadable — manual review required (never guessed/translated).");
+    }
+    const remainingHindi =
+      DEVANAGARI_RE.test(qRes.text) ||
+      cleanOpts.some((o) => DEVANAGARI_RE.test(o)) ||
+      DEVANAGARI_RE.test(ansRes.text) ||
+      DEVANAGARI_RE.test(solRes.text);
+    if (remainingHindi) {
+      reasons.push("Devanagari Hindi characters remain inline inside extracted text — requires manual cleanup.");
+    }
+    const latinCount = (qRes.text.match(/[A-Za-z]/g) || []).length;
+    if (latinCount < 8) {
+      reasons.push("Insufficient readable English text extracted (<8 Latin letters) — flagged for manual review.");
+    }
+    const conf = Math.max(0, Math.min(1, Number(item.extractionConfidence ?? 0.9)));
+    if (conf < 0.72) {
+      reasons.push(`Low extraction confidence (${conf.toFixed(2)}) — flagged for manual verification.`);
+    }
+    if (item.flagReason) reasons.push(String(item.flagReason));
+
+    const needsManualReview = reasons.length > 0;
+    const status = needsManualReview ? "flagged_uncertain" : (item.verificationStatus || "pending_review");
+    return {
+      ...item,
+      questionText: qRes.text || item.questionText || "",
+      options: cleanOpts,
+      verifiedAnswer: ansRes.text,
+      solutionText: solRes.text,
+      extractionConfidence: Number(conf.toFixed(3)),
+      hindiLinesStripped: strippedTotal,
+      containsRemainingHindi: remainingHindi,
+      needsManualReview,
+      verificationStatus: status,
+      reviewReason: [...new Set(reasons)].join(" | "),
+    };
+  }
+
+  async function previewBilingualExtractionBrowser(payload) {
+    if (!payload?.apiKey) {
+      throw new Error("Add your Google Gemini API key in API Settings to extract PDF/image/text PYQs in browser mode.");
+    }
+    const filename = String(payload.filename || "Uploaded_PYQ").trim();
+    const examName = String(payload.examName || "12th CBSE").trim();
+    const subject = String(payload.subject || "Mathematics").trim();
+    const pageFilter = String(payload.pageNumbers || "").trim();
+    const plainText = String(payload.plainText || "").trim();
+    const rawB64 = String(payload.fileBase64 || "").trim();
+    let mimeType = String(payload.mimeType || "").trim();
+    let b64Data = "";
+    if (rawB64) {
+      const m = rawB64.match(/^data:([^;]+);base64,(.*)$/s);
+      if (m) {
+        mimeType = mimeType || m[1];
+        b64Data = m[2];
+      } else {
+        b64Data = rawB64;
+      }
+    }
+    if (!plainText && !b64Data) {
+      throw new Error("Please select a PDF/image file or paste text first.");
+    }
+
+    const sysInst =
+      "You are an academic document archivist processing BILINGUAL Hindi+English Indian board examination papers. " +
+      "STRICT ENGLISH-ONLY MANDATE: Detect Hindi and English versions regardless of page layout. Retain ONLY the verbatim ORIGINAL ENGLISH wording exactly as printed. " +
+      "COMPLETELY EXCLUDE ALL Hindi/Devanagari text. NEVER translate, paraphrase, rewrite, or guess an English version from Hindi! " +
+      "If English text is missing or unreadable, set englishMissingOrUnreadable: true and explain in flagReason. Respond ONLY with valid JSON.";
+
+    const pageNote = pageFilter ? `Focus specifically on representative page(s): ${pageFilter}.` : "Extract all visible questions page-by-page.";
+    const prompt = `Perform Bilingual Hindi+English -> ENGLISH-ONLY extraction for ${examName} ${subject} (${filename}).
+${pageNote}
+Return ONLY valid JSON:
+{
+  "totalPages": 1,
+  "pages": [
+    {
+      "pageNumber": 1,
+      "originalExcerpt": "concise header/preview snippet showing bilingual layout detected on this page",
+      "hasDevanagariOnOriginalPage": true,
+      "questions": [
+        {
+          "originalQNo": "Q1",
+          "questionText": "verbatim ENGLISH wording only (NO Hindi characters; keep equations, units, subparts, diagram labels/descriptions)",
+          "chapter": "best matching prescribed chapter",
+          "topic": "specific concept/topic",
+          "marks": 1,
+          "questionType": "MCQ | Assertion-Reason | Very Short Answer | Short Answer | Case Study | Long Answer",
+          "options": ["(A) ...", "(B) ...", "(C) ...", "(D) ..."],
+          "verifiedAnswer": "only if printed in document else ''",
+          "extractionConfidence": 0.95,
+          "hasDiagramOrTable": false,
+          "englishMissingOrUnreadable": false,
+          "flagReason": "",
+          "hindiCounterpartsExcluded": 1,
+          "pageRef": "Page 1"
+        }
+      ]
+    }
+  ]
+}
+${plainText ? `\nDocument Excerpt:\n${plainText.slice(0, 22000)}` : ""}`;
+
+    const extraParts = b64Data
+      ? [{ inlineData: { mimeType: mimeType || "application/pdf", data: b64Data } }]
+      : null;
+
+    const { parsed } = await callGeminiWithSearch({
+      apiKey: payload.apiKey,
+      model: payload.model || DEFAULT_MODEL,
+      prompt,
+      systemInstruction: sysInst,
+      temperature: 0.0,
+      timeoutMs: 140000,
+      useSearch: false,
+      extraParts,
+    });
+
+    const pagesIn = Array.isArray(parsed?.pages)
+      ? parsed.pages
+      : [{ pageNumber: 1, originalExcerpt: plainText.slice(0, 3500) || `[Multimodal OCR: ${filename}]`, hasDevanagariOnOriginalPage: true, questions: parsed?.questions || [] }];
+
+    const previewPages = [];
+    const allQuestions = [];
+    let devRem = 0;
+    let flaggedCnt = 0;
+    let hindiExcluded = 0;
+
+    for (const pg of pagesIn) {
+      const pNum = Number(pg.pageNumber || previewPages.length + 1);
+      const pRef = `Page ${pNum}`;
+      const audited = (pg.questions || []).map((q) => {
+        const cleanQ = auditBilingualEnglishOnlyBrowser({
+          ...q,
+          pageRef: q.pageRef || pRef,
+          examName,
+          subject,
+          examYear: q.examYear || payload.examYear || null,
+          academicSession: payload.academicSession || "",
+          paperSetCode: q.paperSetCode || payload.paperSetCode || "",
+          sourcePdf: filename,
+        });
+        if (cleanQ.containsRemainingHindi) devRem += 1;
+        if (cleanQ.needsManualReview) flaggedCnt += 1;
+        hindiExcluded += Number(cleanQ.hindiLinesStripped || 0);
+        allQuestions.push(cleanQ);
+        return cleanQ;
+      });
+      previewPages.push({
+        pageNumber: pNum,
+        pageRef: pRef,
+        originalExcerpt: pg.originalExcerpt || (plainText ? plainText.slice(0, 3500) : `[Gemini Multimodal OCR processed Page ${pNum} of ${filename}]`),
+        hasDevanagariOnOriginalPage: Boolean(pg.hasDevanagariOnOriginalPage ?? DEVANAGARI_RE.test(plainText)),
+        extractedQuestions: audited,
+      });
+    }
+
+    return {
+      preview: {
+        sourcePdf: filename,
+        totalPages: Number(parsed?.totalPages || previewPages.length || 1),
+        testedPageCount: previewPages.length,
+        ocrUsed: Boolean(b64Data),
+        extractedCount: allQuestions.length,
+        flaggedCount: flaggedCnt,
+        devanagariRemainingCount: devRem,
+        hindiSegmentsExcluded: hindiExcluded,
+        previewPages,
+        questions: allQuestions,
+      },
+    };
+  }
+
+  function listPyqBankBrowser({ examName = "", subject = "", statusFilter = "" } = {}) {
+    const db = loadBrowserPyqBank();
+    return db.questions.filter((q) => {
+      if (examName && !String(q.examName || "").toLowerCase().includes(examName.toLowerCase())) return false;
+      if (subject && !String(q.subject || "").toLowerCase().includes(subject.toLowerCase())) return false;
+      if (statusFilter && q.verificationStatus !== statusFilter) return false;
+      return true;
+    });
+  }
+
+  function analyzeEvidenceBrowser({ examName = "", subject = "" } = {}) {
+    const rows = listPyqBankBrowser({ examName, subject }).filter((r) => r.verificationStatus !== "rejected");
+    const flagged = rows.filter((r) => r.needsManualReview || r.verificationStatus === "flagged_uncertain");
+    const verifiedClean = rows.filter((r) => r.verificationStatus === "verified");
+    const paperKeys = new Set(rows.filter((r) => r.examYear).map((r) => `${r.examYear}::${r.paperSetCode || r.sourcePdf || "main"}`));
+    const distinctYears = [...new Set(rows.map((r) => Number(r.examYear)).filter(Boolean))].sort((a, b) => a - b);
+    const sourceDocuments = [...new Set(rows.map((r) => r.sourcePdf).filter(Boolean))].sort();
+    const paperCount = paperKeys.size;
+
+    if (rows.length < 3 || paperCount < 2) {
+      return {
+        sufficientData: false,
+        status: "Insufficient historical data",
+        verifiedQuestionCount: rows.length,
+        approvedVerifiedCount: verifiedClean.length,
+        flaggedReviewCount: flagged.length,
+        verifiedPaperCount: paperCount,
+        distinctYears,
+        sourceDocuments,
+        calculationMethod: `Frequency % = (Verified appearance years / Total documented papers). Currently ${rows.length} question(s) across ${paperCount} paper(s) in browser PYQ Bank.`,
+        conceptFrequencies: [],
+        chapterDistribution: [],
+        topicDistribution: [],
+        questionTypeDistribution: [],
+        variationClusters: [],
+      };
+    }
+
+    const conceptYears = new Map();
+    const chMap = new Map();
+    const tpMap = new Map();
+    const clMap = new Map();
+    for (const r of rows) {
+      const ck = r.topic || r.chapter || "Uncategorized";
+      if (r.examYear) {
+        if (!conceptYears.has(ck)) conceptYears.set(ck, new Set());
+        conceptYears.get(ck).add(Number(r.examYear));
+      }
+      const ch = r.chapter || "General";
+      if (!chMap.has(ch)) chMap.set(ch, { chapter: ch, questionCount: 0, totalMarks: 0, years: new Set() });
+      const cr = chMap.get(ch);
+      cr.questionCount += 1;
+      cr.totalMarks += Number(r.marks || 1);
+      if (r.examYear) cr.years.add(Number(r.examYear));
+
+      const tp = `${ch}::${r.topic || "Core"}`;
+      if (!tpMap.has(tp)) tpMap.set(tp, { chapter: ch, topic: r.topic || "Core", questionCount: 0, years: new Set() });
+      const tr = tpMap.get(tp);
+      tr.questionCount += 1;
+      if (r.examYear) tr.years.add(Number(r.examYear));
+
+      const cid = r.clusterId || r.fingerprint;
+      if (!clMap.has(cid)) clMap.set(cid, []);
+      clMap.get(cid).push(r);
+    }
+
+    const conceptFrequencies = [...conceptYears.entries()].map(([concept, yrSet]) => {
+      const yearsList = [...yrSet].sort((a, b) => a - b);
+      return {
+        concept,
+        yearsList,
+        totalVerifiedAppearances: yearsList.length,
+        frequencyPercent: Math.min(100, Number(((yearsList.length / Math.max(1, paperCount)) * 100).toFixed(1))),
+        calculationNote: `${yearsList.length} verified year(s) across ${paperCount} documented papers`,
+      };
+    }).sort((a, b) => b.totalVerifiedAppearances - a.totalVerifiedAppearances);
+
+    return {
+      sufficientData: true,
+      status: "Evidence Verified",
+      verifiedQuestionCount: rows.length,
+      approvedVerifiedCount: verifiedClean.length,
+      flaggedReviewCount: flagged.length,
+      verifiedPaperCount: paperCount,
+      distinctYears,
+      sourceDocuments,
+      calculationMethod: "Frequency % = (Verified distinct appearance years / Total documented papers) × 100. Duplicate uploads on the same year & set are deduplicated.",
+      conceptFrequencies: conceptFrequencies.slice(0, 20),
+      chapterDistribution: [...chMap.values()].map((c) => ({ ...c, yearsSeen: [...c.years].sort(), sharePercent: Number(((c.questionCount / rows.length) * 100).toFixed(1)) })),
+      topicDistribution: [...tpMap.values()].map((t) => ({ ...t, yearsSeen: [...t.years].sort() })),
+      variationClusters: [...clMap.entries()].filter(([, m]) => m.length > 1).map(([clusterId, members]) => ({
+        clusterId,
+        canonicalQuestion: members[0].questionText.slice(0, 180),
+        chapter: members[0].chapter,
+        appearances: members.length,
+        years: [...new Set(members.map((m) => m.examYear).filter(Boolean))].sort(),
+      })),
+    };
+  }
+
+  function commitReviewedQuestionsBrowser({ questions = [], filename = "Uploaded_PYQ", examName = "12th CBSE", subject = "Mathematics", academicSession = "", examYear = null, paperSetCode = "", totalPages = 1, ocrUsed = false, approveClean = true } = {}) {
+    const db = loadBrowserPyqBank();
+    let inserted = 0;
+    let duplicatesOrVariationsLinked = 0;
+    let flaggedForReview = 0;
+    for (const raw of questions) {
+      const clean = auditBilingualEnglishOnlyBrowser(raw);
+      if ((clean.questionText || "").length < 4) continue;
+      const fp = fingerprintTextBrowser(clean.questionText);
+      const yr = clean.examYear || examYear || null;
+      const sc = clean.paperSetCode || paperSetCode || "";
+      const dup = db.questions.find((x) => x.fingerprint === fp && (x.examYear || null) === yr && (x.paperSetCode || "") === sc);
+      if (dup) {
+        duplicatesOrVariationsLinked += 1;
+        continue;
+      }
+      const sameCluster = db.questions.find((x) => x.fingerprint === fp);
+      const clusterId = sameCluster ? sameCluster.clusterId : `clu_${fp.slice(0, 12)}`;
+      if (sameCluster) duplicatesOrVariationsLinked += 1;
+      const verStatus = clean.needsManualReview ? "flagged_uncertain" : (approveClean ? "verified" : "pending_review");
+      if (clean.needsManualReview) flaggedForReview += 1;
+      db.questions.unshift({
+        id: db.nextId++,
+        examName: clean.examName || examName,
+        subject: clean.subject || subject,
+        academicSession: clean.academicSession || academicSession,
+        examYear: yr,
+        paperSetCode: sc,
+        originalQNo: clean.originalQNo || "",
+        chapter: clean.chapter || "",
+        topic: clean.topic || "",
+        marks: Number(clean.marks || 1),
+        questionType: clean.questionType || "Subjective",
+        questionText: clean.questionText,
+        options: clean.options || [],
+        verifiedAnswer: clean.verifiedAnswer || "",
+        solutionText: clean.solutionText || "",
+        sourcePdf: clean.sourcePdf || filename,
+        pageRef: clean.pageRef || "",
+        extractionConfidence: clean.extractionConfidence,
+        verificationStatus: verStatus,
+        needsManualReview: clean.needsManualReview,
+        reviewReason: clean.reviewReason || "",
+        languageAudit: clean.containsRemainingHindi ? "flagged_hindi_mixed" : "english_only",
+        fingerprint: fp,
+        clusterId,
+        repetitionKind: sameCluster ? "Modified historical PYQ" : "Exact historical PYQ",
+      });
+      inserted += 1;
+    }
+    db.ingestJobs.unshift({ sourcePdf: filename, examName, subject, examYear, paperSetCode, totalPages, extractedCount: inserted, ocrUsed, createdAt: Date.now() });
+    saveBrowserPyqBank(db);
+    return {
+      commit: { inserted, duplicatesOrVariationsLinked, flaggedForReview },
+      evidence: analyzeEvidenceBrowser({ examName, subject }),
+      questions: listPyqBankBrowser({ examName, subject }),
+    };
+  }
+
+  function updatePyqRecordBrowser(qid, nextStatus) {
+    const db = loadBrowserPyqBank();
+    const rec = db.questions.find((q) => Number(q.id) === Number(qid));
+    if (!rec) return null;
+    if (nextStatus === "verified" && DEVANAGARI_RE.test(rec.questionText || "")) {
+      rec.verificationStatus = "flagged_uncertain";
+      rec.needsManualReview = true;
+      rec.reviewReason = "Cannot approve while Devanagari Hindi text remains.";
+    } else {
+      rec.verificationStatus = nextStatus;
+      rec.needsManualReview = nextStatus === "flagged_uncertain";
+    }
+    saveBrowserPyqBank(db);
+    return { question: rec, evidence: analyzeEvidenceBrowser({ examName: rec.examName, subject: rec.subject }) };
+  }
+
+  function generateResearchReportBrowser({ exam = "12th CBSE", subject = "Mathematics", appearingYear = "2026-27 (Appearing 2027)", years = 15, papers = [] } = {}) {
+    const ev = analyzeEvidenceBrowser({ examName: exam, subject });
+    const paperSummaries = (papers || []).map((p, idx) => {
+      const qa = p.qualityReport || computeQualityReportBrowser(p);
+      return {
+        index: idx + 1,
+        setLabel: p.setLabel || `Paper ${idx + 1}`,
+        mode: p.focusTitle || p.paperMode || "",
+        score: qa.score,
+        ready: qa.ready,
+        statusLabel: qa.statusLabel,
+        verificationStats: qa.verificationStats,
+        criticalErrors: qa.criticalErrors || [],
+        warnings: qa.warnings || [],
+      };
+    });
+    const avgScore = paperSummaries.length
+      ? Number((paperSummaries.reduce((a, b) => a + Number(b.score || 0), 0) / paperSummaries.length).toFixed(1))
+      : 0;
+    const sections = [
+      { number: 1, title: "Research Objective", content: `Sudhir Tutorials Academic Research: analyze ${years}-year historical ${exam} ${subject} papers in strict English-only format and synthesize 5 distinct sample papers.` },
+      { number: 2, title: "Examination and Subject", content: `${exam} — ${subject} (Session: ${appearingYear})` },
+      { number: 3, title: "Historical Period Covered", content: ev.distinctYears.length ? `${ev.distinctYears[0]}–${ev.distinctYears[ev.distinctYears.length - 1]}` : "0 historical papers ingested in browser archive yet." },
+      { number: 4, title: "Number of Authentic Papers Analysed", content: `${ev.verifiedPaperCount} paper(s), ${ev.verifiedQuestionCount} question(s) (${ev.approvedVerifiedCount} verified, ${ev.flaggedReviewCount} flagged).` },
+      { number: 5, title: "Source Documents", items: ev.sourceDocuments.length ? ev.sourceDocuments : ["No historical documents committed in browser PYQ Bank yet."] },
+      { number: 6, title: "Extraction Methodology (Bilingual English-Only Protocol)", content: "Extracts verbatim English wording via Gemini Multimodal PDF/OCR and isolates/excludes Devanagari Hindi without ever translating Hindi into English." },
+      { number: 7, title: "Verification Methodology", content: "Bilingual confidence checks, manual sign-off queue, and pre-export quality assurance checks." },
+      { number: 8, title: "Chapter-Wise Question Distribution", items: (ev.chapterDistribution || []).length ? ev.chapterDistribution.map((c) => `${c.chapter}: ${c.questionCount} PYQ(s) (${c.sharePercent}%)`) : ["Insufficient historical data in browser PYQ Bank."] },
+      { number: 9, title: "Topic-Wise Question Distribution", items: (ev.topicDistribution || []).length ? ev.topicDistribution.slice(0, 15).map((t) => `${t.chapter} -> ${t.topic}: ${t.questionCount} record(s)`) : ["Insufficient historical data."] },
+      { number: 10, title: "Frequently Recurring Questions", items: (ev.variationClusters || []).length ? ev.variationClusters.map((c) => `[${c.appearances}x | ${c.chapter}] ${c.canonicalQuestion}`) : ["Insufficient overlap records."] },
+      { number: 11, title: "Frequently Recurring Concepts", items: (ev.conceptFrequencies || []).length ? ev.conceptFrequencies.map((c) => `${c.concept}: ${c.totalVerifiedAppearances} yr(s) (${c.frequencyPercent}%)`) : ["Insufficient historical data."] },
+      { number: 12, title: "Historical Frequency Analysis", content: `${ev.status}. ${ev.calculationMethod}` },
+      { number: 13, title: "Question-Selection Methodology", content: "Selects across official syllabus units, excludes deleted topics, avoids same-paper overlap, and honors active mode rules." },
+      { number: 14, title: "Methodology for Each of the Five Sample-Paper Modes", items: PAPER_SET_BLUEPRINTS.map((b) => `${b.setLabel} — ${b.focusTitle}: ${b.directive}`) },
+      { number: 15, title: "Syllabus and Examination-Pattern Verification", content: `Validated against ${exam} ${subject} (${appearingYear}) blueprint & deleted-topic rules.` },
+      { number: 16, title: "Answer-Verification Process", content: `T=0 batch re-solving + whole-paper critic + integrity audit (${paperSummaries.length} paper(s), Avg QA Score: ${avgScore}/100).` },
+      { number: 17, title: "Research Limitations", items: ["Static browser mode stores PYQ archive in localStorage; run `python3 server.py` for full SQLite + SymPy symbolic verification.", "Practice Sample Papers and Suggested Answer Keys are AI research materials, not official board exams."] },
+    ];
+    const report = {
+      reportTitle: `Academic Research Report — ${exam} ${subject} (${appearingYear})`,
+      institution: "Sudhir Tutorials — Exampoint AI Research Studio",
+      exam,
+      subject,
+      appearingYear,
+      evidenceSummary: ev,
+      qaSummary: { paperCount: paperSummaries.length, averageQualityScore: avgScore, papers: paperSummaries },
+      sections,
+    };
+    const mdLines = [`# ${report.reportTitle}`, ""];
+    for (const s of sections) {
+      mdLines.push(`## ${s.number}. ${s.title}`);
+      if (s.content) mdLines.push(s.content);
+      for (const it of s.items || []) mdLines.push(`- ${it}`);
+      mdLines.push("");
+    }
+    return { report, markdown: mdLines.join("\n") };
+  }
+
   window.EXAMPOINT_BROWSER_CLIENT = {
     fetchSyllabusBrowser,
     analyzePyqsBrowser,
@@ -2147,5 +2620,11 @@ Return ONLY valid JSON:
     computeQualityReportBrowser,
     buildDocxBlobBrowser,
     normalizePaperMath,
+    previewBilingualExtractionBrowser,
+    listPyqBankBrowser,
+    analyzeEvidenceBrowser,
+    commitReviewedQuestionsBrowser,
+    updatePyqRecordBrowser,
+    generateResearchReportBrowser,
   };
 })();

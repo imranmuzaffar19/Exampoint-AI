@@ -311,7 +311,17 @@ def _render_paper_paragraphs(paper: dict, include_solutions: bool = True) -> lis
     max_marks = paper.get("maxMarks") or 70
     title = paper.get("paperTitle") or f"{exam} Sample Question Paper — {subject}"
 
-    # Official Exam Header
+    # Official Exam Header + Explicit Practice Disclaimer
+    paras.append(
+        _p(
+            paper.get("practiceDisclaimer") or "PRACTICE SAMPLE PAPER (AI-GENERATED RESEARCH MATERIAL — NOT AN OFFICIAL EXAMINATION PAPER)",
+            bold=True,
+            italic=True,
+            align="center",
+            size_half_pts=18,
+            space_after=40,
+        )
+    )
     paras.append(_p(f"SAMPLE QUESTION PAPER ({appearing})".strip(), bold=True, align="center", size_half_pts=26, space_after=40))
     paras.append(_p(f"{exam.upper()} — {subject.upper()}", bold=True, align="center", size_half_pts=28, space_after=40))
     paras.append(_p(title, italic=True, align="center", size_half_pts=20, space_after=80))
@@ -373,7 +383,7 @@ def _render_paper_paragraphs(paper: dict, include_solutions: bool = True) -> lis
         ak_title = (
             f"OFFICIAL MARKING SCHEME & SOLUTIONS — {set_code}"
             if paper.get("sourceOrigin") == "official_board_sqp"
-            else f"SUGGESTED ANSWER KEY & DETAILED SOLUTIONS — {set_code}"
+            else f"SUGGESTED ANSWER KEY AND DETAILED SOLUTIONS — {set_code}"
         )
         paras.append(
             _p(

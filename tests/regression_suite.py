@@ -27,6 +27,7 @@ if str(ROOT_DIR) not in sys.path:
 import docx_exporter
 import exam_configs
 import pyq_engine
+import research_report
 import verifiers
 
 
@@ -565,7 +566,8 @@ class ExampointRegressionSuite(unittest.TestCase):
         docx_bytes = docx_exporter.build_papers_docx_bytes([paper], include_solutions=True)
         with zipfile.ZipFile(io.BytesIO(docx_bytes)) as zf:
             xml = zf.read("word/document.xml").decode("utf-8")
-        self.assertIn("SUGGESTED ANSWER KEY &amp; DETAILED SOLUTIONS", xml)
+        self.assertIn("SUGGESTED ANSWER KEY AND DETAILED SOLUTIONS", xml)
+        self.assertIn("PRACTICE SAMPLE PAPER", xml)
         self.assertNotIn("OFFICIAL MARKING SCHEME", xml)
 
     def test_08_sympy_integrals_matrices_physics_transformer_and_recompute(self) -> None:
@@ -605,8 +607,172 @@ class ExampointRegressionSuite(unittest.TestCase):
 
     def test_09_separate_report_print_layouts_in_css(self) -> None:
         css = (ROOT_DIR / "styles.css").read_text(encoding="utf-8")
-        for cls in ("body.printing-analysis", "body.printing-pyq", "body.print-questions-only", "body.print-key-only", "body.print-solutions-only"):
+        for cls in ("body.printing-analysis", "body.printing-pyq", "body.printing-research", "body.print-questions-only", "body.print-key-only", "body.print-solutions-only"):
             self.assertIn(cls, css)
+
+    def test_10_bilingual_hindi_english_preview_approval_and_dedup(self) -> None:
+        bilingual_excerpt = """
+1. यदि आव्यूह A = [[2, 3], [1, 4]] है, तो |A| का मान ज्ञात कीजिए।
+1. Find the value of determinant det([[2, 3], [1, 4]]). [1 Mark]
+(A) 5
+(B) 11
+(C) -5
+(D) 2
+
+2. सिद्ध कीजिए कि फलन f(x) = x² एकैकी नहीं है।
+2. Show that the function f(x) = x² from R to R is neither one-one nor onto. [2 Marks]
+
+3. केवल हिंदी प्रश्न जिसका अंग्रेजी पाठ पृष्ठ से कटा हुआ है। [2 Marks]
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            bank = pyq_engine.PyqBank(Path(tmp) / "bilingual.db")
+            preview = bank.preview_document_extraction(
+                filename="CBSE_12_Math_2022_Bilingual.txt",
+                plain_text=bilingual_excerpt,
+                exam_name="12th CBSE",
+                subject="Mathematics",
+                exam_year=2022,
+                academic_session="2021-22",
+                paper_set_code="65/1/1",
+            )
+            # Side-by-side preview must preserve original excerpt while isolating English-only questions
+            self.assertEqual(preview["testedPageCount"], 1)
+            self.assertGreaterEqual(preview["hindiSegmentsExcluded"], 2)
+            # No questions silently committed before approval
+            self.assertEqual(len(bank.list_questions(exam_name="12th CBSE", subject="Mathematics")), 0)
+
+            qs = preview["questions"]
+            self.assertEqual(len(qs), 3)
+            # Q1 & Q2 are clean English-only with options and no Devanagari
+            self.assertEqual(qs[0]["originalQNo"], "Q1")
+            self.assertFalse(pyq_engine.contains_hindi_text(qs[0]["questionText"]))
+            self.assertEqual(len(qs[0]["options"]), 4)
+            self.assertFalse(qs[0]["needsManualReview"])
+
+            self.assertEqual(qs[1]["originalQNo"], "Q2")
+            self.assertIn("neither one-one nor onto", qs[1]["questionText"])
+            self.assertFalse(qs[1]["needsManualReview"])
+
+            # Q3 has only Hindi -> must be flagged for manual review (never translated!)
+            self.assertTrue(qs[2]["needsManualReview"])
+            self.assertEqual(qs[2]["verificationStatus"], "flagged_uncertain")
+
+            # Commit previewed questions and confirm same year+set re-upload deduplicates
+            c1 = bank.commit_reviewed_questions(
+                questions=qs,
+                filename="CBSE_12_Math_2022_Bilingual.txt",
+                board="CBSE",
+                exam_name="12th CBSE",
+                subject="Mathematics",
+                exam_year=2022,
+                academic_session="2021-22",
+                paper_set_code="65/1/1",
+                approve_clean=True,
+            )
+            self.assertEqual(c1["inserted"], 3)
+            self.assertEqual(c1["flaggedForReview"], 1)
+
+            c2 = bank.commit_reviewed_questions(
+                questions=qs,
+                filename="CBSE_12_Math_2022_Bilingual_COPY.txt",
+                board="CBSE",
+                exam_name="12th CBSE",
+                subject="Mathematics",
+                exam_year=2022,
+                academic_session="2021-22",
+                paper_set_code="65/1/1",
+            )
+            self.assertEqual(c2["inserted"], 0)
+            self.assertGreaterEqual(c2["duplicatesOrVariationsLinked"], 3)
+
+    def test_11_five_distinct_modes_and_17_section_research_report(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            bank = pyq_engine.PyqBank(Path(tmp) / "research.db")
+            seed = [
+                # Repeated question across 2018, 2020, 2023, 2025
+                {"examYear": 2018, "paperSetCode": "65/1/1", "originalQNo": "Q12", "chapter": "Vector Algebra", "topic": "Scalar Projection", "questionType": "Numerical", "difficulty": "Medium", "marks": 2, "questionText": "Find the scalar projection of vector a = 2i + 3j + 2k on vector b = i + 2j + k."},
+                {"examYear": 2020, "paperSetCode": "65/2/1", "originalQNo": "Q14", "chapter": "Vector Algebra", "topic": "Scalar Projection", "questionType": "Numerical", "difficulty": "Medium", "marks": 2, "questionText": "Find scalar projection of vector a = 2i + 3j + 2k along vector b = i + 2j + k."},
+                {"examYear": 2023, "paperSetCode": "65/3/1", "originalQNo": "Q25", "chapter": "Vector Algebra", "topic": "Scalar Projection", "questionType": "Numerical", "difficulty": "Medium", "marks": 2, "questionText": "Find the scalar projection of vector 2i + 3j + 2k on vector i + 2j + k."},
+                {"examYear": 2025, "paperSetCode": "65/1/2", "originalQNo": "Q21", "chapter": "Vector Algebra", "topic": "Scalar Projection", "questionType": "Numerical", "difficulty": "Medium", "marks": 2, "questionText": "Compute scalar projection of 2i + 3j + 2k on i + 2j + k."},
+                # Deleted old topic (Planes) -> must be excluded by selector
+                {"examYear": 2017, "paperSetCode": "65/1/1", "originalQNo": "Q26", "chapter": "Three-Dimensional Geometry", "topic": "Planes", "questionType": "Long Answer", "difficulty": "Medium", "marks": 5, "questionText": "Find the Cartesian equation of a plane passing through three non-collinear points (1,2,3), (2,3,1), (3,1,2)."},
+                # Competency Case Study / Assertion-Reason
+                {"examYear": 2024, "paperSetCode": "65/1/1", "originalQNo": "Q36", "chapter": "Applications of Derivatives", "topic": "Real-World Optimization", "questionType": "Case Study", "difficulty": "Medium", "marks": 4, "questionText": "Case Study Application: Explain why maximum volume of an open box cut from a square tin sheet occurs at x = a/6 and deduce stationarity justification."},
+                # Rank Booster Hard multi-concept
+                {"examYear": 2024, "paperSetCode": "65/1/1", "originalQNo": "Q33", "chapter": "Integrals", "topic": "King Property Definite Integrals", "questionType": "Long Answer", "difficulty": "Hard", "marks": 5, "questionText": "Prove and evaluate the hard multi-concept integral I = ∫_[0]^π (x tan x)/(sec x + tan x) dx using boundary symmetry."},
+            ]
+            res = bank.add_questions(
+                seed,
+                default_board="CBSE",
+                default_exam="12th CBSE",
+                default_subject="Mathematics",
+                default_source_pdf="CBSE_Archive.pdf",
+                auto_verify_clean=True,
+            )
+            self.assertEqual(res["inserted"], len(seed))
+
+            del_pats = exam_configs.resolve_deleted_topics("12th CBSE", "Mathematics")["patterns"]
+            rep_sel = bank.select_research_candidates(mode="MOST REPEATED QUESTIONS", exam_name="12th CBSE", subject="Mathematics", deleted_patterns=del_pats)
+            comp_sel = bank.select_research_candidates(mode="COMPETENCY-BASED", exam_name="12th CBSE", subject="Mathematics", deleted_patterns=del_pats)
+            rank_sel = bank.select_research_candidates(mode="RANK BOOSTER CHALLENGE", exam_name="12th CBSE", subject="Mathematics", deleted_patterns=del_pats)
+
+            self.assertEqual(rep_sel["omittedDeletedCount"], 1)  # Deleted Plane question excluded
+            self.assertEqual(rep_sel["candidates"][0]["topic"], "Scalar Projection")
+            self.assertGreaterEqual(rep_sel["candidates"][0]["historicalAppearances"], 4)
+            self.assertEqual(comp_sel["candidates"][0]["questionType"], "Case Study")
+            self.assertEqual(rank_sel["candidates"][0]["difficulty"], "Hard")
+
+            paper = _make_clean_cbse_12_math_paper()
+            report = research_report.generate_academic_research_report(
+                exam_name="12th CBSE",
+                subject="Mathematics",
+                appearing_year="2026-27 (Appearing 2027)",
+                pyq_bank=bank,
+                papers=[paper],
+            )
+            self.assertEqual(len(report["sections"]), 17)
+            self.assertTrue(report["evidenceSummary"]["sufficientData"])
+            self.assertEqual(report["qaSummary"]["paperCount"], 1)
+
+    def test_12_extended_sympy_physics_and_devanagari_blocker(self) -> None:
+        # Definite integral check
+        good_def = {
+            "number": 1,
+            "chapter": "Integrals",
+            "questionText": "Evaluate ∫_[0]^1 (3*x**2) dx",
+            "options": [],
+            "correctAnswer": "1",
+            "stepByStepSolution": "∫_[0]^1 (3*x**2) dx = 1",
+        }
+        self.assertEqual(verifiers.verify_math_question_independently(good_def)["status"], "verified")
+
+        bad_lim = {
+            "number": 2,
+            "chapter": "Continuity and Differentiability",
+            "questionText": "Evaluate lim(x->0)(sin(x)/x)",
+            "options": [],
+            "correctAnswer": "0",
+            "stepByStepSolution": "lim(x->0)(sin(x)/x) = 0",
+        }
+        self.assertEqual(verifiers.verify_math_question_independently(bad_lim)["status"], "failed")
+
+        # Physics capacitor energy unit conversion check (μF + V -> J)
+        bad_cap = {
+            "number": 3,
+            "chapter": "Electrostatic Potential and Capacitance",
+            "questionText": "Calculate electrostatic energy stored in a capacitor C = 4 μF charged to potential V = 100 V.",
+            "options": [],
+            "correctAnswer": "50 mJ",
+            "stepByStepSolution": "U = 0.5 * C * V^2\nU = 50 mJ",
+        }
+        self.assertEqual(verifiers.verify_physics_question_independently(bad_cap)["status"], "failed")
+
+        # Devanagari Hindi leak inside sample paper must block export!
+        paper = _make_clean_cbse_12_math_paper()
+        paper["sections"][0]["questions"][0]["questionText"] += " (हिंदी परीक्षण)"
+        qa = verifiers.audit_and_score_paper_quality(paper)
+        self.assertFalse(qa["ready"])
+        self.assertTrue(any("Devanagari Hindi" in e for e in qa["criticalErrors"]))
 
 
 if __name__ == "__main__":

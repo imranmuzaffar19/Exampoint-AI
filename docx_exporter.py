@@ -3,10 +3,9 @@ Pure-Python OOXML (.docx) exporter & comprehensive math-symbol normalizer for Ex
 
 Generates an authentic two-part Microsoft Word (.docx) document with zero
 third-party dependencies:
-  Part 1: Official Board Question Paper Booklet (header, instructions,
-          chapter/unit weightage summary, sections, numbered questions with
-          [Marks] and OR internal choices)
-  Part 2: Official Marking Scheme & Solutions (starts on a new page)
+  Part 1: Question Paper Booklet (header, instructions,
+          sections, numbered questions with [Marks] and OR internal choices)
+  Part 2: Suggested Answer Key & Detailed Solutions (starts on a new page)
 """
 
 import io
@@ -369,11 +368,16 @@ def _render_paper_paragraphs(paper: dict, include_solutions: bool = True) -> lis
                 paras.append(_p("OR", bold=True, align="center", size_half_pts=20, space_before=40, space_after=40))
                 paras.append(_p(f"    {or_q['questionText']}{marks_tag}", size_half_pts=22, space_after=80))
 
-    # Separate Marking Scheme & Solutions on a new page
+    # Separate Suggested Answer Key & Detailed Solutions on a new page
     if include_solutions:
+        ak_title = (
+            f"OFFICIAL MARKING SCHEME & SOLUTIONS — {set_code}"
+            if paper.get("sourceOrigin") == "official_board_sqp"
+            else f"SUGGESTED ANSWER KEY & DETAILED SOLUTIONS — {set_code}"
+        )
         paras.append(
             _p(
-                f"OFFICIAL MARKING SCHEME & SOLUTIONS — {set_code}",
+                ak_title,
                 bold=True,
                 align="center",
                 size_half_pts=26,

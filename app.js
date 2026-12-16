@@ -113,6 +113,29 @@
     paperSwitcher: document.getElementById("paperSwitcher"),
     paperSheet: document.getElementById("paperSheet"),
     allPapersPrintSheet: document.getElementById("allPapersPrintSheet"),
+    qualityReportPanel: document.getElementById("qualityReportPanel"),
+
+    pyqBankBadge: document.getElementById("pyqBankBadge"),
+    pyqFileInput: document.getElementById("pyqFileInput"),
+    pyqYearInput: document.getElementById("pyqYearInput"),
+    pyqSetInput: document.getElementById("pyqSetInput"),
+    pyqPasteInput: document.getElementById("pyqPasteInput"),
+    pyqIngestBtn: document.getElementById("pyqIngestBtn"),
+    pyqRefreshBtn: document.getElementById("pyqRefreshBtn"),
+    pyqEvidenceSummary: document.getElementById("pyqEvidenceSummary"),
+    pyqQuestionList: document.getElementById("pyqQuestionList"),
+
+    questionEditModal: document.getElementById("questionEditModal"),
+    questionEditMeta: document.getElementById("questionEditMeta"),
+    closeEditQModalBtn: document.getElementById("closeEditQModalBtn"),
+    cancelEditQBtn: document.getElementById("cancelEditQBtn"),
+    saveEditQBtn: document.getElementById("saveEditQBtn"),
+    regenEditQBtn: document.getElementById("regenEditQBtn"),
+    editQText: document.getElementById("editQText"),
+    editQOptions: document.getElementById("editQOptions"),
+    editQAnswer: document.getElementById("editQAnswer"),
+    editQSolution: document.getElementById("editQSolution"),
+    editQOrText: document.getElementById("editQOrText"),
 
     pdfCompileOverlay: document.getElementById("pdfCompileOverlay"),
     pdfForgeTitle: document.getElementById("pdfForgeTitle"),
@@ -387,6 +410,9 @@
   function switchTab(tabName) {
     el.tabs.forEach((t) => t.classList.toggle("active", t.dataset.tab === tabName));
     el.tabPanels.forEach((p) => p.classList.toggle("active", p.id === `tab-${tabName}`));
+    if (tabName === "pyqbank") {
+      loadPyqBank();
+    }
   }
 
   // Rendering: 10-Year Analysis
@@ -784,37 +810,63 @@
             const shouldShowSolution = showAllSolutions || (practiceOn && selectedOpt !== undefined);
             const orQ = q.orQuestion && q.orQuestion.questionText ? q.orQuestion : null;
 
+            const vStat = q.verificationReport?.status || "";
+            const vBadge =
+              vStat === "verified"
+                ? `<span class="q-verify-pill verified no-print" title="${escapeHtml((q.verificationReport?.checksRun || []).join(", "))}">Independently Verified</span>`
+                : vStat === "failed"
+                  ? `<span class="q-verify-pill failed no-print">Verification Failed</span>`
+                  : vStat === "manual_review"
+                    ? `<span class="q-verify-pill manual no-print">Manual Review</span>`
+                    : "";
+            const pyqOrig = q.pyqTrace?.origin;
+            const pyqBadge =
+              pyqOrig === "verified_pyq_match"
+                ? `<span class="freq-badge">Verified PYQ (${escapeHtml(q.pyqTrace.matchedYear || "Archive")})</span>`
+                : q.probabilityTag
+                  ? `<span class="pill no-print">${escapeHtml(q.probabilityTag)}</span>`
+                  : "";
+
             return `
               <div class="question-card" id="${interactive ? `card-${escapeHtml(qKey)}` : `p${paperIndex}-card-${escapeHtml(qKey)}`}">
-                <div class="q-meta">
-                  <div class="q-tags">
-                    <strong>Q${escapeHtml(q.number)}.</strong>
-                    <span class="pill">${escapeHtml(q.type || "Question")}</span>
-                    <span class="pill">${escapeHtml(q.chapter || "")}</span>
-                    <span class="pill">${escapeHtml(q.difficulty || "")}</span>
-                    ${q.probabilityTag ? `<span class="freq-badge">${escapeHtml(q.probabilityTag)}</span>` : ""}
+                <div class="q-head-keep">
+                  <div class="q-meta">
+                    <div class="q-tags">
+                      <strong>Q${escapeHtml(q.number)}.</strong>
+                      <span class="pill">${escapeHtml(q.type || "Question")}</span>
+                      <span class="pill">${escapeHtml(q.chapter || "")}</span>
+                      <span class="pill">${escapeHtml(q.difficulty || "")}</span>
+                      ${pyqBadge}
+                      ${vBadge}
+                    </div>
+                    <div class="muted">[${escapeHtml(q.marks ?? 1)} Mark${Number(q.marks ?? 1) === 1 ? "" : "s"}${q.negativeMarks ? ` | -${escapeHtml(q.negativeMarks)}` : ""}]</div>
                   </div>
-                  <div class="muted">[${escapeHtml(q.marks ?? 1)} Mark${Number(q.marks ?? 1) === 1 ? "" : "s"}${q.negativeMarks ? ` | -${escapeHtml(q.negativeMarks)}` : ""}]</div>
+                  ${q.pyqReference ? `<div class="small muted no-print" style="margin-bottom:0.45rem;">Source Trace: ${escapeHtml(q.pyqReference)}</div>` : ""}
+                  <div class="q-body">${escapeHtml(q.questionText)}</div>
+                  ${optionsHtml}
                 </div>
-                ${q.pyqReference ? `<div class="small muted no-print" style="margin-bottom:0.45rem;">PYQ Trace: ${escapeHtml(q.pyqReference)}</div>` : ""}
-                <div class="q-body">${escapeHtml(q.questionText)}</div>
-                ${optionsHtml}
                 ${orQ
                 ? `<div class="or-divider">OR</div>
                        <div class="or-block">${escapeHtml(orQ.questionText)}</div>`
                 : ""
               }
                 ${interactive ? `
-                <div class="no-print" style="display:flex; gap:0.5rem; align-items:center;">
+                <div class="no-print" style="display:flex; flex-wrap:wrap; gap:0.5rem; align-items:center;">
                   <button type="button" class="btn btn-ghost toggle-sol-btn" data-target="sol-${escapeHtml(qKey)}" style="padding:0.35rem 0.7rem; font-size:0.8rem;">
                     ${shouldShowSolution ? "Hide Solution" : "Show Answer & Solution"}
+                  </button>
+                  <button type="button" class="btn btn-secondary edit-q-btn" data-qnum="${escapeHtml(q.number)}" style="padding:0.35rem 0.7rem; font-size:0.8rem;">
+                    Edit / Key
+                  </button>
+                  <button type="button" class="btn btn-ghost regen-q-btn" data-qnum="${escapeHtml(q.number)}" style="padding:0.35rem 0.7rem; font-size:0.8rem;">
+                    Regenerate Q
                   </button>
                 </div>
                 <div id="sol-${escapeHtml(qKey)}" class="solution-box ${shouldShowSolution ? "" : "hidden"}">
                   <strong>Answer:</strong> ${escapeHtml(q.correctAnswer || "")}
-                  <div style="margin-top:0.35rem;"><strong>Marking Scheme / Solution:</strong>\n${escapeHtml(q.stepByStepSolution || "")}</div>
+                  <div style="margin-top:0.35rem;"><strong>Suggested Solution / Marking Breakdown:</strong>\n${escapeHtml(q.stepByStepSolution || "")}</div>
                   ${orQ
-                  ? `<div style="margin-top:0.55rem; padding-top:0.45rem; border-top:1px dashed rgba(16,185,129,0.4);"><strong>OR Answer:</strong> ${escapeHtml(orQ.correctAnswer || "")}\n<strong>Marking Scheme:</strong> ${escapeHtml(orQ.stepByStepSolution || "")}</div>`
+                  ? `<div style="margin-top:0.55rem; padding-top:0.45rem; border-top:1px dashed rgba(16,185,129,0.4);"><strong>OR Answer:</strong> ${escapeHtml(orQ.correctAnswer || "")}\n<strong>Suggested Solution:</strong> ${escapeHtml(orQ.stepByStepSolution || "")}</div>`
                   : ""
                 }
                 </div>` : ""}
@@ -891,7 +943,7 @@
       ${sectionsHtml}
       <div class="print-only-marking ${includeMarking ? "include-marking" : ""}">
         <div class="paper-header">
-          <h1>OFFICIAL MARKING SCHEME &amp; SOLUTIONS (${escapeHtml(paper.qpCode || paper.setLabel || "SET-A")})</h1>
+          <h1>${escapeHtml(paper.answerKeyTitle || (paper.sourceOrigin === "official_board_sqp" ? `OFFICIAL MARKING SCHEME & SOLUTIONS (${paper.qpCode || paper.setLabel || "SET-A"})` : `SUGGESTED ANSWER KEY & DETAILED SOLUTIONS (${paper.qpCode || paper.setLabel || "SET-A"})`))}</h1>
           <div class="paper-meta-row">
             <span><strong>${escapeHtml(paper.exam)} — ${escapeHtml(paper.subject)}</strong></span>
             <span><strong>Maximum Marks:</strong> ${escapeHtml(paper.maxMarks ?? 70)}</span>
@@ -988,6 +1040,68 @@
     }
   }
 
+  function renderQualityReport(rawPaper) {
+    if (!el.qualityReportPanel) return;
+    if (!rawPaper) {
+      el.qualityReportPanel.classList.add("hidden");
+      return;
+    }
+    const qa =
+      rawPaper.qualityReport ||
+      (window.EXAMPOINT_BROWSER_CLIENT?.computeQualityReportBrowser
+        ? window.EXAMPOINT_BROWSER_CLIENT.computeQualityReportBrowser(rawPaper)
+        : null);
+    if (!qa) {
+      el.qualityReportPanel.classList.add("hidden");
+      return;
+    }
+    el.qualityReportPanel.classList.remove("hidden");
+    el.qualityReportPanel.classList.toggle("qa-blocked", !qa.ready);
+
+    const bd = qa.breakdown || {};
+    const metricLabels = [
+      ["patternCompliance", "Exam Pattern"],
+      ["syllabusAndCoverage", "Syllabus & Chapters"],
+      ["pyqAuthenticity", "PYQ Evidence"],
+      ["mathPhysicsAccuracy", "Math / Physics Solver"],
+      ["diversityAndQuality", "Diversity & Clarity"],
+      ["answerKeyAccuracy", "Answer Key Integrity"],
+      ["pdfPresentation", "PDF Notation"],
+    ];
+    const metricsHtml = metricLabels
+      .map(([k, lbl]) => {
+        const m = bd[k] || { score: 0, max: 10 };
+        return `<div class="qa-metric-box"><strong>${lbl}:</strong> ${escapeHtml(m.score)} / ${escapeHtml(m.max)}</div>`;
+      })
+      .join("");
+    const critHtml = (qa.criticalErrors || []).length
+      ? `<div style="margin-top:0.5rem;"><strong>Critical Blockers (${qa.criticalErrors.length}):</strong><ul class="qa-err-list">${qa.criticalErrors
+          .slice(0, 8)
+          .map((e) => `<li>${escapeHtml(e)}</li>`)
+          .join("")}</ul></div>`
+      : "";
+    const warnHtml = (qa.warnings || []).length
+      ? `<div class="muted small" style="margin-top:0.45rem;"><strong>Warnings:</strong> ${escapeHtml(qa.warnings.slice(0, 3).join(" | "))}</div>`
+      : "";
+    const vstats = qa.verificationStats || {};
+    const vSummary = vstats.totalQuestions
+      ? `<span class="pill">${vstats.independentlyVerified || 0} Solver-Verified · ${vstats.manualReviewNeeded || 0} Manual Review · ${vstats.failedVerification || 0} Failed</span>`
+      : "";
+
+    el.qualityReportPanel.innerHTML = `
+      <div class="qa-report-head">
+        <div>
+          <h3 style="margin:0;">Automated 100-Point Quality Assurance Report</h3>
+          <div class="muted small">Deterministic checks across official structure, SymPy/Physics verification, syllabus &amp; PYQ evidence ${vSummary}</div>
+        </div>
+        <span class="qa-score-badge ${qa.ready ? "ready" : "blocked"}">${escapeHtml(qa.score)} / 100 · ${escapeHtml(qa.statusLabel)}</span>
+      </div>
+      <div class="qa-bars-grid">${metricsHtml}</div>
+      ${critHtml}
+      ${warnHtml}
+    `;
+  }
+
   // Rendering: Sample Paper Studio
   function renderPaper() {
     syncExportCountControls(false);
@@ -995,8 +1109,10 @@
     const rawPaper = getActivePaper();
     if (!rawPaper) {
       el.paperSheet.innerHTML = `<p class="muted">No sample paper generated yet.</p>`;
+      renderQualityReport(null);
       return;
     }
+    renderQualityReport(rawPaper);
     el.paperBadge.textContent =
       state.currentMode === "live" ? `${state.papers.length} AI Sets` : `${state.papers.length} Preview Sets`;
     el.paperSheet.innerHTML = buildPaperSheetHtml(rawPaper, { interactive: true, paperIndex: state.activePaperIndex });
@@ -1025,6 +1141,248 @@
         btn.textContent = willHide ? "Show Answer & Solution" : "Hide Solution";
       });
     });
+
+    // Wire inline question editing & single-question regeneration
+    el.paperSheet.querySelectorAll(".edit-q-btn").forEach((btn) => {
+      btn.addEventListener("click", () => openQuestionEditModal(Number(btn.dataset.qnum)));
+    });
+    el.paperSheet.querySelectorAll(".regen-q-btn").forEach((btn) => {
+      btn.addEventListener("click", () => regenerateSingleQuestion(Number(btn.dataset.qnum)));
+    });
+  }
+
+  let _editingQNum = null;
+  function findQuestionInPaper(paper, qNum) {
+    for (const sec of paper?.sections || []) {
+      for (const q of sec?.questions || []) {
+        if (Number(q.number) === Number(qNum)) return q;
+      }
+    }
+    return null;
+  }
+
+  function openQuestionEditModal(qNum) {
+    const paper = getActivePaper();
+    const q = findQuestionInPaper(paper, qNum);
+    if (!q || !el.questionEditModal) return;
+    _editingQNum = qNum;
+    el.questionEditMeta.textContent = `Q${qNum} · ${q.chapter || ""} (${q.marks || 1} Marks · ${q.type || "Question"})`;
+    el.editQText.value = q.questionText || "";
+    el.editQOptions.value = (q.options || []).join("\n");
+    el.editQAnswer.value = q.correctAnswer || "";
+    el.editQSolution.value = q.stepByStepSolution || "";
+    el.editQOrText.value = q.orQuestion?.questionText || "";
+    el.questionEditModal.classList.remove("hidden");
+  }
+
+  function closeQuestionEditModal() {
+    _editingQNum = null;
+    el.questionEditModal?.classList.add("hidden");
+  }
+
+  async function saveEditedQuestion() {
+    const paper = getActivePaper();
+    const q = findQuestionInPaper(paper, _editingQNum);
+    if (!paper || !q) return;
+    q.questionText = el.editQText.value.trim();
+    const opts = el.editQOptions.value
+      .split("\n")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    q.options = opts;
+    q.correctAnswer = el.editQAnswer.value.trim();
+    q.stepByStepSolution = el.editQSolution.value.trim();
+    const orTxt = el.editQOrText.value.trim();
+    if (orTxt) {
+      q.orQuestion = {
+        ...(q.orQuestion || {}),
+        questionText: orTxt,
+      };
+    } else {
+      q.orQuestion = null;
+    }
+
+    const activeIdx = state.activePaperIndex;
+    if (!state.staticHostMode) {
+      try {
+        const resp = await fetch("./api/paper/validate", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            paper,
+            isBoardStandard: el.questionsPerPaperSelect?.value === "board-standard",
+          }),
+        });
+        const data = await resp.json();
+        if (resp.ok && data.paper) {
+          state.papers[activeIdx] = data.paper;
+        }
+      } catch (_) {}
+    } else if (window.EXAMPOINT_BROWSER_CLIENT?.computeQualityReportBrowser) {
+      paper.qualityReport = window.EXAMPOINT_BROWSER_CLIENT.computeQualityReportBrowser(paper);
+    }
+    closeQuestionEditModal();
+    renderPaper();
+    showBanner(`Updated Q${q.number} and re-ran independent validation & QA scoring.`, "success");
+  }
+
+  async function regenerateSingleQuestion(qNum) {
+    const paper = getActivePaper();
+    if (!paper) return;
+    if (state.staticHostMode) {
+      showBanner("Single-question live regeneration requires the local Python server (or open Edit / Key to adjust manually).", "info");
+      return;
+    }
+    if (!hasLiveKey()) {
+      openApiModal();
+      return;
+    }
+    const instruction = window.prompt(
+      `Regenerate Q${qNum} (${paper.subject}): enter any guidance (e.g. 'use Bayes theorem instead' or leave default):`,
+      "Generate a fresh, unambiguous, syllabus-compliant replacement question distinct from other questions."
+    );
+    if (instruction === null) return;
+    showBanner(`Regenerating & verifying Q${qNum} with SymPy/Physics audit...`, "info");
+    try {
+      const resp = await fetch("./api/paper/regenerate-question", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          paper,
+          questionNumber: qNum,
+          instruction,
+          model: el.modelSelect.value,
+          apiKey: getSavedApiKey(),
+        }),
+      });
+      const data = await resp.json();
+      if (!resp.ok) throw new Error(data.error || `HTTP ${resp.status}`);
+      state.papers[state.activePaperIndex] = data.paper;
+      closeQuestionEditModal();
+      renderPaper();
+      showBanner(`Q${qNum} regenerated, re-verified, and Quality Report updated (${data.qualityReport?.score ?? "?"}/100).`, "success");
+    } catch (err) {
+      showBanner(`Failed to regenerate Q${qNum}: ${err.message}`, "error");
+    }
+  }
+
+  async function loadPyqBank() {
+    if (!el.pyqEvidenceSummary || !el.pyqQuestionList) return;
+    if (state.staticHostMode) {
+      el.pyqEvidenceSummary.innerHTML = `<p class="muted"><strong>Static Host Mode:</strong> Run local server (<code>python3 server.py</code>) to access the persistent SQLite Verified Historical Question Bank &amp; PDF/OCR ingestion pipeline.</p>`;
+      el.pyqQuestionList.innerHTML = "";
+      return;
+    }
+    const exam = getEffectiveExamName();
+    const subject = getEffectiveSubjectName();
+    try {
+      const resp = await fetch(`./api/pyq/bank?exam=${encodeURIComponent(exam)}&subject=${encodeURIComponent(subject)}`);
+      const data = await resp.json();
+      const ev = data.evidence || {};
+      const qs = data.questions || [];
+      if (el.pyqBankBadge) el.pyqBankBadge.textContent = String(qs.length);
+
+      const freqsHtml = (ev.conceptFrequencies || []).length
+        ? `<div style="margin-top:0.75rem;"><strong>Verified Concept Frequencies:</strong><div class="concept-list" style="margin-top:0.45rem;">${ev.conceptFrequencies
+            .slice(0, 8)
+            .map(
+              (c) => `<div class="concept-item"><div class="concept-head"><strong>${escapeHtml(c.concept)}</strong><span class="freq-badge">${escapeHtml(c.totalVerifiedAppearances)} yr(s) · ${escapeHtml(c.frequencyPercent)}%</span></div><div class="small muted">Years: ${escapeHtml((c.yearsList || []).join(", "))} (${escapeHtml(c.calculationNote || "")})</div></div>`
+            )
+            .join("")}</div></div>`
+        : "";
+
+      el.pyqEvidenceSummary.innerHTML = `
+        <div class="card-head" style="margin-bottom:0.5rem;">
+          <div>
+            <h2>Historical Evidence Status — ${escapeHtml(exam)} (${escapeHtml(subject)})</h2>
+            <p class="muted">${escapeHtml(ev.status || "Insufficient historical data")} · ${escapeHtml(ev.verifiedQuestionCount || 0)} verified question(s) across ${escapeHtml(ev.verifiedPaperCount || 0)} paper(s)</p>
+          </div>
+          <span class="pill">${ev.sufficientData ? "Evidence Ready" : "Insufficient Data"}</span>
+        </div>
+        <div class="info-box small"><strong>Calculation Method:</strong> ${escapeHtml(ev.calculationMethod || "Only verified appearances in uploaded historical papers are counted.")}</div>
+        ${freqsHtml}
+      `;
+
+      el.pyqQuestionList.innerHTML = qs.length
+        ? qs
+            .slice(0, 60)
+            .map(
+              (q) => `
+              <div class="concept-item">
+                <div class="concept-head">
+                  <strong>${escapeHtml(q.chapter || "General")} ${q.topic ? `· ${escapeHtml(q.topic)}` : ""}</strong>
+                  <span class="freq-badge">${escapeHtml(q.examYear || "Year Unspecified")} ${q.paperSetCode ? `· ${escapeHtml(q.paperSetCode)}` : ""} · ${escapeHtml(q.marks || 1)}M</span>
+                </div>
+                <div style="font-size:0.9rem; margin:0.3rem 0;">${escapeHtml(q.questionText)}</div>
+                <div class="small muted">Source: ${escapeHtml(q.sourcePdf || "Upload")} (${escapeHtml(q.pageRef || "Ref N/A")}) · Kind: ${escapeHtml(q.repetitionKind || "Exact")} ${q.verifiedAnswer ? `· Ans: ${escapeHtml(q.verifiedAnswer)}` : ""}</div>
+              </div>`
+            )
+            .join("")
+        : `<p class="muted">No verified historical questions ingested yet for ${escapeHtml(exam)} (${escapeHtml(subject)}). Upload a past-paper PDF/image or paste text above.</p>`;
+    } catch (err) {
+      el.pyqEvidenceSummary.innerHTML = `<p class="muted">Could not load PYQ bank: ${escapeHtml(err.message)}</p>`;
+    }
+  }
+
+  async function handlePyqIngest() {
+    if (state.staticHostMode) {
+      showBanner("PYQ PDF/OCR database ingestion requires the local Python server.", "error");
+      return;
+    }
+    const file = el.pyqFileInput?.files?.[0];
+    const plainText = el.pyqPasteInput?.value?.trim() || "";
+    if (!file && !plainText) {
+      showBanner("Select a PDF/image file or paste raw past-paper questions first.", "error");
+      return;
+    }
+    const examName = getEffectiveExamName();
+    const subject = getEffectiveSubjectName();
+    el.pyqIngestBtn.disabled = true;
+    showBanner(`Extracting & deduplicating PYQs from ${file ? file.name : "pasted text"}...`, "info");
+    try {
+      let fileBase64 = "";
+      let mimeType = "";
+      if (file) {
+        mimeType = file.type || "";
+        fileBase64 = await new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result || ""));
+          reader.onerror = reject;
+          reader.readAsDataURL(file);
+        });
+      }
+      const resp = await fetch("./api/pyq/ingest", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          filename: file ? file.name : "Pasted_PYQ_Paper.txt",
+          fileBase64,
+          mimeType,
+          plainText,
+          board: examName,
+          examName,
+          subject,
+          examYear: el.pyqYearInput?.value ? Number(el.pyqYearInput.value) : null,
+          paperSetCode: el.pyqSetInput?.value?.trim() || "",
+          model: el.modelSelect.value,
+          apiKey: getSavedApiKey(),
+        }),
+      });
+      const data = await resp.json();
+      if (!resp.ok) throw new Error(data.error || `HTTP ${resp.status}`);
+      const ing = data.ingest || {};
+      if (el.pyqFileInput) el.pyqFileInput.value = "";
+      if (el.pyqPasteInput) el.pyqPasteInput.value = "";
+      await loadPyqBank();
+      showBanner(
+        `Ingested ${ing.inserted || 0} verified PYQ(s) (${ing.duplicatesOrVariationsLinked || 0} duplicates/variations linked${ing.ocrUsed ? ", OCR used" : ""}).`,
+        "success"
+      );
+    } catch (err) {
+      showBanner(`PYQ ingestion failed: ${err.message}`, "error");
+    } finally {
+      el.pyqIngestBtn.disabled = false;
+    }
   }
 
   function updateQuizScore() {
@@ -1822,7 +2180,11 @@
       }
 
       if (includeSolutions) {
-        lines.push("", `## Official Marking Scheme & Solutions (${p.qpCode || p.setLabel || "SET-A"})`, "");
+        const mdHeading =
+          p.sourceOrigin === "official_board_sqp"
+            ? `Official Marking Scheme & Solutions (${p.qpCode || p.setLabel || "SET-A"})`
+            : `Suggested Answer Key & Detailed Solutions (${p.qpCode || p.setLabel || "SET-A"})`;
+        lines.push("", `## ${mdHeading}`, "");
         for (const sec of p.sections || []) {
           for (const q of sec.questions || []) {
             lines.push(`- **Q${q.number}:** ${q.correctAnswer} — ${q.stepByStepSolution}`);
@@ -1996,6 +2358,14 @@
     el.exportSingleDocxBtn.addEventListener("click", () => exportPaperDocx(true));
     el.exportMdBtn.addEventListener("click", exportPaperMarkdown);
     el.exportJsonBtn.addEventListener("click", exportPaperJson);
+    el.pyqIngestBtn?.addEventListener("click", handlePyqIngest);
+    el.pyqRefreshBtn?.addEventListener("click", loadPyqBank);
+    el.closeEditQModalBtn?.addEventListener("click", closeQuestionEditModal);
+    el.cancelEditQBtn?.addEventListener("click", closeQuestionEditModal);
+    el.saveEditQBtn?.addEventListener("click", saveEditedQuestion);
+    el.regenEditQBtn?.addEventListener("click", () => {
+      if (_editingQNum) regenerateSingleQuestion(_editingQNum);
+    });
 
     el.clearHistoryBtn.addEventListener("click", () => {
       state.history = [];

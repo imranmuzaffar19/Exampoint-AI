@@ -8,6 +8,7 @@ Serves the frontend from ./public and exposes JSON API endpoints for
 Google Gemini API + Google Search Grounding.
 """
 
+import base64
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -24,6 +25,11 @@ import urllib.parse
 import urllib.request
 
 import docx_exporter
+import exam_configs
+import pyq_engine
+import verifiers
+
+PYQ_BANK = pyq_engine.PyqBank()
 
 BASE_DIR = Path(__file__).resolve().parent
 PUBLIC_DIR = BASE_DIR
@@ -67,198 +73,7 @@ AVAILABLE_MODELS = [
     },
 ]
 
-EXAM_CATALOG = [
-    {
-        "id": "jee-main",
-        "name": "JEE Main",
-        "category": "National Competitive Exams",
-        "conductingBody": "National Testing Agency (NTA)",
-        "defaultMarks": 300,
-        "durationMinutes": 180,
-        "markingScheme": "+4 correct, -1 incorrect (MCQs & Numerical)",
-        "subjects": [
-            "All Subjects (PCM Combined)",
-            "Physics",
-            "Chemistry",
-            "Mathematics",
-        ],
-        "notes": "Covers Paper 1 (B.E./B.Tech) multi-shift trends across Jan & April sessions.",
-    },
-    {
-        "id": "jee-advanced",
-        "name": "JEE Advanced",
-        "category": "National Competitive Exams",
-        "conductingBody": "IITs (Rotational)",
-        "defaultMarks": 360,
-        "durationMinutes": 180,
-        "markingScheme": "Variable: Single/Multi-correct, Numerical, Matrix Match (partial & negative marking)",
-        "subjects": [
-            "All Subjects (PCM Combined)",
-            "Physics",
-            "Chemistry",
-            "Mathematics",
-        ],
-        "notes": "Analyzes Paper 1 & Paper 2 multi-concept questions and difficulty spikes.",
-    },
-    {
-        "id": "neet-ug",
-        "name": "NEET UG",
-        "category": "National Competitive Exams",
-        "conductingBody": "National Testing Agency (NTA)",
-        "defaultMarks": 720,
-        "durationMinutes": 180,
-        "markingScheme": "+4 correct, -1 incorrect (180 compulsory questions)",
-        "subjects": [
-            "All Subjects (PCB Combined)",
-            "Biology (Botany & Zoology)",
-            "Physics",
-            "Chemistry",
-        ],
-        "notes": "Tracks NCERT line-by-line weightage, assertion-reason, and statement-based trends.",
-    },
-    {
-        "id": "12th-cbse",
-        "name": "12th CBSE",
-        "category": "Class 12th Board Exams",
-        "conductingBody": "Central Board of Secondary Education (CBSE)",
-        "defaultMarks": 70,
-        "durationMinutes": 180,
-        "markingScheme": "No negative marking; MCQs, Assertion-Reason, Short, Case-Study & Long Answer",
-        "subjects": [
-            "Physics",
-            "Chemistry",
-            "Mathematics",
-            "Biology",
-            "English Core",
-            "Computer Science",
-            "Accountancy",
-            "Economics",
-            "Business Studies",
-        ],
-        "notes": "Includes CBSE rationalized NCERT syllabus & competency-based case study shift.",
-    },
-    {
-        "id": "12th-jkbose",
-        "name": "12th JKBOSE",
-        "category": "Class 12th Board Exams",
-        "conductingBody": "J&K Board of School Education (JKBOSE)",
-        "defaultMarks": 70,
-        "durationMinutes": 180,
-        "markingScheme": "No negative marking; Objective/MCQs, Very Short, Short, and Long Answer (with internal choice)",
-        "subjects": [
-            "Physics",
-            "Chemistry",
-            "Mathematics",
-            "Biology",
-            "English",
-            "Computer Science",
-            "Economics",
-            "Accountancy",
-        ],
-        "notes": "Covers Soft Zone & Hard Zone papers, JKBOSE blueprint & NCERT alignment.",
-    },
-    {
-        "id": "12th-isc",
-        "name": "12th ISC",
-        "category": "Class 12th Board Exams",
-        "conductingBody": "CISCE",
-        "defaultMarks": 70,
-        "durationMinutes": 180,
-        "markingScheme": "Section A (Objective/Short) + Section B/C (Analytical & Descriptive)",
-        "subjects": [
-            "Physics",
-            "Chemistry",
-            "Mathematics",
-            "Biology",
-            "English Literature",
-            "Computer Science",
-            "Commerce",
-            "Economics",
-        ],
-        "notes": "Tracks CISCE specimen and previous year paper distributions.",
-    },
-    {
-        "id": "10th-cbse",
-        "name": "10th CBSE",
-        "category": "Class 10th Board Exams",
-        "conductingBody": "Central Board of Secondary Education (CBSE)",
-        "defaultMarks": 80,
-        "durationMinutes": 180,
-        "markingScheme": "50% Competency-focused, MCQs, Short Answer, Long Answer & Case Studies",
-        "subjects": [
-            "Mathematics (Standard)",
-            "Mathematics (Basic)",
-            "Science",
-            "Social Science",
-            "English Language & Literature",
-        ],
-        "notes": "Covers CBSE 10th Standard/Basic and competency question evolution.",
-    },
-    {
-        "id": "10th-jkbose",
-        "name": "10th JKBOSE",
-        "category": "Class 10th Board Exams",
-        "conductingBody": "J&K Board of School Education (JKBOSE)",
-        "defaultMarks": 80,
-        "durationMinutes": 180,
-        "markingScheme": "No negative marking; Objective, Short & Long Answer with JKBOSE unit-wise marks",
-        "subjects": [
-            "Mathematics",
-            "Science (Physics, Chemistry, Bio)",
-            "Social Science",
-            "English",
-        ],
-        "notes": "Covers JKBOSE Class 10 Soft & Hard Zone previous year sets.",
-    },
-    {
-        "id": "cuet-ug",
-        "name": "CUET UG",
-        "category": "National Competitive Exams",
-        "conductingBody": "National Testing Agency (NTA)",
-        "defaultMarks": 250,
-        "durationMinutes": 60,
-        "markingScheme": "+5 correct, -1 incorrect (NCERT Class 12 Domain MCQs)",
-        "subjects": [
-            "Physics",
-            "Chemistry",
-            "Mathematics",
-            "Biology",
-            "Accountancy",
-            "Economics",
-            "General Test",
-            "English",
-        ],
-        "notes": "Tracks NCERT Class 12 domain-specific high-frequency MCQs.",
-    },
-    {
-        "id": "gate",
-        "name": "GATE",
-        "category": "National Competitive Exams",
-        "conductingBody": "IISc / IITs",
-        "defaultMarks": 100,
-        "durationMinutes": 180,
-        "markingScheme": "+1/+2 marks; -1/3 or -2/3 negative for MCQs, 0 negative for MSQ/NAT",
-        "subjects": [
-            "Computer Science & IT (CS)",
-            "Data Science & AI (DA)",
-            "Electronics & Comm. (EC)",
-            "Mechanical Engineering (ME)",
-            "Electrical Engineering (EE)",
-        ],
-        "notes": "Analyzes 10-year IIT/IISc GATE paper topic distribution & NAT/MSQ ratios.",
-    },
-    {
-        "id": "custom",
-        "name": "Custom Exam (Specify Any Exam)",
-        "category": "Custom",
-        "conductingBody": "User Specified",
-        "defaultMarks": 100,
-        "durationMinutes": 180,
-        "markingScheme": "Auto-detected via Google Search Grounding",
-        "subjects": ["General / Full Syllabus"],
-        "notes": "Enter any board, state, university, or competitive exam name.",
-    },
-]
+EXAM_CATALOG = exam_configs.EXAM_CATALOG
 
 
 def load_dotenv(path: Path, override: bool = False) -> None:
@@ -403,6 +218,7 @@ def _post_generate_content(
     temperature: float,
     use_search: bool,
     timeout: int,
+    extra_parts: list[dict] = None,
 ) -> dict:
     """Execute a single Gemini generateContent HTTP request."""
     _pace_gemini_dispatch()
@@ -419,9 +235,13 @@ def _post_generate_content(
     if not use_search:
         gen_config["responseMimeType"] = "application/json"
 
+    user_parts: list[dict] = [{"text": prompt}]
+    if extra_parts:
+        user_parts.extend(extra_parts)
+
     body = {
         "system_instruction": {"parts": [{"text": system_instruction}]},
-        "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+        "contents": [{"role": "user", "parts": user_parts}],
         "generationConfig": gen_config,
     }
     if use_search:
@@ -461,6 +281,7 @@ def call_gemini_with_search(
     temperature: float = 0.25,
     timeout: int = 140,
     use_search: bool = True,
+    extra_parts: list[dict] = None,
 ) -> tuple[dict, dict]:
     """Call Gemini generateContent with optional Google Search grounding and rate-limit retry/fallback."""
     safe_model = validate_model_name(model)
@@ -502,6 +323,7 @@ def call_gemini_with_search(
                     temperature=temperature,
                     use_search=cand_search,
                     timeout=cand_timeout,
+                    extra_parts=extra_parts,
                 )
                 effective_model = cand_model
                 if not cand_search and use_search and (last_error is not None or search_cooled):
@@ -887,101 +709,12 @@ OFFICIAL_CBSE_WEIGHTAGES = {
 
 
 def resolve_official_cbse_weightage(exam: str, subject: str) -> list[dict]:
-    """Return official CBSE chapter/unit marks distribution if available."""
-    ex = exam.lower()
-    sub = subject.lower()
-    if "cbse" not in ex:
-        return []
-    board_key = "12th cbse" if "12th" in ex else "10th cbse" if "10th" in ex else ""
-    if not board_key:
-        return []
-    for (b_key, s_key), table in OFFICIAL_CBSE_WEIGHTAGES.items():
-        if b_key == board_key and (s_key in sub or (s_key == "mathematics" and "math" in sub)):
-            return table
-    return []
-
-
-DELETED_CBSE_TOPICS = {
-    ("12th cbse", "physics"): {
-        "labels": [
-            "Cyclotron", "Van de Graaff generator", "Potentiometer", "Metre bridge",
-            "Carbon resistor colour code", "Earth's magnetism (angle of dip/declination)",
-            "Davisson-Germer experiment", "Radioactivity / α-β-γ decay law / half-life / mean life",
-            "Transistors (amplifier/oscillator/switch)", "Zener diode as voltage regulator", "Logic gates",
-        ],
-        "patterns": [
-            r"\bcyclotron\b", r"\bvan de graaff\b", r"\bpotentiometer\b",
-            r"\bmet(?:re|er)\s+bridge\b", r"\bdavisson[\s\-]+germer\b",
-            r"\b(?:alpha|beta|gamma)\s+decay\b|\bhalf[\s\-]+life\b|\bdecay\s+constant\b|\bradioactive\s+decay\s+law\b",
-            r"\b(?:angle\s+of\s+dip|magnetic\s+declination|earth(?:'s)?\s+magnetism)\b",
-            r"\bzener\s+diode\b|\bvoltage\s+regulator\b|\btransistor\b|\blogic\s+gates?\b|\b(?:and|or|nand|nor|not)\s+gate\b",
-        ],
-    },
-    ("12th cbse", "mathematics"): {
-        "labels": [
-            "Equations of Planes / angle between planes / distance of point from plane",
-            "Rolle's Theorem & Lagrange's Mean Value Theorem",
-            "Tangents and Normals", "Approximations using differentials",
-            "Binary Operations", "Elementary row/column transformations for matrix inverse",
-            "Scalar Triple Product", "Bernoulli Trials & Binomial Distribution",
-        ],
-        "patterns": [
-            r"\b(?:equation\s+of\s+(?:a|the|two)\s+planes?|normal\s+vector\s+of\s+plane|angle\s+between\s+(?:two\s+)?planes?|coplanarity\s+of\s+(?:two\s+)?lines|distance\s+of\s+a\s+point\s+from\s+a\s+plane)\b",
-            r"\brolle(?:'s)?\s+theorem\b|\blagrange(?:'s)?\s+mean\s+value\b|\bmean\s+value\s+theorem\b",
-            r"\bequation\s+of\s+(?:the\s+)?tangent\b|\bequation\s+of\s+(?:the\s+)?normal\b|\btangents?\s+and\s+normals?\b",
-            r"\bbinary\s+operation\b",
-            r"\belementary\s+(?:row|column)\s+(?:transformation|operation)s?\b",
-            r"\bbernoulli\s+trials\b|\bbinomial\s+distribution\b",
-            r"\bscalar\s+triple\s+product\b",
-        ],
-    },
-    ("12th cbse", "chemistry"): {
-        "labels": [
-            "Solid State", "Surface Chemistry", "Metallurgy / Extraction of Metals",
-            "p-Block Elements (Groups 15-18)", "Polymers", "Chemistry in Everyday Life",
-        ],
-        "patterns": [
-            r"\bbragg(?:'s)?\s+equation\b|\bschottky\s+defect\b|\bfrenkel\s+defect\b|\bsolid\s+state\b",
-            r"\bellingham\s+diagram\b|\bzone\s+refining\b|\bfroth\s+floatation\b",
-            r"\bfreundlich\b|\bsurface\s+chemistry\b|\btyndall\s+effect\b",
-            r"\b(?:bakelite|nylon[\s\-]?6|buna[\s\-]?s|teflon|polymeri[sz]ation)\b",
-            r"\b(?:haber(?:'s)?\s+process|contact\s+process|ostwald\s+process|interhalogen|xenon\s+fluoride)\b",
-        ],
-    },
-    ("10th cbse", "science"): {
-        "labels": [
-            "Periodic Classification of Elements", "Sources of Energy",
-            "Management of Natural Resources", "Electric Motor & Electric Generator (EMI)",
-        ],
-        "patterns": [
-            r"\bdobereiner\b|\bnewland(?:'s)?\s+octaves\b|\bmendeleev\b",
-            r"\belectric\s+motor\b|\belectric\s+generator\b|\bfleming(?:'s)?\s+right[\s\-]+hand\b",
-        ],
-    },
-    ("10th cbse", "mathematics"): {
-        "labels": [
-            "Euclid's Division Lemma", "Cross-Multiplication Method",
-            "Frustum of a Cone", "Ogive / Cumulative Frequency Graph", "Geometrical Constructions",
-        ],
-        "patterns": [
-            r"\beuclid(?:'s)?\s+division\s+lemma\b|\bfrustum\s+of\s+a\s+cone\b|\bcross[\s\-]+multiplication\s+method\b|\bogive\b",
-        ],
-    },
-}
+    """Return official CBSE chapter/unit marks distribution from exam_configs."""
+    return exam_configs.resolve_official_cbse_weightage(exam, subject)
 
 
 def resolve_deleted_cbse_topics(exam: str, subject: str) -> dict:
-    ex = str(exam or "").lower()
-    sub = str(subject or "").lower()
-    if "cbse" not in ex:
-        return {"labels": [], "patterns": []}
-    board_key = "12th cbse" if "12th" in ex else "10th cbse" if "10th" in ex else ""
-    if not board_key:
-        return {"labels": [], "patterns": []}
-    for (b_key, s_key), data in DELETED_CBSE_TOPICS.items():
-        if b_key == board_key and (s_key in sub or (s_key == "mathematics" and "math" in sub)):
-            return data
-    return {"labels": [], "patterns": []}
+    return exam_configs.resolve_deleted_topics(exam, subject)
 
 
 def format_deleted_topics_constraint(exam: str, subject: str, appearing_year: str) -> str:
@@ -1041,135 +774,9 @@ def format_weightage_constraints(weightage_table: list[dict], subject: str = "")
     return "\n".join(lines)
 
 
-def resolve_board_blueprint(exam: str, subject: str, syllabus_ctx: dict = None) -> dict:
-    """Return official board blueprint (exact question count, marks, sections, internal choices)."""
-    ex = exam.lower()
-    sub = subject.lower()
-
-    if "12th cbse" in ex:
-        if any(k in sub for k in ("math", "account", "econom", "business", "english")):
-            return {
-                "totalQuestions": 38 if "math" in sub else 34,
-                "maxMarks": 80,
-                "durationMinutes": 180,
-                "officialMcqs": 20 if "math" in sub else 20,
-                "strictExactCount": True,
-                "sectionsGuide": (
-                    "Exact CBSE 80-Mark 5-Section Pattern (38 questions for Maths: Section A = 18 MCQs + 2 Assertion-Reason of 1 mark each; "
-                    "Section B = 5 Very Short Answer of 2 marks each; Section C = 6 Short Answer of 3 marks each; "
-                    "Section D = 4 Long Answer of 5 marks each; Section E = 3 Case-Study questions of 4 marks each; "
-                    "or for Commerce/English: 34 questions across 80 marks). Include internal OR choice (`orQuestion`) in select Sections B, C, and D questions."
-                ),
-            }
-        return {
-            "totalQuestions": 33,
-            "maxMarks": 70,
-            "durationMinutes": 180,
-            "officialMcqs": 16,
-            "strictExactCount": True,
-            "sectionsGuide": (
-                "Exact CBSE 70-Mark 5-Section Pattern (33 questions total): "
-                "Section A = 16 questions of 1 mark each (12 MCQs + 4 Assertion-Reason MCQs); "
-                "Section B = 5 Very Short Answer subjective questions of 2 marks each (1 with OR internal choice); "
-                "Section C = 7 Short Answer subjective questions of 3 marks each (1 with OR internal choice); "
-                "Section D = 2 Case-Study / Source-Based questions of 4 marks each (subjective sub-parts); "
-                "Section E = 3 Long Answer subjective questions of 5 marks each (all 3 with OR internal choice via `orQuestion`)."
-            ),
-        }
-
-    if "12th jkbose" in ex:
-        if any(k in sub for k in ("physics", "chem", "bio")):
-            return {
-                "totalQuestions": 31,
-                "maxMarks": 70,
-                "durationMinutes": 180,
-                "officialMcqs": 10,
-                "strictExactCount": True,
-                "sectionsGuide": (
-                    "Exact JKBOSE Class 12 70-Mark 4-Section Pattern (31 questions total): "
-                    "Section A = 10 Objective/MCQ questions of 1 mark each (10 marks); "
-                    "Section B = 9 Very Short Answer subjective questions of 2 marks each (18 marks); "
-                    "Section C = 9 Short Answer subjective questions of 3 marks each (27 marks); "
-                    "Section D = 3 Long Answer subjective questions of 5 marks each (15 marks), EACH with an internal OR choice (`orQuestion`) from the same unit."
-                ),
-            }
-        return {
-            "totalQuestions": 28,
-            "maxMarks": 80,
-            "durationMinutes": 180,
-            "officialMcqs": 10,
-            "strictExactCount": False,
-            "sectionsGuide": (
-                "Official JKBOSE Class 12 80-Mark 4-Section Pattern (Section A Objective/MCQ 1M, Section B VSA 2M, "
-                "Section C SA 3M/4M, Section D Long Answer 5M/6M with internal OR choices via `orQuestion`)."
-            ),
-        }
-
-    if "10th cbse" in ex:
-        total = 39 if "science" in sub else 38 if "math" in sub else 37
-        return {
-            "totalQuestions": total,
-            "maxMarks": 80,
-            "durationMinutes": 180,
-            "officialMcqs": 20,
-            "strictExactCount": True,
-            "sectionsGuide": (
-                f"Exact CBSE Class 10 80-Mark 5-Section Pattern ({total} questions total): "
-                "Section A = 20 Objective/MCQ/Assertion-Reason of 1 mark each; "
-                "Section B = 6 VSA of 2 marks each; Section C = 7 SA of 3 marks each; "
-                "Section D = 3 LA of 5 marks each (with OR internal choices); Section E = 3 Case-Study of 4 marks each."
-            ),
-        }
-
-    if "10th jkbose" in ex:
-        return {
-            "totalQuestions": 28,
-            "maxMarks": 80,
-            "durationMinutes": 180,
-            "officialMcqs": 10,
-            "strictExactCount": False,
-            "sectionsGuide": (
-                "Official JKBOSE Class 10 80-Mark 4-Section Pattern: Section A Objective/MCQ (1M), "
-                "Section B VSA (2M), Section C SA (3M/4M), Section D Long Answer (5M with OR internal choices via `orQuestion`)."
-            ),
-        }
-
-    if "jee main" in ex:
-        is_all = "all" in sub or "pcm" in sub
-        total = 75 if is_all else 25
-        return {
-            "totalQuestions": total,
-            "maxMarks": total * 4,
-            "durationMinutes": 180 if is_all else 60,
-            "officialMcqs": 60 if is_all else 20,
-            "strictExactCount": True,
-            "sectionsGuide": (
-                f"Official NTA JEE Main Pattern ({total} questions: {20 if not is_all else 60} Single-Choice MCQs + "
-                f"{5 if not is_all else 15} Compulsory Numerical Value questions with +4/-1 marking)."
-            ),
-        }
-
-    if "neet" in ex:
-        is_all = "all" in sub or "pcb" in sub
-        total = 90 if "bio" in sub else 45 if not is_all else 90
-        return {
-            "totalQuestions": total,
-            "maxMarks": total * 4,
-            "durationMinutes": 90 if total == 90 else 45,
-            "officialMcqs": total,
-            "strictExactCount": True,
-            "sectionsGuide": f"Official NTA NEET UG NCERT-based MCQ Pattern ({total} compulsory MCQs, +4/-1 marking).",
-        }
-
-    syl_format = (syllabus_ctx or {}).get("paperFormatSummary") or ""
-    return {
-        "totalQuestions": 25,
-        "maxMarks": 100,
-        "durationMinutes": 180,
-        "officialMcqs": 10,
-        "strictExactCount": False,
-        "sectionsGuide": syl_format or "Follow the official latest exam blueprint, marks distribution, and internal choice rules.",
-    }
+def resolve_board_blueprint(exam: str, subject: str, syllabus_ctx: dict = None, appearing_year: str = "") -> dict:
+    """Delegate authoritative board/competitive exam blueprint resolution to exam_configs."""
+    return exam_configs.resolve_exam_blueprint(exam, subject, appearing_year, syllabus_ctx)
 
 
 def build_paper_prompt(
@@ -1191,9 +798,26 @@ def build_paper_prompt(
     analysis_context = payload.get("analysisContext") or {}
     active_syllabus = syllabus_ctx or payload.get("syllabusContext") or {}
 
-    board_bp = resolve_board_blueprint(exam, subject, active_syllabus)
+    board_bp = resolve_board_blueprint(exam, subject, active_syllabus, appearing_year=appearing_year)
     cbse_weightage = resolve_official_cbse_weightage(exam, subject)
     weightage_block = format_weightage_constraints(cbse_weightage, subject)
+    deleted_topics_block = format_deleted_topics_constraint(exam, subject, appearing_year)
+    deleted_patterns = exam_configs.resolve_deleted_topics(exam, subject, appearing_year)["patterns"]
+    verified_pyq_candidates = PYQ_BANK.select_diverse_candidates(
+        exam_name=exam,
+        subject=subject,
+        deleted_patterns=deleted_patterns,
+        limit=12,
+    )
+    pyq_bank_block = (
+        "- VERIFIED HISTORICAL QUESTION BANK EVIDENCE (prioritize adapting/incorporating these verified archetypes with full traceability, preserving diversity):\n  * "
+        + "\n  * ".join(
+            f"[{q.get('examYear') or 'Year N/A'} | {q.get('chapter') or 'Gen'} | {q.get('marks')}M] {str(q.get('questionText') or '')[:160]}"
+            for q in verified_pyq_candidates
+        )
+        if verified_pyq_candidates
+        else "- VERIFIED PYQ BANK STATUS: No local uploaded past-paper PDFs matched this exam/subject. NEVER invent fake past-paper years, set codes, or percentages — tag `pyqReference` as 'AI Practice (Synthesized from Blueprint)' and `probabilityTag` as 'Blueprint High-Yield'."
+    )
     raw_q_count = payload.get("questionCount")
     if raw_q_count in (None, "", "board-standard"):
         question_count = board_bp["totalQuestions"]
@@ -1256,7 +880,20 @@ def build_paper_prompt(
         else ""
     )
 
-    prompt = f"""Generate an authentic, official board-standard sample question paper + separate official marking scheme grounded in authentic PYQs from the last {years} years ({start_year}–2026):
+    ar_nums = board_bp.get("assertionReasonNumbers") or []
+    ar_note = (
+        f"- MANDATORY ASSERTION-REASON FORMAT FOR Q{', Q'.join(str(n) for n in ar_nums)}: Each MUST have \"type\": \"Assertion-Reason\", \"questionText\": \"Assertion (A): <statement>\\nReason (R): <statement>\", and \"options\": {json.dumps(exam_configs.STANDARD_AR_OPTIONS)}."
+        if is_board_standard and ar_nums
+        else ""
+    )
+    or_hint = (
+        "- MANDATORY INTERNAL CHOICE SLOTS: Populate `orQuestion` (`{questionText, stepByStepSolution, correctAnswer}`) on at least: "
+        + (", ".join(f"{r['name']} (>={r['minOr']} OR)" for r in (board_bp.get("sectionRules") or []) if r.get("minOr")))
+        if is_board_standard and board_bp.get("sectionRules")
+        else ""
+    )
+
+    prompt = f"""Generate an authentic, official board-standard sample question paper + separate suggested answer key grounded in authentic PYQs from the last {years} years ({start_year}–2026):
 - Exam: {exam}
 - Subject: {subject}
 - Authentic PYQ Archive Basis: Last {years} Years ({start_year}–2026 official board/exam papers)
@@ -1269,10 +906,13 @@ def build_paper_prompt(
 - EXACT Total Questions Required: {question_count}
 - Section & Question Structure: {blueprint_guide}
 - Question Type Mix Rule: {mcq_mode_label}
+{ar_note}
+{or_hint}
 {weightage_block}
 {deleted_topics_block}
 {syllabus_block}
 {context_line}
+{pyq_bank_block}
 {avoid_block}
 {f"CRITICAL CORRECTION FROM PREVIOUS ATTEMPT: {correction_note}" if correction_note else ""}
 
@@ -1323,13 +963,13 @@ Return ONLY a single valid JSON object with this exact schema:
 STRICT RULES (DO NOT VIOLATE):
 1. Number questions sequentially from 1 to {question_count}. Total questions across all sections MUST equal EXACTLY {question_count}.
 2. Match the official board section structure, marks per question (so total marks across compulsory questions = {board_bp["maxMarks"]}), and standard rigor.
-3. For subjective questions (Very Short Answer, Short Answer, Case Study, Long Answer, Numerical), set `"options": []`.
-4. Include internal choice (`"orQuestion": {{"questionText": "...", "stepByStepSolution": "...", "correctAnswer": "..."}}` with ALL 3 non-empty fields) in Long Answer (Section D/E) and select Short Answer questions — NEVER put `(OR)` inline inside `questionText`; otherwise set `"orQuestion": null`.
-5. Count of MCQ / Assertion-Reason questions with non-empty `"options"` MUST BE <= {max_mcqs}.
-6. SOLVABILITY & ARITHMETIC ACCURACY (CRITICAL): Design numbers backward from clean exact results so every calculation works cleanly. Every required constant, value, condition, and replacement rule ("with replacement" or "without replacement" for probability draws) MUST appear in `questionText`. NEVER reference unseen diagrams ("shown in figure below" without full coordinates/values). Double-check every `+`, `-`, `×`, `÷`, power, root, derivative/integral, matrix/system back-substitution, and unit conversion. For every MCQ, `correctAnswer` MUST match ONE of the 4 `options` verbatim and all 4 options must be distinct.
-7. ONLY include topics present in the {appearing_year} syllabus; NEVER ask deleted/excluded topics (including ALL topics listed in the Strictly Forbidden Deleted Topics block above).
-8. Write clean NCERT/CBSE textbook Marking Scheme text in `stepByStepSolution` (2-4 lines with mark-breakup like [1] + [1]) — NEVER write self-talk/notes to yourself. For multi-part / Case Study questions with `(i)`, `(ii)`, etc., `correctAnswer` MUST state EVERY sub-part's answer `(i) ...; (ii) ...` (NEVER write placeholders like `"See stepByStepSolution"` or `"Derivation steps shown"` — state the final derived equation/expression!).
-9. Write math in plain readable Unicode (`×`, `÷`, `√`, `π`, `Δ`, `θ`, `Ω`, `→`, `≤`, `≥`, `±`, `²`, `³`, `⁻¹`) — do NOT use raw `$...$` or LaTeX backslash commands, and do NOT put `(A)`/`A.` prefixes inside `options` strings if plain option text is sufficient.
+3. ASSERTION-REASON ENFORCEMENT: Wherever the blueprint specifies Assertion-Reason (e.g., Q19–Q20 in 12th CBSE Maths; Q13–Q16 in 12th CBSE Physics), EVERY such question MUST contain both `"Assertion (A): ..."` and `"Reason (R): ..."` in `questionText`, `"type": "Assertion-Reason"`, and the 4 standard Assertion-Reason options. NEVER place an ordinary MCQ in an Assertion-Reason slot!
+4. MANDATORY INTERNAL OR CHOICES: Strictly satisfy every section's minimum `orQuestion` count (e.g., 12th CBSE Maths requires AT LEAST 2 in Section B, 3 in Section C, 2 in Section D, and 2 in Section E via `"orQuestion": {{"questionText": "...", "stepByStepSolution": "...", "correctAnswer": "..."}}` with equal marks & comparable difficulty). ZERO OR choices for JEE/NEET!
+5. ZERO INTRA-PAPER DUPLICATION: Every question within Q1..Q{question_count} MUST test a distinct concept/archetype (e.g., NEVER test the same equivalence relation example in both Q1 and Q21).
+6. SOLVABILITY & ARITHMETIC ACCURACY (CRITICAL): Design numbers backward from clean exact results so every calculation works cleanly. Always specify `"scalar projection"` or `"vector projection"` explicitly (never unqualified `"projection"`). Every required constant, value, condition, and replacement rule ("with replacement" or "without replacement") MUST appear in `questionText`. NEVER reference unseen diagrams. For every MCQ, `correctAnswer` MUST match ONE of the 4 strictly unique `options` verbatim.
+7. ONLY include topics present in the {appearing_year} syllabus; NEVER ask deleted/excluded topics (including ALL topics listed in Strictly Forbidden Deleted Topics above).
+8. Write clean textbook steps in `stepByStepSolution` (2-4 lines with mark-breakup like [1] + [1]) — NEVER write self-talk/notes to yourself. Never label an independently generated key as "Official CBSE Marking Scheme". For multi-part / Case Study questions with `(i)`, `(ii)`, etc., `correctAnswer` MUST state EVERY sub-part's answer `(i) ...; (ii) ...`.
+9. Write math in plain readable Unicode (`×`, `÷`, `√`, `π`, `Δ`, `θ`, `Ω`, `→`, `≤`, `≥`, `±`, `²`, `³`, `⁻¹`) — do NOT use raw `$...$` or LaTeX backslash commands.
 10. CHAPTER MARKS ALLOCATION: Distribute compulsory question marks strictly according to the Official CBSE Unit/Chapter Marks Weightage table above (and total marks across all compulsory questions = {board_bp["maxMarks"]}).
 """
     return system_instruction, prompt
@@ -1429,7 +1069,11 @@ Return ONLY valid JSON:
 }}
 Rules:
 - Return one entry in `results` for EVERY question number in the batch.
-- CRITICAL: If any item includes a non-empty `detectedIssues` field, you MUST NOT leave the faulty field as `null` — explicitly fix EVERY listed issue (e.g., for "Duplicate MCQ options", provide 4 strictly unique values in `fixedOptions` and copy the right one into `verifiedCorrectAnswer`; for deleted syllabus/missing replacement/sub-part, rewrite completely).
+- CRITICAL: If any item includes a non-empty `detectedIssues` field, you MUST NOT leave the faulty field as `null` — explicitly fix EVERY listed issue:
+  * If `detectedIssues` mentions Assertion-Reason: rewrite `fixedQuestionText` to start with "Assertion (A): <true/false mathematical or physical statement>\nReason (R): <supporting or false statement>", set `fixedOptions` to exact standard 4 A-R choices {json.dumps(exam_configs.STANDARD_AR_OPTIONS)}, and set `verifiedCorrectAnswer` verbatim to the verified option.
+  * If `detectedIssues` mentions internal OR choice: provide a full equivalent `fixedOrQuestion` `{{"questionText": "...", "stepByStepSolution": "...", "correctAnswer": "..."}}` within the same unit & marks.
+  * If `detectedIssues` mentions redundant/overlap: replace `fixedQuestionText`, `verifiedSolution`, `verifiedCorrectAnswer` with a completely fresh subtopic in the same unit & chapter.
+  * If `detectedIssues` mentions Duplicate MCQ options or projection/replacement ambiguity: fix all options/wording explicitly.
 - Write all math in crisp plain Unicode (×, ÷, √, π, ±, ≤, ≥, ≠, ∈, △, ∠, ², ³, ⁻¹) — NO `$` or LaTeX backslashes."""
 
     res, _ = call_gemini_with_search(
@@ -1731,8 +1375,39 @@ def audit_and_repair_paper(api_key: str, model: str, paper: dict, appearing_year
         except Exception:
             pass
 
-    # Targeted final repair loop (up to 2 rounds) ONLY for any question still flagged deterministically
-    remaining = find_integrity_issues(paper)
+    # Targeted final repair loop (up to 2 rounds) combining deterministic integrity + QA blockers (A-R slots, OR deficits, redundancies)
+    def _collect_repair_targets(p_obj: dict, qa_obj: dict) -> list[dict]:
+        err_map: dict[int, list[str]] = {}
+        for r in find_integrity_issues(p_obj):
+            err_map.setdefault(int(r["number"]), []).extend(r["reasons"])
+        for cerr in qa_obj.get("criticalErrors") or []:
+            s_err = str(cerr)
+            m_q = re.match(r"Q(\d+)\b", s_err)
+            if m_q:
+                err_map.setdefault(int(m_q.group(1)), []).append(s_err)
+            m_sec = re.match(r"(Section\s+[A-E]):\s*missing mandatory internal OR choices \(found (\d+), required at least (\d+)\)", s_err)
+            if m_sec:
+                sec_name, found_or, req_or = m_sec.group(1), int(m_sec.group(2)), int(m_sec.group(3))
+                need = max(0, req_or - found_or)
+                for sec in p_obj.get("sections") or []:
+                    if sec_name.lower() in str(sec.get("sectionName") or "").lower():
+                        for q in sec.get("questions") or []:
+                            if need <= 0:
+                                break
+                            if not exam_configs._question_has_or_choice(q):
+                                err_map.setdefault(int(q["number"]), []).append(f"Add mandatory equivalent internal OR choice (`fixedOrQuestion`) in {sec_name}")
+                                need -= 1
+        for r_info in qa_obj.get("redundancies") or []:
+            q2_num = r_info.get("q2")
+            if q2_num:
+                err_map.setdefault(int(q2_num), []).append(
+                    f"Redundant with Q{r_info.get('q1')}: rewrite completely using a different theorem/archetype in the same chapter"
+                )
+        return [{"number": k, "reasons": list(dict.fromkeys(v))} for k, v in err_map.items()]
+
+    qa_report = verifiers.audit_and_score_paper_quality(paper, pyq_bank=PYQ_BANK)
+    remaining = _collect_repair_targets(paper, qa_report)
+
     for _ in range(2):
         if not remaining:
             break
@@ -1747,7 +1422,7 @@ def audit_and_repair_paper(api_key: str, model: str, paper: dict, appearing_year
                             "number": q.get("number"),
                             "unit": q.get("unit"),
                             "chapter": q.get("chapter"),
-                            "type": q.get("type"),
+                            "type": "Assertion-Reason" if any("Assertion-Reason" in r for r in reasons_by_num.get(q.get("number"), "").split(";")) else q.get("type"),
                             "marks": q.get("marks"),
                             "detectedIssues": reasons_by_num.get(q.get("number"), ""),
                             "questionText": q.get("questionText"),
@@ -1768,18 +1443,33 @@ def audit_and_repair_paper(api_key: str, model: str, paper: dict, appearing_year
             )
             fix_map = {it["number"]: it for it in fix_items if isinstance(it, dict) and it.get("number") is not None}
             patched_count += _apply_audit_items(paper, fix_map)
+            # Ensure repaired Assertion-Reason slots hold canonical A-R type & standard options if A/R text exists
+            for sec in paper.get("sections") or []:
+                for q in sec.get("questions") or []:
+                    if "assertion" in str(reasons_by_num.get(q.get("number"), "")).lower() and re.search(r"Assertion\s*(?:\(\s*A\s*\))?\s*:", str(q.get("questionText") or ""), re.I):
+                        q["type"] = "Assertion-Reason"
+                        if not q.get("options") or not any("explanation" in str(o).lower() for o in q.get("options") or []):
+                            q["options"] = list(exam_configs.STANDARD_AR_OPTIONS)
             paper = enforce_mcq_consistency(paper)
-            remaining = find_integrity_issues(paper)
+            qa_report = verifiers.audit_and_score_paper_quality(paper, pyq_bank=PYQ_BANK)
+            remaining = _collect_repair_targets(paper, qa_report)
         except Exception:
             break
 
+    paper["answerKeyTitle"] = (
+        f"OFFICIAL MARKING SCHEME & SOLUTIONS ({paper.get('qpCode') or paper.get('setLabel') or 'SET-A'})"
+        if paper.get("sourceOrigin") == "official_board_sqp"
+        else f"SUGGESTED ANSWER KEY & DETAILED SOLUTIONS ({paper.get('qpCode') or paper.get('setLabel') or 'SET-A'})"
+    )
+    paper["qualityReport"] = qa_report
     paper["auditMeta"] = {
-        "verified": batches_ok == len(batches) and critic_ok and len(remaining) == 0,
+        "verified": batches_ok == len(batches) and critic_ok and qa_report["ready"],
         "criticVerified": critic_ok,
         "auditedBatches": batches_ok,
         "totalBatches": len(batches),
         "patchedCount": patched_count,
         "remainingIssues": remaining,
+        "qualityScore": qa_report["score"],
     }
     return paper
 
@@ -2160,13 +1850,13 @@ class ExampointHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(payload)
 
-    def _read_json_body(self) -> dict:
+    def _read_json_body(self, max_bytes: int = 20_000_000) -> dict:
         try:
             length = int(self.headers.get("Content-Length") or 0)
         except ValueError:
             raise ValueError("Invalid Content-Length header.")
-        if length <= 0 or length > 2_000_000:
-            raise ValueError("Request body is empty or exceeds 2MB limit.")
+        if length <= 0 or length > max_bytes:
+            raise ValueError("Request body is empty or exceeds size limit.")
         raw = self.rfile.read(length).decode("utf-8")
         try:
             data = json.loads(raw)
@@ -2188,12 +1878,40 @@ class ExampointHandler(BaseHTTPRequestHandler):
                     "serverKeyConfigured": bool(os.environ.get("GEMINI_API_KEY", "").strip()),
                     "defaultModel": DEFAULT_MODEL,
                     "models": AVAILABLE_MODELS,
+                    "sympyAvailable": verifiers._SYMPY_AVAILABLE,
+                    "pypdfAvailable": pyq_engine.PdfReader is not None,
                 },
             )
             return
 
         if path == "/api/exams":
             self._send_json(200, {"exams": EXAM_CATALOG})
+            return
+
+        if path == "/api/configs":
+            self._send_json(
+                200,
+                {
+                    "exams": exam_configs.EXAM_CATALOG,
+                    "chapters": {
+                        "12th_cbse_mathematics": exam_configs.CBSE_12_MATH_CHAPTERS,
+                        "12th_cbse_physics": exam_configs.CBSE_12_PHYSICS_CHAPTERS,
+                    },
+                    "weightages": {
+                        f"{k[0]}::{k[1]}": v for k, v in exam_configs.OFFICIAL_CBSE_WEIGHTAGES.items()
+                    },
+                },
+            )
+            return
+
+        if path == "/api/pyq/bank":
+            qs = urllib.parse.parse_qs(parsed.query or "")
+            exam_name = (qs.get("exam") or [""])[0].strip()
+            subject = (qs.get("subject") or [""])[0].strip()
+            chapter = (qs.get("chapter") or [""])[0].strip()
+            questions = PYQ_BANK.list_questions(exam_name=exam_name, subject=subject, chapter=chapter, limit=250)
+            evidence = PYQ_BANK.analyze_evidence(exam_name=exam_name, subject=subject)
+            self._send_json(200, {"questions": questions, "evidence": evidence})
             return
 
         if path == "/api/progress":
@@ -2210,14 +1928,46 @@ class ExampointHandler(BaseHTTPRequestHandler):
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
 
-        if path not in ("/api/analyze", "/api/syllabus", "/api/generate-paper", "/api/generate-papers", "/api/verify-papers", "/api/export-docx"):
+        allowed_posts = (
+            "/api/analyze",
+            "/api/syllabus",
+            "/api/generate-paper",
+            "/api/generate-papers",
+            "/api/verify-papers",
+            "/api/export-docx",
+            "/api/pyq/ingest",
+            "/api/paper/validate",
+            "/api/paper/regenerate-question",
+        )
+        if path not in allowed_posts:
             self._send_json(404, {"error": f"Unknown API route: {path}"})
             return
 
         try:
-            payload = self._read_json_body()
+            payload = self._read_json_body(max_bytes=20_000_000 if path == "/api/pyq/ingest" else 4_000_000)
         except ValueError as exc:
             self._send_json(400, {"error": str(exc)})
+            return
+
+        if path == "/api/paper/validate":
+            paper = payload.get("paper")
+            if not isinstance(paper, dict):
+                self._send_json(400, {"error": "Missing paper object to validate."})
+                return
+            paper = enforce_mcq_consistency(paper)
+            is_bs = bool(payload.get("isBoardStandard", True))
+            q_override = payload.get("questionCountOverride")
+            m_override = payload.get("maxMcqsOverride")
+            qa = verifiers.audit_and_score_paper_quality(
+                paper,
+                is_board_standard=is_bs,
+                max_mcqs_override=m_override,
+                question_count_override=q_override,
+                pyq_bank=PYQ_BANK,
+            )
+            paper["qualityReport"] = qa
+            paper["auditMeta"] = {**(paper.get("auditMeta") or {}), "verified": qa["ready"], "qualityScore": qa["score"]}
+            self._send_json(200, {"paper": paper, "qualityReport": qa})
             return
 
         if path == "/api/export-docx":
@@ -2325,6 +2075,144 @@ class ExampointHandler(BaseHTTPRequestHandler):
                         "papers": verified,
                     },
                 )
+            elif path == "/api/pyq/ingest":
+                filename = str(payload.get("filename") or "Uploaded_PYQ").strip()
+                board = str(payload.get("board") or payload.get("examName") or "CBSE").strip()
+                exam_name = str(payload.get("examName") or "12th CBSE").strip()
+                level_class = str(payload.get("levelClass") or "").strip()
+                subject = str(payload.get("subject") or "Mathematics").strip()
+                exam_year = payload.get("examYear")
+                try:
+                    exam_year = int(exam_year) if exam_year not in (None, "", 0) else None
+                except (TypeError, ValueError):
+                    exam_year = None
+                paper_set_code = str(payload.get("paperSetCode") or "").strip()
+                plain_text = str(payload.get("plainText") or "").strip()
+                raw_b64 = str(payload.get("fileBase64") or "").strip()
+                raw_bytes = None
+                mime_type = str(payload.get("mimeType") or "").strip()
+                if raw_b64:
+                    raw_bytes, parsed_mime = pyq_engine.decode_base64_payload(raw_b64)
+                    mime_type = mime_type or parsed_mime
+
+                def _extract_txt(chunk_text: str, page_ref: str) -> list[dict]:
+                    sys_i = "Extract authentic historical examination questions verbatim from raw document text. Never invent missing years or answers. Respond ONLY with JSON."
+                    pr = f"""Extract all examination questions from this document excerpt ({exam_name} {subject}, ref={page_ref}).
+Return JSON:
+{{
+  "questions": [
+    {{
+      "questionText": "verbatim question text (preserve math, conditions & sub-parts)",
+      "chapter": "best matching chapter name",
+      "topic": "specific concept/topic",
+      "subtopic": "",
+      "marks": 1,
+      "questionType": "MCQ | Assertion-Reason | Very Short Answer | Short Answer | Case Study | Long Answer",
+      "options": [],
+      "verifiedAnswer": "only if answer key present in excerpt, else ''",
+      "pageRef": "{page_ref}"
+    }}
+  ]
+}}
+Text:\n{chunk_text[:18000]}"""
+                    parsed_res, _ = call_gemini_with_search(api_key=api_key, model=model, prompt=pr, system_instruction=sys_i, temperature=0.0, timeout=90, use_search=False)
+                    return [q for q in (parsed_res.get("questions") or []) if isinstance(q, dict)]
+
+                def _ocr_bytes(doc_bytes: bytes, mtype: str, page_ref: str) -> list[dict]:
+                    sys_i = "Perform accurate OCR + math/physics symbol transcription on this scanned examination paper. Never invent missing text or years. Respond ONLY with JSON."
+                    pr = f"""Transcribe EVERY question from this scanned {exam_name} {subject} examination document accurately into Unicode math/physics notation.
+Return JSON: {{"questions": [{{"questionText": "...", "chapter": "...", "topic": "...", "marks": 1, "questionType": "MCQ | Assertion-Reason | VSA | SA | Case Study | LA", "options": [], "verifiedAnswer": "", "pageRef": "{page_ref}"}}]}}"""
+                    extra = [{"inlineData": {"mimeType": mtype, "data": base64.b64encode(doc_bytes).decode("ascii")}}]
+                    parsed_res, _ = call_gemini_with_search(api_key=api_key, model=model, prompt=pr, system_instruction=sys_i, temperature=0.0, timeout=120, use_search=False, extra_parts=extra)
+                    return [q for q in (parsed_res.get("questions") or []) if isinstance(q, dict)]
+
+                res = PYQ_BANK.ingest_document(
+                    filename=filename,
+                    raw_bytes=raw_bytes,
+                    plain_text=plain_text,
+                    mime_type=mime_type,
+                    board=board,
+                    exam_name=exam_name,
+                    level_class=level_class,
+                    subject=subject,
+                    exam_year=exam_year,
+                    paper_set_code=paper_set_code,
+                    llm_extract_text_fn=_extract_txt,
+                    llm_ocr_fn=_ocr_bytes,
+                )
+                evidence = PYQ_BANK.analyze_evidence(exam_name=exam_name, subject=subject)
+                self._send_json(200, {"ingest": res, "evidence": evidence, "questions": PYQ_BANK.list_questions(exam_name=exam_name, subject=subject, limit=250)})
+            elif path == "/api/paper/regenerate-question":
+                paper = payload.get("paper")
+                q_num = int(payload.get("questionNumber") or 0)
+                if not isinstance(paper, dict) or q_num <= 0:
+                    raise ValueError("Valid paper object and questionNumber required.")
+                instruction = str(payload.get("instruction") or "Generate a distinct, high-yield syllabus-compliant replacement question.").strip()
+                exam = str(paper.get("exam") or "12th CBSE")
+                subject = str(paper.get("subject") or "Mathematics")
+                appearing_year = str(paper.get("appearingYear") or "2026-27 (Appearing 2027)")
+                target_q = None
+                other_qs = []
+                for sec in paper.get("sections") or []:
+                    for q in sec.get("questions") or []:
+                        if int(q.get("number") or 0) == q_num:
+                            target_q = q
+                        else:
+                            other_qs.append(f"Q{q.get('number')}: {str(q.get('questionText') or '')[:90]}")
+                if target_q is None:
+                    raise ValueError(f"Question Q{q_num} not found in paper.")
+                deleted_block = format_deleted_topics_constraint(exam, subject, appearing_year)
+                sys_i = "You are Exampoint AI. Replace a single question cleanly keeping exact marks, unit, questionType, and zero ambiguity, plus a independently verified step-by-step solution. Respond ONLY with JSON."
+                pr = f"""Replace ONLY Q{q_num} in this {exam} {subject} ({appearing_year}) sample paper.
+{deleted_block}
+Current slot metadata:
+- number: {q_num}
+- unit: {target_q.get('unit')}
+- chapter: {target_q.get('chapter')}
+- type: {target_q.get('type')}
+- marks: {target_q.get('marks')}
+- hasOptions: {bool(target_q.get('options'))}
+- hasOrChoice: {bool(isinstance(target_q.get('orQuestion'), dict) and target_q['orQuestion'].get('questionText'))}
+User regeneration guidance: {instruction}
+Do NOT duplicate these existing paper questions:
+{chr(10).join(other_qs[:25])}
+
+Return ONLY valid JSON:
+{{
+  "question": {{
+    "number": {q_num},
+    "type": "{target_q.get('type') or 'Subjective'}",
+    "marks": {int(target_q.get('marks') or 1)},
+    "chapter": "{target_q.get('chapter') or ''}",
+    "unit": "{target_q.get('unit') or ''}",
+    "difficulty": "{target_q.get('difficulty') or 'Medium'}",
+    "probabilityTag": "AI Regenerated",
+    "pyqReference": "Regenerated Slot",
+    "questionText": "complete self-contained question in Unicode math (explicitly say scalar/vector projection, with/without replacement; for Assertion-Reason include Assertion (A) and Reason (R) + 4 standard A-R options)",
+    "options": {json.dumps(exam_configs.STANDARD_AR_OPTIONS if 'assertion' in str(target_q.get('type') or '').lower() else ([] if not target_q.get('options') else ['Option A', 'Option B', 'Option C', 'Option D']))},
+    "stepByStepSolution": "complete crisp textbook steps",
+    "correctAnswer": "exact final answer matching options/steps verbatim",
+    "orQuestion": null
+  }}
+}}"""
+                rep_json, _ = call_gemini_with_search(api_key=api_key, model=model, prompt=pr, system_instruction=sys_i, temperature=0.25, timeout=90, use_search=False)
+                new_q = rep_json.get("question")
+                if not isinstance(new_q, dict) or not new_q.get("questionText"):
+                    raise ValueError("Model failed to return replacement question JSON.")
+                # Audit the single replacement at T=0
+                audited_items = _audit_question_batch(api_key, DEFAULT_MODEL if "lite" in model.lower() else model, exam, subject, appearing_year, [new_q])
+                new_q["number"] = q_num
+                for sec in paper.get("sections") or []:
+                    for idx_q, q in enumerate(sec.get("questions") or []):
+                        if int(q.get("number") or 0) == q_num:
+                            sec["questions"][idx_q] = new_q
+                if audited_items:
+                    _apply_audit_items(paper, {q_num: audited_items[0]})
+                paper = enforce_mcq_consistency(paper)
+                qa = verifiers.audit_and_score_paper_quality(paper, pyq_bank=PYQ_BANK)
+                paper["qualityReport"] = qa
+                paper["auditMeta"] = {**(paper.get("auditMeta") or {}), "verified": qa["ready"], "qualityScore": qa["score"]}
+                self._send_json(200, {"paper": paper, "qualityReport": qa})
             else:
                 single_payload = dict(payload)
                 single_payload["paperCount"] = 1

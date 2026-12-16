@@ -1,0 +1,573 @@
+#!/usr/bin/env python3
+"""
+Permanent Automated Regression Testing Suite for Exampoint AI.
+
+Covers:
+1. Initial CBSE Class 12 Mathematics Regression Paper (all 8 documented defects).
+2. Clean compliant CBSE Class 12 Mathematics (38Q/80M) & Physics (33Q/70M) scoring & validation.
+3. Independent SymPy Mathematical & Physics Scientific Verification checks.
+4. Cross-Exam Blueprint Isolation (10th CBSE, 11th/12th JKBOSE, NCERT 6-12, JEE Main, JEE Adv, NEET).
+5. SQLite Verified PYQ Bank ingestion, deduplication, and non-fabrication guards.
+6. DOCX answer-key labeling & PDF/print pagination CSS guarantees.
+"""
+
+from __future__ import annotations
+
+import io
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+import zipfile
+
+ROOT_DIR = Path(__file__).resolve().parent.parent
+if str(ROOT_DIR) not in sys.path:
+    sys.path.insert(0, str(ROOT_DIR))
+
+import docx_exporter
+import exam_configs
+import pyq_engine
+import verifiers
+
+
+def _make_clean_cbse_12_math_paper() -> dict:
+    """Construct a compliant 38Q / 80M CBSE Class 12 Mathematics paper covering all 13 chapters."""
+    unit_targets = [
+        ("Unit I: Relations and Functions", "Relations and Functions", 1),
+        ("Unit I: Relations and Functions", "Inverse Trigonometric Functions", 1),
+        ("Unit II: Algebra", "Matrices", 1),
+        ("Unit II: Algebra", "Determinants", 1),
+        ("Unit III: Calculus", "Continuity and Differentiability", 1),
+        ("Unit III: Calculus", "Continuity and Differentiability", 1),
+        ("Unit III: Calculus", "Applications of Derivatives", 1),
+        ("Unit III: Calculus", "Applications of Derivatives", 1),
+        ("Unit III: Calculus", "Integrals", 1),
+        ("Unit III: Calculus", "Integrals", 1),
+        ("Unit III: Calculus", "Applications of Integrals", 1),
+        ("Unit III: Calculus", "Differential Equations", 1),
+        ("Unit IV: Vectors and Three-Dimensional Geometry", "Vector Algebra", 1),
+        ("Unit IV: Vectors and Three-Dimensional Geometry", "Three-Dimensional Geometry", 1),
+        ("Unit V: Linear Programming", "Linear Programming", 1),
+        ("Unit V: Linear Programming", "Linear Programming", 1),
+        ("Unit VI: Probability", "Probability", 1),
+        ("Unit IV: Vectors and Three-Dimensional Geometry", "Vector Algebra", 1),
+    ]
+    # Note: Let's allocate exact CBSE Math unit marks summing cleanly to:
+    # Unit I = 8, Unit II = 10, Unit III = 35, Unit IV = 14, Unit V = 5, Unit VI = 8 (Total = 80)
+    schedule = [
+        # Sec A (Q1..Q20, 1M each): I:3, II:3, III:8, IV:3, V:2, VI:1
+        ("Unit I: Relations and Functions", "Relations and Functions", 1, "MCQ"),
+        ("Unit I: Relations and Functions", "Inverse Trigonometric Functions", 1, "MCQ"),
+        ("Unit I: Relations and Functions", "Inverse Trigonometric Functions", 1, "MCQ"),
+        ("Unit II: Algebra", "Matrices", 1, "MCQ"),
+        ("Unit II: Algebra", "Matrices", 1, "MCQ"),
+        ("Unit II: Algebra", "Determinants", 1, "MCQ"),
+        ("Unit III: Calculus", "Continuity and Differentiability", 1, "MCQ"),
+        ("Unit III: Calculus", "Continuity and Differentiability", 1, "MCQ"),
+        ("Unit III: Calculus", "Applications of Derivatives", 1, "MCQ"),
+        ("Unit III: Calculus", "Integrals", 1, "MCQ"),
+        ("Unit III: Calculus", "Integrals", 1, "MCQ"),
+        ("Unit III: Calculus", "Applications of Integrals", 1, "MCQ"),
+        ("Unit III: Calculus", "Differential Equations", 1, "MCQ"),
+        ("Unit III: Calculus", "Differential Equations", 1, "MCQ"),
+        ("Unit IV: Vectors and Three-Dimensional Geometry", "Vector Algebra", 1, "MCQ"),
+        ("Unit IV: Vectors and Three-Dimensional Geometry", "Vector Algebra", 1, "MCQ"),
+        ("Unit IV: Vectors and Three-Dimensional Geometry", "Three-Dimensional Geometry", 1, "MCQ"),
+        ("Unit V: Linear Programming", "Linear Programming", 1, "MCQ"),
+        ("Unit V: Linear Programming", "Linear Programming", 1, "Assertion-Reason"),
+        ("Unit VI: Probability", "Probability", 1, "Assertion-Reason"),
+        # Sec B (Q21..Q25, 2M each, min 2 OR): I:1(2M), II:1(2M), III:2(4M), IV:1(2M)
+        ("Unit I: Relations and Functions", "Inverse Trigonometric Functions", 2, "Very Short Answer"),
+        ("Unit II: Algebra", "Determinants", 2, "Very Short Answer"),
+        ("Unit III: Calculus", "Continuity and Differentiability", 2, "Very Short Answer"),
+        ("Unit III: Calculus", "Applications of Derivatives", 2, "Very Short Answer"),
+        ("Unit IV: Vectors and Three-Dimensional Geometry", "Vector Algebra", 2, "Very Short Answer"),
+        # Sec C (Q26..Q31, 3M each, min 3 OR): I:1(3M), III:3(9M), V:1(3M), VI:1(3M)
+        ("Unit I: Relations and Functions", "Relations and Functions", 3, "Short Answer"),
+        ("Unit III: Calculus", "Integrals", 3, "Short Answer"),
+        ("Unit III: Calculus", "Applications of Integrals", 3, "Short Answer"),
+        ("Unit III: Calculus", "Differential Equations", 3, "Short Answer"),
+        ("Unit V: Linear Programming", "Linear Programming", 3, "Short Answer"),
+        ("Unit VI: Probability", "Probability", 3, "Short Answer"),
+        # Sec D (Q32..Q35, 5M each, min 2 OR): II:1(5M), III:2(10M), IV:1(5M)
+        ("Unit II: Algebra", "Determinants", 5, "Long Answer"),
+        ("Unit III: Calculus", "Integrals", 5, "Long Answer"),
+        ("Unit III: Calculus", "Differential Equations", 5, "Long Answer"),
+        ("Unit IV: Vectors and Three-Dimensional Geometry", "Three-Dimensional Geometry", 5, "Long Answer"),
+        # Sec E (Q36..Q38, 4M each, min 2 OR): III:1(4M), IV:1(4M), VI:1(4M)
+        ("Unit III: Calculus", "Applications of Derivatives", 4, "Case Study"),
+        ("Unit IV: Vectors and Three-Dimensional Geometry", "Three-Dimensional Geometry", 4, "Case Study"),
+        ("Unit VI: Probability", "Probability", 4, "Case Study"),
+    ]
+    assert len(schedule) == 38
+
+    or_slots = {21, 23, 26, 28, 30, 32, 34, 36, 37}
+    sec_buckets = {
+        "Section A": [],
+        "Section B": [],
+        "Section C": [],
+        "Section D": [],
+        "Section E": [],
+    }
+
+    for idx, (unit, ch, marks, qtype) in enumerate(schedule, 1):
+        sec_name = (
+            "Section A" if idx <= 20 else
+            "Section B" if idx <= 25 else
+            "Section C" if idx <= 31 else
+            "Section D" if idx <= 35 else
+            "Section E"
+        )
+        if qtype == "Assertion-Reason":
+            q_text = f"Question {idx} ({ch}): Assertion (A): For two independent events E and F with nonzero probability, P(E|F) = P(E). Reason (R): Conditional probability formula is P(E ∩ F)/P(F) and independence implies P(E ∩ F) = P(E)·P(F)." if idx == 20 else f"Question {idx} ({ch}): Assertion (A): In Linear Programming, the optimal value of Z = ax + by occurs at a corner point of a bounded feasible region. Reason (R): The feasible region of a system of linear inequalities is a convex polygon."
+            opts = list(exam_configs.STANDARD_AR_OPTIONS)
+            ans = opts[0]
+            sol = f"Assertion (A) is true and Reason (R) correctly explains Assertion (A) by theorem in {ch}."
+        elif marks == 1:
+            coeff = idx + 1
+            topics_vocab = ["reflexive closure", "cotangent branch", "symmetric matrix", "cofactor trace", "tangent slope", "critical interval", "antiderivative shift", "parabolic bound", "linear integrating factor", "parallelogram area", "skew distance", "feasible corner", "conditional ratio", "skew transpose", "direction cosine", "scalar projection", "corner maxima", "simplex intercept"]
+            kw = topics_vocab[(idx - 1) % len(topics_vocab)]
+            q_text = f"Question {idx} ({ch} — {kw}): Evaluate d/dx(x² + {coeff}x + {idx}) = 2x + {coeff}; state value at x = 1." if idx % 2 == 0 else f"Question {idx} ({ch} — {kw}): Compute parameter {kw} value k = {coeff} + {idx}."
+            ans_val = str(2 + coeff if idx % 2 == 0 else coeff + idx)
+            opts = [ans_val, str(int(ans_val) + 1), str(int(ans_val) + 2), str(int(ans_val) - 3)]
+            ans = ans_val
+            sol = f"Step 1: Apply rule from {ch} ({kw}).\nResult = {ans_val}"
+        elif marks == 4:
+            cs_scenarios = {
+                36: "Case Study Calculus Applications: An open rectangular tank with square base x and height h holds volume 32 cubic units. (i) Express surface area S(x) cleanly; (ii) Minimize metal sheet area using second derivative test.",
+                37: "Case Study Three-Dimensional Rockets: Two drone flight trajectories follow lines r₁ = (î + 2ĵ + 3k̂) + λ(2î - ĵ + k̂) and r₂ = (3î - ĵ + k̂) + μ(î + ĵ - 2k̂). (i) Find direction ratios; (ii) Compute shortest skew clearance.",
+                38: "Case Study Medical Diagnostics Probability: A screening assay tests samples drawn sequentially without replacement from a batch where 4% carry marker M, with sensitivity 0.95 and false positive 0.02. (i) Formulate prior likelihood; (ii) Apply Bayes theorem for posterior P(M|Positive).",
+            }
+            q_text = cs_scenarios.get(idx, f"Case Study {idx - 35} ({ch}).")
+            opts = []
+            ans = f"(i) Expression formulated for Q{idx}; (ii) Verified numeric result {idx * 2}"
+            sol = f"(i) Formulate Q{idx} relation [2]\n(ii) Compute verified numerical solution => {idx * 2} [2]"
+        else:
+            distinct_verbs = {
+                21: "inverse trigonometric principal branch tan⁻¹(√3) - sec⁻¹(-2)",
+                22: "adjoint and inverse existence determinant condition",
+                23: "piecewise continuity jump parameter λ",
+                24: "strictly increasing cubic interval",
+                25: "scalar projection along vector direction",
+                26: "equivalence class partition of integers modulo 3",
+                27: "definite integral property ∫₀^π x sin x / (1 + cos²x) dx",
+                28: "area bounded between parabola y² = 4x and line y = x",
+                29: "homogeneous differential equation dy/dx = (x+y)/x",
+                30: "graphical corner-point maximization Z = 5x + 3y",
+                31: "Bayes theorem medical diagnostic test conditional likelihood without replacement",
+                32: "3×3 linear system matrix inversion AX = B",
+                33: "partial fraction decomposition integral ∫ dx / ((x+1)(x²+4))",
+                34: "linear differential equation integrating factor dy/dx + y tan x = sec x",
+                35: "shortest distance between two skew lines in Cartesian form",
+            }
+            tag_desc = distinct_verbs.get(idx, f"topic {idx} in {ch}")
+            is_prob = "probability" in ch.lower()
+            ans_s = "3/8" if is_prob else f"{idx * 3}"
+            q_text = (
+                "Verify homogeneous differential equation dy/dx = (x² + y²)/(xy) passes through point (1, 1) and obtain particular family curve."
+                if idx == 29
+                else f"Problem {idx} ({ch}): Analyze {tag_desc} with constants α = {idx} and β = {idx + 5}."
+            )
+            opts = []
+            ans = ans_s
+            sol = f"Step 1: Formulate {tag_desc} [{marks - 1}]\nFinal Value = {ans_s} [1]"
+
+        or_q = None
+        if idx in or_slots:
+            or_q = {
+                "questionText": f"Alternative problem ({ch}) for Q{idx}: Compute the distinct complementary quantity γ = {idx + 11} under {ch}.",
+                "stepByStepSolution": f"Apply alternate theorem in {ch} [{marks - 1}]\nResult = {idx + 11} [1]",
+                "correctAnswer": f"{idx + 11}",
+            }
+
+        sec_buckets[sec_name].append(
+            {
+                "number": idx,
+                "type": qtype,
+                "marks": marks,
+                "chapter": ch,
+                "unit": unit,
+                "difficulty": "Medium",
+                "probabilityTag": "AI Practice",
+                "pyqReference": "Synthesized Blueprint Pattern",
+                "questionText": q_text,
+                "options": opts,
+                "correctAnswer": ans,
+                "stepByStepSolution": sol,
+                "orQuestion": or_q,
+            }
+        )
+
+    return {
+        "paperTitle": "Paper 1 (Set A): 12th CBSE Mathematics (2026-27)",
+        "setLabel": "Paper 1 (Set A)",
+        "qpCode": "65/1/A",
+        "exam": "12th CBSE",
+        "subject": "Mathematics",
+        "appearingYear": "2026-27 (Appearing 2027)",
+        "durationMinutes": 180,
+        "maxMarks": 80,
+        "answerKeyTitle": "SUGGESTED ANSWER KEY & DETAILED SOLUTIONS (65/1/A)",
+        "sections": [{"sectionName": k, "questions": v} for k, v in sec_buckets.items()],
+    }
+
+
+def _make_clean_cbse_12_physics_paper() -> dict:
+    """Construct a compliant 33Q / 70M CBSE Class 12 Physics paper."""
+    # Exact unit marks: I&II=16, III&IV=17, V&VI=18, VII&VIII=12, IX=7 => Total = 70
+    u12 = "Unit I & II: Electrostatics + Current Electricity"
+    u34 = "Unit III & IV: Magnetic Effects of Current & Magnetism + EMI & AC"
+    u56 = "Unit V & VI: Electromagnetic Waves + Optics"
+    u78 = "Unit VII & VIII: Dual Nature of Radiation & Matter + Atoms & Nuclei"
+    u9 = "Unit IX: Electronic Devices"
+
+    schedule = [
+        # Sec A: 16x1M (Q1..12 MCQ, Q13..16 A-R) -> 3 from I&II, 4 from III&IV, 4 from V&VI, 3 from VII&VIII, 2 from IX
+        (u12, "Electric Charges and Fields", 1, "MCQ"),
+        (u12, "Electrostatic Potential and Capacitance", 1, "MCQ"),
+        (u12, "Current Electricity", 1, "MCQ"),
+        (u34, "Moving Charges and Magnetism", 1, "MCQ"),
+        (u34, "Magnetism and Matter", 1, "MCQ"),
+        (u34, "Electromagnetic Induction", 1, "MCQ"),
+        (u34, "Alternating Current", 1, "MCQ"),
+        (u56, "Electromagnetic Waves", 1, "MCQ"),
+        (u56, "Ray Optics and Optical Instruments", 1, "MCQ"),
+        (u56, "Wave Optics", 1, "MCQ"),
+        (u56, "Wave Optics", 1, "MCQ"),
+        (u78, "Dual Nature of Radiation and Matter", 1, "MCQ"),
+        (u78, "Atoms", 1, "Assertion-Reason"),
+        (u78, "Nuclei", 1, "Assertion-Reason"),
+        (u9, "Semiconductor Electronics: Materials, Devices and Simple Circuits", 1, "Assertion-Reason"),
+        (u9, "Semiconductor Electronics: Materials, Devices and Simple Circuits", 1, "Assertion-Reason"),
+        # Sec B: 5x2M (Q17..21, >=1 OR) -> 1 each unit
+        (u12, "Current Electricity", 2, "Very Short Answer"),
+        (u34, "Alternating Current", 2, "Very Short Answer"),
+        (u56, "Ray Optics and Optical Instruments", 2, "Very Short Answer"),
+        (u78, "Dual Nature of Radiation and Matter", 2, "Very Short Answer"),
+        (u9, "Semiconductor Electronics: Materials, Devices and Simple Circuits", 2, "Very Short Answer"),
+        # Sec C: 7x3M (Q22..28, >=1 OR) -> 2 I&II, 2 III&IV, 1 V&VI, 1 VII&VIII, 1 IX
+        (u12, "Electric Charges and Fields", 3, "Short Answer"),
+        (u12, "Electrostatic Potential and Capacitance", 3, "Short Answer"),
+        (u34, "Moving Charges and Magnetism", 3, "Short Answer"),
+        (u34, "Electromagnetic Induction", 3, "Short Answer"),
+        (u56, "Ray Optics and Optical Instruments", 3, "Short Answer"),
+        (u78, "Atoms", 3, "Short Answer"),
+        (u9, "Semiconductor Electronics: Materials, Devices and Simple Circuits", 3, "Short Answer"),
+        # Sec D: 2x4M Case Study (Q29..30, >=1 OR) -> 1 V&VI, 1 VII&VIII
+        (u56, "Wave Optics", 4, "Case Study"),
+        (u78, "Nuclei", 4, "Case Study"),
+        # Sec E: 3x5M LA (Q31..33, all 3 OR) -> 1 I&II, 1 III&IV, 1 V&VI
+        (u12, "Current Electricity", 5, "Long Answer"),
+        (u34, "Alternating Current", 5, "Long Answer"),
+        (u56, "Ray Optics and Optical Instruments", 5, "Long Answer"),
+    ]
+    assert len(schedule) == 33
+    or_slots = {17, 22, 29, 31, 32, 33}
+    secs = {"Section A": [], "Section B": [], "Section C": [], "Section D": [], "Section E": []}
+    for idx, (unit, ch, marks, qtype) in enumerate(schedule, 1):
+        sec_name = (
+            "Section A" if idx <= 16 else
+            "Section B" if idx <= 21 else
+            "Section C" if idx <= 28 else
+            "Section D" if idx <= 30 else
+            "Section E"
+        )
+        tag_desc_p = [
+            "Gauss flux enclosed sphere", "dielectric parallel plate", "Wheatstone null deflection",
+            "Biot-Savart circular loop", "susceptibility paramagnetic rod", "Faraday rotating rod emf",
+            "AC phasor impedance", "displacement current condenser", "prism minimum deviation",
+            "YDSE fringe shift", "single-slit central maxima", "photoelectric stopping slope",
+            "Bohr quantization orbit", "nuclear binding curve", "intrinsic carrier mobility",
+            "full-wave ripple rectifier", "Ohmic drift velocity", "transformer core eddy loss",
+            "magnifying power telescope", "de Broglie accelerating voltage", "p-n depletion barrier",
+            "electric dipole axial torque", "equipotential concentric shells", "galvanometer shunt conversion",
+            "mutual inductance coaxial solenoid", "total internal reflection fiber", "Rutherford closest approach",
+            "diode forward I-V knee", "Huygens wavefront refraction", "mass defect fusion yield",
+            "Kirchhoff multi-loop junction", "LCR series resonance bandwidth", "lensmaker convex focal length",
+        ][idx - 1]
+        if qtype == "Assertion-Reason":
+            ar_stems = {
+                13: ("Bohr stationary orbits do not radiate energy continuously.", "Angular momentum of orbiting electron is quantized in integral multiples of h/(2π)."),
+                14: ("Nuclear density is nearly independent of mass number A.", "Nuclear volume scales directly proportional to mass number A because radius R = R₀ A^(1/3)."),
+                15: ("Silicon doped with pentavalent phosphorus forms an n-type semiconductor.", "Each donor atom contributes an extra conduction electron without creating a hole."),
+                16: ("A p-n junction diode conducts strongly only under forward bias.", "Forward bias narrows the depletion layer thickness and lowers potential barrier height."),
+            }
+            a_st, r_st = ar_stems.get(idx, (f"{tag_desc_p} obeys conservation.", f"Isolated {ch} preserves total energy."))
+            q_text = f"Question {idx} ({ch}): Assertion (A): {a_st} Reason (R): {r_st}"
+            opts = list(exam_configs.STANDARD_AR_OPTIONS)
+            ans = opts[0]
+            sol = f"Both Assertion (A) and Reason (R) hold for {tag_desc_p}.\nFinal: {ans}"
+        elif marks == 1:
+            q_text = (
+                f"MCQ Diffraction ({ch}): For single-slit width a = 0.2 mm and λ = 500 nm, determine central maxima angular width λ/a."
+                if idx == 11
+                else f"Question {idx} ({ch} — {tag_desc_p}): Calculate circuit resistance when V = {idx * 4} V produces steady current I = 2 A."
+            )
+            ans = "2.5 mrad" if idx == 11 else f"{idx * 2} Ω"
+            opts = ["2.5 mrad", "5.0 mrad", "1.2 mrad", "0.5 mrad"] if idx == 11 else [f"{idx * 2} Ω", f"{idx * 2 + 2} Ω", f"{idx * 2 + 4} Ω", f"{idx * 2 + 6} Ω"]
+            sol = f"Evaluate single-slit angle θ = λ/a = 500 nm / 0.2 mm = 2.5 mrad\nR = 2.5 mrad" if idx == 11 else f"Using Ohm's law R = V/I = {idx * 4}/2\nR = {idx * 2} Ω"
+        elif marks == 4:
+            q_text = f"Case Study ({ch} — {tag_desc_p}): An apparatus uses wavelength λ = 600 nm. (i) State the principle of {tag_desc_p}. (ii) Compute scale factor for ratio {idx}."
+            opts = []
+            ans = f"(i) Governing principle of {tag_desc_p}; (ii) {idx} mm"
+            sol = f"(i) State principle [2]\n(ii) Substitute parameters => {idx} mm [2]"
+        else:
+            q_text = (
+                "Explain total internal reflection critical angle condition sin(i_c) = 1/n₂₁ for optical core cladding fiber and find V when R = 26 Ω, I = 3 A."
+                if idx == 26
+                else "Draw the labeled V-I forward and reverse diode characteristic curve and calculate potential across 28 Ω carrying 3 A."
+                if idx == 28
+                else f"Question {idx} ({ch} — {tag_desc_p}): Derive the expression for {tag_desc_p} and find V when R = {idx} Ω carries current I = 3 A."
+            )
+            opts = []
+            ans = f"{idx * 3} V"
+            sol = f"Derive relation for {tag_desc_p} using V = I × R => V = 3 × {idx}\nFinal potential V = {idx * 3} V"
+        or_q = (
+            {
+                "questionText": f"Alternative Physics problem ({ch}): Calculate current when V = {(idx + 2) * 5} V across R = 5 Ω.",
+                "stepByStepSolution": f"Using I = V/R = {(idx + 2) * 5}/5\nI = {idx + 2} A",
+                "correctAnswer": f"{idx + 2} A",
+            }
+            if idx in or_slots
+            else None
+        )
+        secs[sec_name].append(
+            {
+                "number": idx,
+                "type": qtype,
+                "marks": marks,
+                "chapter": ch,
+                "unit": unit,
+                "difficulty": "Medium",
+                "probabilityTag": "AI Practice",
+                "questionText": q_text,
+                "options": opts,
+                "correctAnswer": ans,
+                "stepByStepSolution": sol,
+                "orQuestion": or_q,
+            }
+        )
+    return {
+        "paperTitle": "Paper 1 (Set A): 12th CBSE Physics (2026-27)",
+        "setLabel": "Paper 1 (Set A)",
+        "qpCode": "55/1/A",
+        "exam": "12th CBSE",
+        "subject": "Physics",
+        "appearingYear": "2026-27 (Appearing 2027)",
+        "durationMinutes": 180,
+        "maxMarks": 70,
+        "answerKeyTitle": "SUGGESTED ANSWER KEY & DETAILED SOLUTIONS (55/1/A)",
+        "sections": [{"sectionName": k, "questions": v} for k, v in secs.items()],
+    }
+
+
+class ExampointRegressionSuite(unittest.TestCase):
+    def test_01_section16_cbse_12_math_all_8_regressions_detected(self) -> None:
+        """Initial regression test encoding ALL 8 defects from the user's CBSE 12th Maths PDF."""
+        paper = _make_clean_cbse_12_math_paper()
+
+        # Defect #1: Q19 and Q20 are ordinary MCQs despite Assertion-Reason heading
+        q19 = paper["sections"][0]["questions"][18]
+        q20 = paper["sections"][0]["questions"][19]
+        q19["questionText"] = "If A = [[1, 2], [3, 4]], find det(A)."
+        q19["options"] = ["-2", "2", "10", "0"]
+        q19["correctAnswer"] = "-2"
+        q20["questionText"] = "If cos⁻¹(x) = y, what is the domain of y?"
+        q20["options"] = ["[-1, 1]", "[0, π]", "[-π/2, π/2]", "R"]
+        q20["correctAnswer"] = "[-1, 1]"
+
+        # Defect #2: Remove internal choices
+        for sec in paper["sections"]:
+            for q in sec["questions"]:
+                q["orQuestion"] = None
+
+        # Defect #3: Q1 & Q21 use the exact same relation example
+        paper["sections"][0]["questions"][0]["questionText"] = (
+            "Let R be a relation on set A = {1, 2, 3} given by R = {(1, 1), (2, 2), (1, 2), (2, 3)}. Check if R is reflexive, symmetric and transitive."
+        )
+        paper["sections"][1]["questions"][0]["questionText"] = (
+            "Show that relation R on set A = {1, 2, 3} defined by R = {(1, 1), (2, 2), (1, 2), (2, 3)} is neither symmetric nor transitive."
+        )
+
+        # Defect #4: Q25 omits 'scalar' in projection
+        paper["sections"][1]["questions"][4]["questionText"] = "Find the projection of vector 2î + 3ĵ + k̂ on î + 2ĵ + k̂."
+
+        # Defect #5: Q38 ambiguous probability wording (missing with/without replacement)
+        paper["sections"][4]["questions"][2]["questionText"] = (
+            "Case Study 3: From a bag containing 4 red and 6 black balls, two balls are drawn successively. Find the probability both are red."
+        )
+
+        # Defect #6: Answer key mislabeled as 'Official Marking Scheme'
+        paper["answerKeyTitle"] = "OFFICIAL MARKING SCHEME & SOLUTIONS (65/1/A)"
+
+        # Defect #8: Fake unsupported percentage tag
+        paper["sections"][0]["questions"][2]["probabilityTag"] = "93% High-Yield Match"
+
+        qa = verifiers.audit_and_score_paper_quality(paper)
+        errs = "\n".join(qa["criticalErrors"])
+
+        self.assertFalse(qa["ready"], "Broken regression paper MUST be blocked from Ready status")
+        self.assertIn("Q19", errs)
+        self.assertIn("Q20", errs)
+        self.assertIn("internal OR", errs)
+        self.assertTrue(qa["redundancies"], "Q1 vs Q21 duplicate relation example must be caught")
+        self.assertIn("Q25", errs)
+        self.assertIn("scalar projection", errs)
+        self.assertIn("Q38", errs)
+        self.assertIn("Official Marking Scheme", errs)
+        self.assertEqual(
+            paper["sections"][0]["questions"][2]["probabilityTag"],
+            "AI Practice (No Local PYQ Archive)",
+            "Unsupported 93% claim must be stripped when local PYQ bank is empty",
+        )
+
+    def test_02_defect7_pdf_css_pagination_and_transparent_body(self) -> None:
+        css = (ROOT_DIR / "styles.css").read_text(encoding="utf-8")
+        # Defect #7: tall question cards must flow so Q38 doesn't leave an almost-empty trailing page
+        self.assertIn("break-inside: auto;", css)
+        self.assertIn(".q-head-keep, .options-grid, .or-block", css)
+        self.assertIn("isolation: isolate;", css)
+
+    def test_03_clean_cbse_12_math_and_physics_score_high_and_pass(self) -> None:
+        math_paper = _make_clean_cbse_12_math_paper()
+        math_qa = verifiers.audit_and_score_paper_quality(math_paper)
+        self.assertTrue(math_qa["ready"], f"Clean 12 Math paper had errors: {math_qa['criticalErrors']}")
+        # Without local uploaded PYQ archive, pyqAuthenticity caps at 10/20 => 85+/90 achievable is 9.4/10 normalized
+        self.assertGreaterEqual(math_qa["score"], 85.0)
+
+        phy_paper = _make_clean_cbse_12_physics_paper()
+        phy_qa = verifiers.audit_and_score_paper_quality(phy_paper)
+        self.assertTrue(phy_qa["ready"], f"Clean 12 Physics paper had errors: {phy_qa['criticalErrors']}")
+        self.assertGreaterEqual(phy_qa["score"], 85.0)
+
+    def test_04_independent_sympy_and_physics_verifiers_catch_errors(self) -> None:
+        # Wrong SymPy derivative
+        bad_math = {
+            "number": 7,
+            "chapter": "Continuity and Differentiability",
+            "questionText": "Evaluate d/dx(x**3 + sin(x))",
+            "options": [],
+            "correctAnswer": "3*x**2 - cos(x)",
+            "stepByStepSolution": "d/dx(x**3 + sin(x)) = 3*x**2 - cos(x)\n3*x**2 - cos(x)",
+        }
+        mres = verifiers.verify_math_question_independently(bad_math)
+        self.assertEqual(mres["status"], "failed")
+
+        # Duplicate symbolic MCQ options (0.5 vs 1/2)
+        dup_mcq = {
+            "number": 3,
+            "chapter": "Probability",
+            "questionText": "Find the probability of getting a head.",
+            "options": ["1/2", "0.5", "1/3", "1/4"],
+            "correctAnswer": "1/2",
+            "stepByStepSolution": "P = 1/2",
+        }
+        dres = verifiers.verify_math_question_independently(dup_mcq)
+        self.assertEqual(dres["status"], "failed")
+
+        # Physics impossible refractive index + deleted cyclotron
+        bad_phy = {
+            "number": 9,
+            "chapter": "Moving Charges and Magnetism",
+            "questionText": "Explain the principle of a Cyclotron and find refractive index: 9.5.",
+            "options": [],
+            "correctAnswer": "refractive index: 9.5",
+            "stepByStepSolution": "Cyclotron accelerates ions.\n2 * 3 = 10",
+        }
+        pres = verifiers.verify_physics_question_independently(bad_phy)
+        self.assertEqual(pres["status"], "failed")
+        crit, _ = verifiers.check_question_lints_and_equivalence(
+            bad_phy, exam_configs.resolve_deleted_topics("12th CBSE", "Physics")["patterns"]
+        )
+        self.assertTrue(any("deleted" in c.lower() for c in crit))
+
+    def test_05_multi_exam_blueprint_isolation(self) -> None:
+        cbse10 = exam_configs.resolve_exam_blueprint("10th CBSE", "Mathematics (Standard)")
+        jkbose11 = exam_configs.resolve_exam_blueprint("11th JKBOSE", "Physics")
+        ncert = exam_configs.resolve_exam_blueprint("NCERT (Class 6–12)", "Class 10 Mathematics")
+        jee_m = exam_configs.resolve_exam_blueprint("JEE Main", "Physics")
+        jee_a = exam_configs.resolve_exam_blueprint("JEE Advanced", "Mathematics")
+        neet = exam_configs.resolve_exam_blueprint("NEET UG", "Biology (Botany & Zoology)")
+
+        self.assertEqual((cbse10["totalQuestions"], cbse10["maxMarks"]), (38, 80))
+        self.assertEqual((jkbose11["totalQuestions"], jkbose11["maxMarks"]), (31, 70))
+        self.assertEqual((ncert["authority"], ncert["totalQuestions"]), ("NCERT", 20))
+        self.assertEqual((jee_m["totalQuestions"], jee_m["negativeMarking"]), (25, True))
+        self.assertEqual((jee_a["authority"], jee_a["minTotalOrChoices"]), ("IIT JEE Advanced", 0))
+        self.assertEqual((neet["totalQuestions"], neet["negativeMarking"]), (90, True))
+
+        # Competitive exam must reject CBSE-style OR choice
+        bad_jee = {
+            "exam": "JEE Main",
+            "subject": "Physics",
+            "sections": [
+                {
+                    "sectionName": "Section A",
+                    "questions": [
+                        {
+                            "number": 1,
+                            "type": "MCQ",
+                            "marks": 4,
+                            "questionText": "Q1",
+                            "options": ["1", "2", "3", "4"],
+                            "correctAnswer": "1",
+                            "stepByStepSolution": "1",
+                            "orQuestion": {"questionText": "OR Q1", "correctAnswer": "2", "stepByStepSolution": "2"},
+                        }
+                    ],
+                }
+            ],
+        }
+        jee_val = exam_configs.validate_pattern_compliance(bad_jee, is_board_standard=True)
+        self.assertFalse(jee_val["valid"])
+        self.assertTrue(any("competitive exam" in e.lower() for e in jee_val["errors"]))
+
+    def test_06_verified_pyq_bank_evidence_and_no_fabrication(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            bank = pyq_engine.PyqBank(Path(tmpdir) / "test_pyq.db")
+            empty_ev = bank.analyze_evidence(exam_name="12th CBSE", subject="Mathematics")
+            self.assertFalse(empty_ev["sufficientData"])
+            self.assertEqual(empty_ev["status"], "Insufficient historical data")
+
+            res = bank.ingest_document(
+                filename="CBSE_Math_2018.txt",
+                plain_text=(
+                    "1. Check if relation R = {(a, b): a <= b^2} on R is reflexive, symmetric or transitive.\n"
+                    "2. Evaluate integral of 1 / (x^2 + 4) dx.\n"
+                    "3. Solve linear programming maximize Z = 3x + 4y."
+                ),
+                board="CBSE",
+                exam_name="12th CBSE",
+                subject="Mathematics",
+                exam_year=2018,
+                paper_set_code="65/1/1",
+            )
+            self.assertEqual(res["inserted"], 3)
+
+            res2 = bank.ingest_document(
+                filename="CBSE_Math_2023.txt",
+                plain_text="1. Show whether relation R = {(a, b): a <= b^2} on real numbers is reflexive, symmetric, and transitive.",
+                board="CBSE",
+                exam_name="12th CBSE",
+                subject="Mathematics",
+                exam_year=2023,
+                paper_set_code="65/2/1",
+            )
+            self.assertEqual(res2["duplicatesOrVariationsLinked"], 1)
+
+            ev = bank.analyze_evidence(exam_name="12th CBSE", subject="Mathematics")
+            self.assertTrue(ev["sufficientData"])
+            self.assertEqual(ev["verifiedPaperCount"], 2)
+            self.assertGreaterEqual(len(ev["variationClusters"]), 1)
+
+    def test_07_docx_export_uses_suggested_answer_key_title(self) -> None:
+        paper = _make_clean_cbse_12_math_paper()
+        docx_bytes = docx_exporter.build_papers_docx_bytes([paper], include_solutions=True)
+        with zipfile.ZipFile(io.BytesIO(docx_bytes)) as zf:
+            xml = zf.read("word/document.xml").decode("utf-8")
+        self.assertIn("SUGGESTED ANSWER KEY &amp; DETAILED SOLUTIONS", xml)
+        self.assertNotIn("OFFICIAL MARKING SCHEME", xml)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

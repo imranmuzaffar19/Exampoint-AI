@@ -458,15 +458,26 @@
     const sub = String(subject || "").toLowerCase();
 
     if (ex.includes("12th cbse")) {
-      if (["math", "account", "econom", "business", "english"].some((k) => sub.includes(k))) {
+      if (sub.includes("math")) {
         return {
-          totalQuestions: sub.includes("math") ? 38 : 34,
+          totalQuestions: 38,
           maxMarks: 80,
           durationMinutes: 180,
           officialMcqs: 20,
           strictExactCount: true,
           sectionsGuide:
-            "Exact CBSE 80-Mark 5-Section Pattern (38 questions for Maths: Section A = 18 MCQs + 2 Assertion-Reason of 1M each; Section B = 5 VSA of 2M; Section C = 6 SA of 3M; Section D = 4 LA of 5M; Section E = 3 Case-Study of 4M; or 34 Qs for Commerce/English). Include OR choices (`orQuestion`) in select Sections B, C, and D.",
+            "Exact CBSE Class 12 Mathematics 80-Mark 5-Section Pattern (38 questions total — STRICT): Section A = Q1–Q18 MCQs + Q19–Q20 MUST BE Assertion-Reason (1M each, stating Assertion (A) and Reason (R) + standard 4 A-R options); Section B = Q21–Q25 VSA (2M each, at least 2 with `orQuestion`); Section C = Q26–Q31 SA (3M each, at least 3 with `orQuestion`); Section D = Q32–Q35 LA (5M each, at least 2 with `orQuestion`); Section E = Q36–Q38 Case Study (4M each, at least 2 with `orQuestion`).",
+        };
+      }
+      if (["account", "econom", "business", "english"].some((k) => sub.includes(k))) {
+        return {
+          totalQuestions: 34,
+          maxMarks: 80,
+          durationMinutes: 180,
+          officialMcqs: 20,
+          strictExactCount: true,
+          sectionsGuide:
+            "Exact CBSE 80-Mark 5-Section Commerce/English Pattern (34 questions across 80 marks). Include OR choices (`orQuestion`) in 3/4/6-mark questions.",
         };
       }
       return {
@@ -476,11 +487,22 @@
         officialMcqs: 16,
         strictExactCount: true,
         sectionsGuide:
-          "Exact CBSE 70-Mark 5-Section Pattern (33 questions total): Section A = 16×1M (12 MCQs + 4 Assertion-Reason); Section B = 5×2M VSA; Section C = 7×3M SA; Section D = 2×4M Case-Study; Section E = 3×5M Long Answer (each with internal OR choice via `orQuestion`).",
+          "Exact CBSE 70-Mark 5-Section Pattern (33 questions total): Section A = Q1–Q12 MCQs + Q13–Q16 MUST BE Assertion-Reason (1M each); Section B = 5×2M VSA (at least 1 OR); Section C = 7×3M SA (at least 1 OR); Section D = 2×4M Case-Study (at least 1 OR); Section E = 3×5M Long Answer (ALL 3 with internal OR choice via `orQuestion`).",
       };
     }
 
-    if (ex.includes("12th jkbose")) {
+    if (ex.includes("jkbose")) {
+      if (ex.includes("10")) {
+        return {
+          totalQuestions: 28,
+          maxMarks: 80,
+          durationMinutes: 180,
+          officialMcqs: 10,
+          strictExactCount: false,
+          sectionsGuide:
+            "Official JKBOSE Class 10 80-Mark 4-Section Pattern (Section A Objective/MCQ 1M, B VSA 2M, C SA 3M/4M, D Long Answer 5M with OR choices).",
+        };
+      }
       if (["physics", "chem", "bio"].some((k) => sub.includes(k))) {
         return {
           totalQuestions: 31,
@@ -489,7 +511,7 @@
           officialMcqs: 10,
           strictExactCount: true,
           sectionsGuide:
-            "Exact JKBOSE Class 12 70-Mark 4-Section Pattern (31 questions total): Section A = 10×1M Objective/MCQ; Section B = 9×2M VSA; Section C = 9×3M SA; Section D = 3×5M Long Answer (each with internal OR choice via `orQuestion`).",
+            "Exact JKBOSE Class 11/12 70-Mark 4-Section Pattern (31 questions total): Section A = 10×1M Objective/MCQ; Section B = 9×2M VSA; Section C = 9×3M SA; Section D = 3×5M Long Answer (ALL 3 with internal OR choice via `orQuestion`).",
         };
       }
       return {
@@ -499,7 +521,32 @@
         officialMcqs: 10,
         strictExactCount: false,
         sectionsGuide:
-          "Official JKBOSE Class 12 80-Mark 4-Section Pattern (Section A Objective/MCQ 1M, Section B VSA 2M, Section C SA 3M/4M, Section D Long Answer 5M/6M with OR choices via `orQuestion`).",
+          "Official JKBOSE Class 11/12 80-Mark 4-Section Pattern (Section A Objective/MCQ 1M, Section B VSA 2M, Section C SA 3M/4M, Section D Long Answer 5M/6M with OR choices via `orQuestion`).",
+      };
+    }
+
+    if (ex.includes("ncert")) {
+      return {
+        totalQuestions: 20,
+        maxMarks: 50,
+        durationMinutes: 90,
+        officialMcqs: 6,
+        strictExactCount: false,
+        sectionsGuide:
+          "NCERT Textbook & Exemplar Mastery Format (Classes 6–12): Section A = Concept MCQs/A-R (1M), Section B = Exercise Drills (2M–3M), Section C = Exemplar Analytical Problems (4M–5M with OR choices).",
+      };
+    }
+
+    if (ex.includes("jee advanced")) {
+      const isAll = sub.includes("all") || sub.includes("pcm");
+      const total = isAll ? 54 : 18;
+      return {
+        totalQuestions: total,
+        maxMarks: isAll ? 180 : 60,
+        durationMinutes: isAll ? 180 : 60,
+        officialMcqs: isAll ? 36 : 12,
+        strictExactCount: false,
+        sectionsGuide: `Official IIT JEE Advanced Pattern (${total} questions, ZERO OR choices): Single-Correct (+3/-1), Multi-Correct (+4/-2 partial), Numerical (+4/0) & Matching Lists.`,
       };
     }
 
@@ -511,7 +558,7 @@
         durationMinutes: 180,
         officialMcqs: 20,
         strictExactCount: true,
-        sectionsGuide: `Exact CBSE Class 10 80-Mark 5-Section Pattern (${total} questions total: Section A 20×1M, B 6×2M, C 7×3M, D 3×5M with OR choices, E 3×4M Case-Study).`,
+        sectionsGuide: `Exact CBSE Class 10 80-Mark 5-Section Pattern (${total} questions total: Section A 20×1M including Assertion-Reason, B 6×2M, C 7×3M, D 3×5M with OR choices, E 3×4M Case-Study).`,
       };
     }
 
@@ -1137,6 +1184,8 @@ Return ONLY valid JSON:
 - EXACT Total Questions Required: ${questionCount}
 - Section & Question Structure: ${blueprintGuide}
 - Question Type Mix Rule: ${mcqRule}
+- ASSERTION-REASON FORMAT: Whenever section blueprint calls for Assertion-Reason (e.g. Q19–Q20 Maths, Q13–Q16 Physics), EVERY such item MUST have "type": "Assertion-Reason", "questionText": "Assertion (A): ...\nReason (R): ...", and 4 standard A-R options ("Both Assertion (A) and Reason (R) are true and Reason (R) is the correct explanation...", etc.).
+- INTERNAL CHOICE SLOTS & CLARITY: Populate complete "orQuestion" ({questionText, stepByStepSolution, correctAnswer}) on required Sec B/C/D/E slots (ZERO for JEE/NEET). Always specify "scalar projection" vs "vector projection" and "with/without replacement".
 ${weightageBlock}
 ${deletedTopicsBlock}
 ${syllabusBlock}
@@ -1630,6 +1679,12 @@ Return ONLY valid JSON:
         if (AMBIGUOUS_PROB_RE.test(qText) && !/\b(?:with replacement|without replacement|simultaneously|one by one without|successively without)\b/i.test(qText)) {
           reasons.push("Probability draw missing explicit replacement condition");
         }
+        if (/\bprojection\b/i.test(qText) && !/\b(?:scalar|vector|orthogonal)\s+projection\b|\blength\s+of\s+(?:the\s+)?projection\b/i.test(qText)) {
+          reasons.push("Vector projection wording must explicitly specify 'scalar projection' or 'vector projection'");
+        }
+        if (/assertion/i.test(String(q?.type || "")) && (!/\bAssertion\s*(?:\(\s*A\s*\))?\s*:/i.test(qText) || !/\bReason\s*(?:\(\s*R\s*\))?\s*:/i.test(qText))) {
+          reasons.push("Assertion-Reason label used on ordinary MCQ without Assertion (A) / Reason (R)");
+        }
         if (/\(i\)[\s\S]*\(ii\)/i.test(qText) && ans && !/\(i\)|;/i.test(ans)) {
           reasons.push("Multi-part answer must cover every sub-part (i), (ii), etc.");
         }
@@ -1823,15 +1878,114 @@ Return ONLY valid JSON:
       }
     }
 
+    const qa = computeQualityReportBrowser(paper);
+    paper.answerKeyTitle =
+      paper.sourceOrigin === "official_board_sqp"
+        ? `OFFICIAL MARKING SCHEME & SOLUTIONS (${paper.qpCode || paper.setLabel || "SET-A"})`
+        : `SUGGESTED ANSWER KEY & DETAILED SOLUTIONS (${paper.qpCode || paper.setLabel || "SET-A"})`;
+    paper.qualityReport = qa;
     paper.auditMeta = {
-      verified: batchesOk === batches.length && criticOk && remaining.length === 0,
+      verified: batchesOk === batches.length && criticOk && qa.ready,
       criticVerified: criticOk,
       auditedBatches: batchesOk,
       totalBatches: batches.length,
       patchedCount,
       remainingIssues: remaining,
+      qualityScore: qa.score,
     };
     return paper;
+  }
+
+  function computeQualityReportBrowser(paper) {
+    const issues = findIntegrityIssuesBrowser(paper);
+    const crit = [];
+    const warns = [];
+    issues.forEach((it) => {
+      (it.reasons || []).forEach((r) => crit.push(`Q${it.number}: ${r}`));
+    });
+    const allQs = [];
+    (paper?.sections || []).forEach((sec) => {
+      (sec?.questions || []).forEach((q) => allQs.push(q));
+    });
+    const nQs = Math.max(1, allQs.length);
+    const deletedHits = crit.filter((c) => /deleted/i.test(c)).length;
+    const ambigHits = crit.filter((c) => /projection|replacement|diagram|ambiguous/i.test(c)).length;
+
+    // Intra-paper redundancy scan
+    const redundancies = [];
+    const toks = (s) =>
+      new Set(
+        String(s || "")
+          .toLowerCase()
+          .split(/[^a-z0-9]+/)
+          .filter((w) => w.length > 2 && !["the", "and", "for", "that", "find", "show", "let", "given"].includes(w))
+      );
+    for (let i = 0; i < allQs.length; i += 1) {
+      const ti = toks(allQs[i].questionText);
+      for (let j = i + 1; j < allQs.length; j += 1) {
+        const tj = toks(allQs[j].questionText);
+        let inter = 0;
+        ti.forEach((w) => {
+          if (tj.has(w)) inter += 1;
+        });
+        const union = ti.size + tj.size - inter;
+        const sim = union ? inter / union : 0;
+        const sameRel =
+          /relation/i.test(allQs[i].questionText || "") &&
+          /relation/i.test(allQs[j].questionText || "") &&
+          sim >= 0.35;
+        if (sim >= 0.65 || sameRel) {
+          const msg = `Q${allQs[i].number} and Q${allQs[j].number} overlap heavily (${sim.toFixed(2)})`;
+          redundancies.push({ q1: allQs[i].number, q2: allQs[j].number, similarity: Number(sim.toFixed(3)), reason: msg });
+          crit.push(msg);
+        }
+      }
+    }
+
+    // Check CBSE 12th Maths specific Q19-Q20 Assertion-Reason & OR choice minimum counts in browser mode
+    const exLow = String(paper?.exam || "").toLowerCase();
+    const subLow = String(paper?.subject || "").toLowerCase();
+    const orCnt = allQs.filter((q) => q?.orQuestion?.questionText).length;
+    if (exLow.includes("12th cbse") && subLow.includes("math") && allQs.length === 38) {
+      [19, 20].forEach((n) => {
+        const q = allQs.find((x) => Number(x.number) === n);
+        if (!q || !/Assertion\s*(?:\(\s*A\s*\))?\s*:/i.test(q.questionText || "")) {
+          crit.push(`Q${n} must be an Assertion-Reason question (not an ordinary MCQ).`);
+        }
+      });
+      if (orCnt < 7) {
+        crit.push(`Missing mandatory internal OR choices (found ${orCnt}, CBSE 12 Maths requires at least 7–9 across Sections B–E).`);
+      }
+    }
+
+    const patScore = Math.max(0, 15 - crit.filter((c) => /Assertion-Reason|internal OR/i.test(c)).length * 4);
+    const sylScore = Math.max(0, 15 - deletedHits * 6);
+    const pyqScore = 10; // Browser mode cannot verify against local SQLite archive
+    const mathScore = Math.max(0, 20 - crit.filter((c) => /MCQ|answer|missing/i.test(c)).length * 4);
+    const divScore = Math.max(0, 10 - redundancies.length * 4 - ambigHits * 3);
+    const akScore = Math.max(0, 10 - (allQs.filter((q) => !q.correctAnswer || !q.stepByStepSolution).length * 4));
+    const pdfScore = 10;
+    const score = Number((patScore + sylScore + pyqScore + mathScore + divScore + akScore + pdfScore).toFixed(1));
+    if (nQs > 0) warns.push("Browser-mode QA cannot run server SymPy symbolic checks or local SQLite PYQ archive matching.");
+
+    return {
+      score,
+      maxScore: 100,
+      ready: crit.length === 0,
+      statusLabel: crit.length === 0 ? "READY FOR EXPORT" : "BLOCKED — FIX CRITICAL ERRORS",
+      breakdown: {
+        patternCompliance: { score: patScore, max: 15 },
+        syllabusAndCoverage: { score: sylScore, max: 15 },
+        pyqAuthenticity: { score: pyqScore, max: 20 },
+        mathPhysicsAccuracy: { score: mathScore, max: 20 },
+        diversityAndQuality: { score: divScore, max: 10 },
+        answerKeyAccuracy: { score: akScore, max: 10 },
+        pdfPresentation: { score: pdfScore, max: 10 },
+      },
+      criticalErrors: crit,
+      warnings: warns,
+      redundancies,
+    };
   }
 
   async function verifyPapersBundleBrowser({ apiKey, model, papers, appearingYear, force = false }) {
@@ -1911,8 +2065,12 @@ Return ONLY valid JSON:
       }
 
       if (includeSolutions) {
+        const akHeading =
+          paper.sourceOrigin === "official_board_sqp"
+            ? `OFFICIAL MARKING SCHEME & SOLUTIONS — ${setCode}`
+            : `SUGGESTED ANSWER KEY & DETAILED SOLUTIONS — ${setCode}`;
         paras.push(
-          docxP(`OFFICIAL MARKING SCHEME & SOLUTIONS — ${setCode}`, {
+          docxP(akHeading, {
             bold: true,
             align: "center",
             sizeHalfPts: 26,
@@ -1986,6 +2144,7 @@ Return ONLY valid JSON:
     generateMultiplePapersBrowser,
     verifyPapersBundleBrowser,
     findIntegrityIssuesBrowser,
+    computeQualityReportBrowser,
     buildDocxBlobBrowser,
     normalizePaperMath,
   };

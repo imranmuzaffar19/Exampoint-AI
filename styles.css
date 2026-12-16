@@ -509,6 +509,7 @@ code {
 
 .field select,
 .field input,
+.field textarea,
 .focus-input-wrap input,
 .compact-select {
   width: 100%;
@@ -550,6 +551,7 @@ code {
 
 .field select:hover,
 .field input:hover,
+.field textarea:hover,
 .focus-input-wrap input:hover,
 .compact-select:hover {
   border-color: rgba(168, 85, 247, 0.72);
@@ -557,6 +559,7 @@ code {
 
 .field select:focus,
 .field input:focus,
+.field textarea:focus,
 .focus-input-wrap input:focus,
 .compact-select:focus {
   border-color: #38bdf8;
@@ -2156,10 +2159,109 @@ code {
   }
 }
 
-/* Print Layout — Authentic Official Board Booklet */
+/* Quality Assurance 100-Point Scorecard & Question Intelligence Badges */
+.qa-report-card {
+  border-color: rgba(56, 189, 248, 0.35);
+}
+
+.qa-report-card.qa-blocked {
+  border-color: rgba(239, 68, 68, 0.58);
+  background: linear-gradient(135deg, rgba(239, 68, 68, 0.12), rgba(15, 23, 42, 0.78));
+}
+
+.qa-report-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-bottom: 0.9rem;
+}
+
+.qa-score-badge {
+  font-family: var(--font-display);
+  font-size: 1.05rem;
+  font-weight: 800;
+  padding: 0.35rem 0.95rem;
+  border-radius: 999px;
+}
+
+.qa-score-badge.ready {
+  background: rgba(16, 185, 129, 0.22);
+  border: 1px solid rgba(52, 211, 153, 0.6);
+  color: #34d399;
+}
+
+.qa-score-badge.blocked {
+  background: rgba(239, 68, 68, 0.22);
+  border: 1px solid rgba(248, 113, 113, 0.6);
+  color: #fca5a5;
+}
+
+[data-theme="light"] .qa-score-badge.ready { color: #047857; }
+[data-theme="light"] .qa-score-badge.blocked { color: #991b1b; }
+
+.qa-bars-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+  gap: 0.65rem;
+  margin-bottom: 0.75rem;
+}
+
+.qa-metric-box {
+  padding: 0.55rem 0.72rem;
+  border-radius: 10px;
+  background: var(--bg-elev-2);
+  border: 1px solid var(--border);
+  font-size: 0.78rem;
+}
+
+.qa-err-list {
+  margin: 0.5rem 0 0;
+  padding-left: 1.2rem;
+  font-size: 0.83rem;
+  color: #fca5a5;
+}
+
+[data-theme="light"] .qa-err-list {
+  color: #b91c1c;
+}
+
+.q-verify-pill {
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  font-weight: 700;
+  padding: 0.14rem 0.5rem;
+  border-radius: 999px;
+  border: 1px solid transparent;
+}
+
+.q-verify-pill.verified {
+  background: rgba(16, 185, 129, 0.18);
+  border-color: rgba(52, 211, 153, 0.45);
+  color: #34d399;
+}
+
+.q-verify-pill.manual {
+  background: rgba(245, 158, 11, 0.18);
+  border-color: rgba(251, 191, 36, 0.45);
+  color: #fbbf24;
+}
+
+.q-verify-pill.failed {
+  background: rgba(239, 68, 68, 0.22);
+  border-color: rgba(248, 113, 113, 0.55);
+  color: #fca5a5;
+}
+
+[data-theme="light"] .q-verify-pill.verified { color: #047857; }
+[data-theme="light"] .q-verify-pill.manual { color: #b45309; }
+[data-theme="light"] .q-verify-pill.failed { color: #b91c1c; }
+
+/* Print Layout — Authentic Board Booklet (Compact & Zero Orphan Trailing Page) */
 @page {
   size: A4;
-  margin: 14mm;
+  margin: 12mm;
 }
 
 @media print {
@@ -2170,8 +2272,8 @@ code {
     background: #ffffff !important;
     color: #000000 !important;
     font-family: "Times New Roman", Georgia, serif !important;
-    font-size: 11pt !important;
-    line-height: 1.42 !important;
+    font-size: 10.5pt !important;
+    line-height: 1.35 !important;
   }
   .no-print {
     display: none !important;
@@ -2192,39 +2294,73 @@ code {
     background: #ffffff !important;
     color: #000000 !important;
     padding: 0 !important;
+    margin: 0 !important;
   }
   .paper-header {
     text-align: center;
-    border-bottom: 2px solid #000000 !important;
+    border-bottom: 1.5px solid #000000 !important;
+    padding-bottom: 0.55rem !important;
+    margin-bottom: 0.7rem !important;
   }
   .paper-meta-row {
     justify-content: center;
     color: #111827 !important;
+    gap: 0.4rem 1rem !important;
   }
   .board-official-strip {
     background: #ffffff !important;
     border: 1px solid #000000 !important;
     color: #000000 !important;
+    padding: 0.35rem 0.6rem !important;
+    margin-bottom: 0.45rem !important;
   }
-  .question-card, .instructions-box, .section-banner, .or-block {
+  .instructions-box {
     background: #ffffff !important;
     color: #000000 !important;
     border-color: #94a3b8 !important;
+    padding: 0.45rem 0.7rem !important;
+    margin-top: 0.45rem !important;
     break-inside: avoid;
     box-shadow: none !important;
   }
+  .section-block {
+    margin-top: 0.85rem !important;
+  }
   .section-banner {
+    background: #ffffff !important;
+    color: #000000 !important;
     border-left: none !important;
     border-top: 1px solid #000000 !important;
     border-bottom: 1px solid #000000 !important;
     border-radius: 0 !important;
     text-align: center;
+    padding: 0.35rem 0.5rem !important;
+    margin-bottom: 0.55rem !important;
+    break-after: avoid;
+    page-break-after: avoid;
+    box-shadow: none !important;
   }
   .question-card {
+    background: #ffffff !important;
+    color: #000000 !important;
     border: none !important;
     border-bottom: 1px solid #e2e8f0 !important;
-    padding: 0.45rem 0 !important;
-    margin-bottom: 0.45rem !important;
+    padding: 0.32rem 0 !important;
+    margin-bottom: 0.34rem !important;
+    box-shadow: none !important;
+    break-inside: auto;
+  }
+  .q-head-keep, .options-grid, .or-block {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+  .or-block {
+    background: #ffffff !important;
+    color: #000000 !important;
+    border-color: #94a3b8 !important;
+    padding: 0.35rem 0.5rem !important;
+    margin-bottom: 0.35rem !important;
+    box-shadow: none !important;
   }
   .solution-box {
     display: none !important;
@@ -2237,7 +2373,7 @@ code {
     background: #ffffff !important;
     color: #000000 !important;
     border: none !important;
-    padding: 0.15rem 0.35rem !important;
+    padding: 0.1rem 0.3rem !important;
   }
   body.printing-all #paperSheet {
     display: none !important;

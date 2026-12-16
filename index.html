@@ -10,7 +10,7 @@
   <link
     href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap"
     rel="stylesheet" />
-  <link rel="stylesheet" href="./styles.css?v=20261217v18" />
+  <link rel="stylesheet" href="./styles.css?v=20261217v19" />
 </head>
 
 <body>
@@ -64,7 +64,7 @@
       </div>
 
       <div class="quick-guide-strip" aria-label="3-Step Quick Guide">
-        <div class="guide-step"><span class="guide-num">1</span><span>Pick <strong>Exam, Subject &amp; Year</strong> below</span></div>
+        <div class="guide-step"><span class="guide-num">1</span><span>Pick <strong>Exam, Subject, Session &amp; 5/10/15-Yr Window</strong></span></div>
         <div class="guide-step"><span class="guide-num">2</span><span>Click <strong>Analyze 15-Yr Trends</strong> (or upload PDFs in <strong>Verified PYQ Bank</strong>)</span></div>
         <div class="guide-step"><span class="guide-num">3</span><span>Click <strong>Generate Sample Papers</strong> &amp; download verified PDF/DOCX</span></div>
       </div>
@@ -100,21 +100,21 @@
             <option value="2023-24 (Appearing 2024)">2023–24 (Appearing 2024)</option>
           </select>
         </div>
+
+        <div class="field">
+          <label for="yearsSelect">4. Sample Paper PYQ Window</label>
+          <select id="yearsSelect">
+            <option value="15" selected>15-Year PYQ Papers (2012–2026)</option>
+            <option value="10">10-Year PYQ Papers (2017–2026)</option>
+            <option value="5">5-Year PYQ Papers (2022–2026)</option>
+          </select>
+        </div>
       </div>
 
       <details class="advanced-drawer">
-        <summary>Advanced AI Model, PYQ Window &amp; Topic Focus Options</summary>
+        <summary>Advanced AI Model &amp; Topic Focus Options</summary>
         <div class="advanced-drawer-body">
           <div class="control-grid">
-            <div class="field">
-              <label for="yearsSelect">Authentic PYQ Archive Window</label>
-              <select id="yearsSelect">
-                <option value="15" selected>Last 15 Years (2012–2026)</option>
-                <option value="10">Last 10 Years (2017–2026)</option>
-                <option value="5">Last 5 Years (2022–2026)</option>
-              </select>
-            </div>
-
             <div class="field">
               <label for="modelSelect">Gemini AI Model</label>
               <select id="modelSelect"></select>
@@ -808,9 +808,9 @@
   </div>
 
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
-  <script src="./demo_data.js?v=20261217v18"></script>
-  <script src="./gemini_client.js?v=20261217v18"></script>
-  <script src="./app.js?v=20261217v18"></script>
+  <script src="./demo_data.js?v=20261217v19"></script>
+  <script src="./gemini_client.js?v=20261217v19"></script>
+  <script src="./app.js?v=20261217v19"></script>
 </body>
 
 </html>

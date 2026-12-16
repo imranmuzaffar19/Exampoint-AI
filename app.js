@@ -3661,6 +3661,16 @@
     el.subjectSelect.addEventListener("change", onSubjectChanged);
     el.appearingYearSelect.addEventListener("change", onAppearingYearChanged);
     el.fetchSyllabusBtn.addEventListener("click", runFetchSyllabus);
+    const syncYearWindowLabel = () => {
+      const yrs = Number(el.yearsSelect?.value || 15);
+      const span = el.analyzeBtn?.querySelector("span");
+      if (span) span.textContent = `Analyze ${yrs}-Yr Trends`;
+    };
+    syncYearWindowLabel();
+    el.yearsSelect?.addEventListener("change", () => {
+      syncYearWindowLabel();
+      loadPyqBank();
+    });
     el.analyzeBtn.addEventListener("click", runAnalysis);
     el.quickGenerateBtn.addEventListener("click", runGeneratePaper);
     el.generatePaperBtn.addEventListener("click", runGeneratePaper);

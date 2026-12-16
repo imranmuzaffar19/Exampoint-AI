@@ -1158,14 +1158,24 @@ Return ONLY valid JSON:
       .map((c) => `${c.chapter} (${c.weightagePercent ?? "?"}%)`);
 
     const syllabusBlock = formatSyllabusConstraints(syllabusCtx, appearingYear);
-    const bankCandidates = listPyqBankBrowser({ examName: exam, subject })
-      .filter((r) => r.verificationStatus !== "rejected" && !r.needsManualReview && !DEVANAGARI_RE.test(r.questionText || ""));
+    const evWin = analyzeEvidenceBrowser({ examName: exam, subject, windowYears: years });
+    const bankCandidates = listPyqBankBrowser({ examName: exam, subject }).filter(
+      (r) =>
+        r.verificationStatus !== "rejected" &&
+        !r.needsManualReview &&
+        (r.paperCategory || "main_board") === "main_board" &&
+        (!r.examYear || Number(r.examYear) >= startYear) &&
+        !DEVANAGARI_RE.test(r.questionText || "")
+    );
+    const evChapters = (evWin.chapterDistribution || []).slice(0, 6).map((c) => `${c.chapter} (${c.marksPercent || 0}%)`);
     const pyqBankLine = bankCandidates.length
-      ? `- VERIFIED BROWSER PYQ BANK CANDIDATES (prioritize authentic verified archetypes cleanly):\n  * ${bankCandidates.slice(0, 12).map((q) => `[Year: ${q.examYear || "N/A"} | Set: ${q.paperSetCode || "N/A"} | ${q.chapter || "Gen"} | ${q.marks || 1}M] ${String(q.questionText || "").slice(0, 150)}`).join("\n  * ")}`
+      ? `- VERIFIED ${years}-YEAR (${startYear}–2026) MAIN-BOARD PYQ CANDIDATES (prioritize authentic verified archetypes cleanly):\n  * ${bankCandidates.slice(0, 12).map((q) => `[Year: ${q.examYear || "N/A"} | Set: ${q.paperSetCode || "N/A"} | ${q.chapter || "Gen"} | ${q.marks || 1}M] ${String(q.questionText || "").slice(0, 150)}`).join("\n  * ")}`
       : "";
     const contextLine = highYield.length
       ? `- Ground in these top ${years}-year (${startYear}–2026) high-weightage chapters: ${highYield.join(", ")}`
-      : `- Ground in the highest-weightage chapters from authentic ${exam} papers of the last ${years} years (${startYear}–2026).`;
+      : evChapters.length
+        ? `- Ground in these verified ${years}-year (${startYear}–2026) main-board chapters: ${evChapters.join(", ")}`
+        : `- Ground in the highest-weightage chapters from authentic ${exam} papers of the last ${years} years (${startYear}–2026).`;
 
     const mcqRule = isMcqStandard
       ? `Official Board Blueprint (approx ${maxMcqs} MCQs/Assertion-Reason, rest subjective)`

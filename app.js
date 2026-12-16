@@ -147,6 +147,21 @@
     pyqSourceFilter: document.getElementById("pyqSourceFilter"),
     pyqDeleteFilteredBtn: document.getElementById("pyqDeleteFilteredBtn"),
     pyqVerifyAllBtn: document.getElementById("pyqVerifyAllBtn"),
+    pyqBankReviewBtn: document.getElementById("pyqBankReviewBtn"),
+    pyqOpenReviewBtn: document.getElementById("pyqOpenReviewBtn"),
+    pyqSideBySideModal: document.getElementById("pyqSideBySideModal"),
+    sbsSourceSelect: document.getElementById("sbsSourceSelect"),
+    sbsStatsBadge: document.getElementById("sbsStatsBadge"),
+    sbsVerifyPdfBtn: document.getElementById("sbsVerifyPdfBtn"),
+    sbsCloseBtn: document.getElementById("sbsCloseBtn"),
+    sbsPrevPageBtn: document.getElementById("sbsPrevPageBtn"),
+    sbsPageIndicator: document.getElementById("sbsPageIndicator"),
+    sbsNextPageBtn: document.getElementById("sbsNextPageBtn"),
+    sbsQuestionScopeSelect: document.getElementById("sbsQuestionScopeSelect"),
+    sbsRelinkPdfInput: document.getElementById("sbsRelinkPdfInput"),
+    sbsPdfPageContainer: document.getElementById("sbsPdfPageContainer"),
+    sbsRightTitle: document.getElementById("sbsRightTitle"),
+    sbsQuestionsContainer: document.getElementById("sbsQuestionsContainer"),
     pyqClearSubjectBtn: document.getElementById("pyqClearSubjectBtn"),
     pyqStagingCard: document.getElementById("pyqStagingCard"),
     pyqStagingStats: document.getElementById("pyqStagingStats"),
@@ -1432,6 +1447,8 @@
       const ev = data.evidence || {};
       const allQs = data.questions || [];
       const sourceDocs = [...new Set([...(ev.sourceDocuments || []), ...allQs.map((q) => q.sourcePdf).filter(Boolean)])];
+      _latestBankAllQuestions = allQs;
+      _latestBankSources = sourceDocs;
       const prevSourceFilter = el.pyqSourceFilter?.value || "";
       if (el.pyqSourceFilter) {
         el.pyqSourceFilter.innerHTML = `<option value="">All Source Documents (${sourceDocs.length})</option>` + sourceDocs
@@ -1676,10 +1693,164 @@
       }
       await loadPyqBank();
       showBanner(`Promoted ${data.verifiedCount || 0} clean pending PYQ(s) to Verified!`, data.verifiedCount ? "success" : "info");
+      if (el.pyqSideBySideModal && !el.pyqSideBySideModal.classList.contains("hidden")) {
+        await renderSideBySideModal();
+      }
     } catch (err) {
       showBanner(`Verify all pending failed: ${err.message}`, "error");
     } finally {
       if (el.pyqVerifyAllBtn) el.pyqVerifyAllBtn.disabled = false;
+    }
+  }
+
+  let _latestBankAllQuestions = [];
+  let _latestBankSources = [];
+  const _activePdfDocsByName = new Map();
+  let _sbsState = { sourcePdf: "", pageNum: 1, totalPages: 1 };
+
+  function closeSideBySideModal() {
+    el.pyqSideBySideModal?.classList.add("hidden");
+  }
+
+  async function openSideBySideModal(preferredSource = "") {
+    if (!el.pyqSideBySideModal) return;
+    if (!_latestBankSources.length && !_latestBankAllQuestions.length) {
+      await loadPyqBank();
+    }
+    const sources = _latestBankSources.length
+      ? _latestBankSources
+      : [...new Set(_latestBankAllQuestions.map((q) => q.sourcePdf).filter(Boolean))];
+    if (!sources.length) {
+      showBanner("No extracted PDF questions found in PYQ Bank yet. Extract a PDF first.", "info");
+      return;
+    }
+    const cleanPref = String(preferredSource || el.pyqSourceFilter?.value || "").replace(/^\[PDF \d+\/\d+\]\s*/, "").trim();
+    _sbsState.sourcePdf = sources.includes(cleanPref) ? cleanPref : sources[0];
+    _sbsState.pageNum = 1;
+    el.pyqSideBySideModal.classList.remove("hidden");
+    await renderSideBySideModal();
+  }
+
+  async function renderSideBySideModal() {
+    if (!el.pyqSideBySideModal || el.pyqSideBySideModal.classList.contains("hidden")) return;
+    const sources = _latestBankSources.length
+      ? _latestBankSources
+      : [...new Set(_latestBankAllQuestions.map((q) => q.sourcePdf).filter(Boolean))];
+    if (el.sbsSourceSelect) {
+      el.sbsSourceSelect.innerHTML = sources
+        .map((s) => `<option value="${escapeHtml(s)}">${escapeHtml(s)}</option>`)
+        .join("");
+      if (!sources.includes(_sbsState.sourcePdf) && sources.length) _sbsState.sourcePdf = sources[0];
+      el.sbsSourceSelect.value = _sbsState.sourcePdf;
+    }
+
+    const src = _sbsState.sourcePdf;
+    const qsForPdf = _latestBankAllQuestions
+      .filter((q) => String(q.sourcePdf || "").trim() === src)
+      .sort((a, b) => {
+        const na = Number(String(a.originalQNo || "").match(/\d+/)?.[0] || 9999);
+        const nb = Number(String(b.originalQNo || "").match(/\d+/)?.[0] || 9999);
+        return na - nb || Number(a.id || 0) - Number(b.id || 0);
+      });
+
+    const maxPageFromQs = qsForPdf.reduce((mx, q) => {
+      const pn = Number(String(q.pageRef || "").match(/\d+/)?.[0] || 1);
+      return Math.max(mx, pn);
+    }, 1);
+    const cachedDoc = _activePdfDocsByName.get(src) || null;
+    _sbsState.totalPages = Math.max(1, cachedDoc?.numPages || maxPageFromQs || 1);
+    if (_sbsState.pageNum > _sbsState.totalPages) _sbsState.pageNum = _sbsState.totalPages;
+    if (_sbsState.pageNum < 1) _sbsState.pageNum = 1;
+
+    if (el.sbsStatsBadge) {
+      const verCnt = qsForPdf.filter((q) => q.verificationStatus === "verified").length;
+      el.sbsStatsBadge.textContent = `${qsForPdf.length} Unique Qs (${verCnt} Verified)`;
+    }
+    if (el.sbsPageIndicator) {
+      el.sbsPageIndicator.innerHTML = `<strong>Page ${_sbsState.pageNum} / ${_sbsState.totalPages}</strong>`;
+    }
+    if (el.sbsPrevPageBtn) el.sbsPrevPageBtn.disabled = _sbsState.pageNum <= 1;
+    if (el.sbsNextPageBtn) el.sbsNextPageBtn.disabled = _sbsState.pageNum >= _sbsState.totalPages;
+
+    // Left pane: Actual PDF Page image
+    if (el.sbsPdfPageContainer) {
+      if (cachedDoc) {
+        el.sbsPdfPageContainer.innerHTML = `<p class="muted small">Rendering Page ${_sbsState.pageNum} from PDF...</p>`;
+        try {
+          const slice = await renderPdfPageSubset(cachedDoc, [_sbsState.pageNum], 2.0, { compactForBatch: false });
+          const imgUrl = slice[0]?.imageDataUrl || "";
+          el.sbsPdfPageContainer.innerHTML = imgUrl
+            ? `<img class="sbs-page-img" src="${escapeHtml(imgUrl)}" alt="Actual PDF Page ${_sbsState.pageNum}" title="Click to zoom actual PDF page" />`
+            : `<p class="muted small">Could not render page ${_sbsState.pageNum}.</p>`;
+        } catch (err) {
+          el.sbsPdfPageContainer.innerHTML = `<p class="muted small">Render error: ${escapeHtml(err.message)}</p>`;
+        }
+      } else if (!state.staticHostMode && src) {
+        const imgSrc = `./api/pyq/source-page-image?sourcePdf=${encodeURIComponent(src)}&exam=${encodeURIComponent(getEffectiveExamName())}&subject=${encodeURIComponent(getEffectiveSubjectName())}&page=${_sbsState.pageNum}`;
+        el.sbsPdfPageContainer.innerHTML = `<img class="sbs-page-img" src="${escapeHtml(imgSrc)}" alt="Archived PDF Page ${_sbsState.pageNum}" onerror="this.outerHTML='<p class=\\'muted small\\'>Original PDF page preview unavailable on disk. Click <strong>Load Local PDF to View Pages</strong> above to preview it.</p>'" />`;
+      } else {
+        el.sbsPdfPageContainer.innerHTML = `<div class="info-box small"><strong>Original PDF not cached in this browser tab.</strong><br/>Click <strong>Load Local PDF to View Pages</strong> in the toolbar above and select <em>${escapeHtml(src)}</em> to compare every actual page image side-by-side (zero re-extraction required).</div>`;
+      }
+    }
+
+    // Right pane: Extracted Questions
+    const scope = el.sbsQuestionScopeSelect?.value || "page";
+    const shownQs = scope === "all"
+      ? qsForPdf
+      : qsForPdf.filter((q) => {
+          const pn = Number(String(q.pageRef || "").match(/\d+/)?.[0] || 1);
+          return pn === _sbsState.pageNum;
+        });
+
+    if (el.sbsRightTitle) {
+      el.sbsRightTitle.textContent = scope === "all"
+        ? `All Extracted Questions in PDF (${shownQs.length})`
+        : `Extracted Questions on Page ${_sbsState.pageNum} (${shownQs.length} of ${qsForPdf.length} total)`;
+    }
+
+    if (el.sbsQuestionsContainer) {
+      if (!shownQs.length) {
+        el.sbsQuestionsContainer.innerHTML = `<p class="muted small">${scope === "page" ? `No extracted questions linked to Page ${_sbsState.pageNum}. Switch to "All Unique Questions in This PDF" or step to next page.` : "No extracted questions found for this PDF."}</p>`;
+      } else {
+        el.sbsQuestionsContainer.innerHTML = shownQs
+          .map(
+            (q) => `
+              <div class="concept-item" style="margin-bottom:0.55rem;">
+                <div class="concept-head">
+                  <strong>${escapeHtml(q.originalQNo || `Q#${q.id}`)} · ${escapeHtml(q.chapter || "General")} (${escapeHtml(q.marks || 1)}M · ${escapeHtml(q.pageRef || "Page ?")})</strong>
+                  <span class="q-verify-pill ${q.verificationStatus === "verified" ? "verified" : q.verificationStatus === "flagged_uncertain" ? "failed" : "manual"}">${escapeHtml(q.verificationStatus || "pending_review")}</span>
+                </div>
+                <div class="small" style="white-space:pre-line; margin:0.35rem 0;">${escapeHtml(q.questionText || "")}</div>
+                ${(q.options || []).length ? `<div class="small muted">Options: ${escapeHtml(q.options.join(" | "))}</div>` : ""}
+                ${renderQuestionDiagramSvg(q)}
+                <div style="margin-top:0.4rem; display:flex; gap:0.4rem; flex-wrap:wrap;">
+                  <button type="button" class="btn btn-secondary sbs-act-verify" data-qid="${escapeHtml(q.id)}" style="padding:0.2rem 0.5rem; font-size:0.75rem;">Verify</button>
+                  <button type="button" class="btn btn-secondary sbs-act-flag" data-qid="${escapeHtml(q.id)}" style="padding:0.2rem 0.5rem; font-size:0.75rem;">Flag</button>
+                  <button type="button" class="btn btn-danger-ghost sbs-act-del" data-qid="${escapeHtml(q.id)}" style="padding:0.2rem 0.5rem; font-size:0.75rem;">Delete</button>
+                </div>
+              </div>`
+          )
+          .join("");
+
+        el.sbsQuestionsContainer.querySelectorAll(".sbs-act-verify").forEach((b) =>
+          b.addEventListener("click", async () => {
+            await verifyPyqRecord(Number(b.dataset.qid), "verified");
+            await renderSideBySideModal();
+          })
+        );
+        el.sbsQuestionsContainer.querySelectorAll(".sbs-act-flag").forEach((b) =>
+          b.addEventListener("click", async () => {
+            await verifyPyqRecord(Number(b.dataset.qid), "flagged_uncertain");
+            await renderSideBySideModal();
+          })
+        );
+        el.sbsQuestionsContainer.querySelectorAll(".sbs-act-del").forEach((b) =>
+          b.addEventListener("click", async () => {
+            await deletePyqRecord(Number(b.dataset.qid));
+            await renderSideBySideModal();
+          })
+        );
+      }
     }
   }
 
@@ -2276,6 +2447,7 @@
             if (file) {
               doc = await openPdfDocWithPdfJs(file);
               _activePdfDocForJob = doc;
+              if (doc) _activePdfDocsByName.set(file.name, doc);
             }
             const totalPages = doc ? doc.numPages : 1;
             const jobId = (retryOnly || retryEntry) && (entry?.jobId || _activePyqJobId) ? (entry?.jobId || _activePyqJobId) : `bjob_${Date.now()}_${fIdx}`;
@@ -2440,6 +2612,7 @@
           } else {
             const doc = file ? await openPdfDocWithPdfJs(file) : null;
             _activePdfDocForJob = doc;
+            if (doc && file) _activePdfDocsByName.set(file.name, doc);
             showBanner(`${filePrefix}Uploading & inspecting all pages for ${file ? file.name : "text input"}...`, "info");
             const metaPayload = {
               filename: file ? file.name : "Pasted_PYQ_Excerpt.txt",
@@ -3766,6 +3939,48 @@
     el.pyqStatusFilter?.addEventListener("change", loadPyqBank);
     el.pyqSourceFilter?.addEventListener("change", loadPyqBank);
     el.pyqVerifyAllBtn?.addEventListener("click", verifyAllPendingPyqs);
+    el.pyqBankReviewBtn?.addEventListener("click", () => openSideBySideModal(""));
+    el.pyqOpenReviewBtn?.addEventListener("click", () => {
+      const firstSrc = _queuedPyqEntries.find((e) => e.file)?.file?.name || _latestBankSources[0] || "";
+      openSideBySideModal(firstSrc);
+    });
+    el.sbsCloseBtn?.addEventListener("click", closeSideBySideModal);
+    el.pyqSideBySideModal?.addEventListener("click", (e) => {
+      if (e.target === el.pyqSideBySideModal) closeSideBySideModal();
+    });
+    el.sbsSourceSelect?.addEventListener("change", () => {
+      _sbsState.sourcePdf = el.sbsSourceSelect.value;
+      _sbsState.pageNum = 1;
+      renderSideBySideModal();
+    });
+    el.sbsQuestionScopeSelect?.addEventListener("change", renderSideBySideModal);
+    el.sbsPrevPageBtn?.addEventListener("click", () => {
+      if (_sbsState.pageNum > 1) {
+        _sbsState.pageNum -= 1;
+        renderSideBySideModal();
+      }
+    });
+    el.sbsNextPageBtn?.addEventListener("click", () => {
+      if (_sbsState.pageNum < _sbsState.totalPages) {
+        _sbsState.pageNum += 1;
+        renderSideBySideModal();
+      }
+    });
+    el.sbsVerifyPdfBtn?.addEventListener("click", async () => {
+      if (el.pyqSourceFilter) el.pyqSourceFilter.value = _sbsState.sourcePdf;
+      await verifyAllPendingPyqs();
+    });
+    el.sbsRelinkPdfInput?.addEventListener("change", async () => {
+      const f = el.sbsRelinkPdfInput?.files?.[0];
+      if (!f) return;
+      const d = await openPdfDocWithPdfJs(f);
+      if (d) {
+        _activePdfDocsByName.set(_sbsState.sourcePdf || f.name, d);
+        _sbsState.pageNum = 1;
+        await renderSideBySideModal();
+        showBanner(`Linked local PDF (${d.numPages} pages) for side-by-side preview!`, "success");
+      }
+    });
     el.pyqDeleteFilteredBtn?.addEventListener("click", () => deletePyqByScope({}));
     el.pyqClearSubjectBtn?.addEventListener("click", () => deletePyqByScope({ clearAllSubject: true }));
     el.pyqExportBtn?.addEventListener("click", () => {
@@ -3881,10 +4096,13 @@
       if (e.target === lightbox) closeLightbox();
     });
     document.addEventListener("keydown", (e) => {
-      if (e.key === "Escape") closeLightbox();
+      if (e.key === "Escape") {
+        if (lightbox && !lightbox.classList.contains("hidden")) closeLightbox();
+        else closeSideBySideModal();
+      }
     });
     document.addEventListener("click", (e) => {
-      const targetImg = e.target?.closest?.(".q-diagram-img, .pyq-page-preview-img");
+      const targetImg = e.target?.closest?.(".q-diagram-img, .pyq-page-preview-img, .sbs-page-img");
       if (targetImg && lightbox && lightboxImg) {
         lightboxImg.src = targetImg.src;
         lightbox.classList.remove("hidden");

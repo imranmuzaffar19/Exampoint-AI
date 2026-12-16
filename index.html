@@ -10,7 +10,7 @@
   <link
     href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap"
     rel="stylesheet" />
-  <link rel="stylesheet" href="./styles.css?v=20261217v19" />
+  <link rel="stylesheet" href="./styles.css?v=20261217v20" />
 </head>
 
 <body>
@@ -554,6 +554,7 @@
               <p class="muted" id="pyqJobSubtitle">Page-by-page status, missing-page detection, and batch checkpointing</p>
             </div>
             <div style="display:flex; flex-wrap:wrap; gap:0.5rem;">
+              <button id="pyqOpenReviewBtn" class="btn btn-primary" type="button">Review PDF Side-by-Side</button>
               <button id="pyqRetryJobBtn" class="btn btn-accent" type="button">Resume / Retry Failed Pages</button>
               <button id="pyqRefreshJobBtn" class="btn btn-secondary" type="button">Refresh Coverage</button>
             </div>
@@ -602,6 +603,7 @@
                   <option value="rejected">Rejected</option>
                 </select>
               </div>
+              <button id="pyqBankReviewBtn" class="btn btn-primary" type="button" title="Inspect actual PDF pages side-by-side against extracted questions">Review PDF Side-by-Side</button>
               <button id="pyqVerifyAllBtn" class="btn btn-secondary" type="button" title="Promote all clean pending-review questions (zero Devanagari, not flagged) to Verified">Verify All Clean Pending</button>
               <button id="pyqDeleteFilteredBtn" class="btn btn-danger-ghost" type="button" title="Delete only questions (and traceability) matching current Source/Status filter">Delete Filtered</button>
               <button id="pyqClearSubjectBtn" class="btn btn-danger-ghost" type="button" title="Delete ALL stored historical questions &amp; traceability for this Exam + Subject">Clear Subject Bank</button>
@@ -799,6 +801,52 @@
     </div>
   </div>
 
+  <!-- Permanent Side-by-Side Actual PDF vs. Extracted Questions Review Modal -->
+  <div id="pyqSideBySideModal" class="sbs-modal hidden no-print" role="dialog" aria-modal="true" aria-label="Side-by-Side PDF Review">
+    <div class="sbs-modal-card">
+      <div class="sbs-modal-head">
+        <div style="display:flex; align-items:center; gap:0.75rem; flex-wrap:wrap;">
+          <h2 style="margin:0; font-size:1.08rem;">Side-by-Side Review: Actual PDF vs. Extracted Questions</h2>
+          <select id="sbsSourceSelect" aria-label="Select extracted PDF"></select>
+          <span id="sbsStatsBadge" class="q-verify-pill verified">0 Questions</span>
+        </div>
+        <div style="display:flex; align-items:center; gap:0.5rem; flex-wrap:wrap;">
+          <button id="sbsVerifyPdfBtn" class="btn btn-primary small" type="button">Verify All Clean in This PDF</button>
+          <button id="sbsCloseBtn" class="btn btn-secondary small" type="button">Close (Esc)</button>
+        </div>
+      </div>
+
+      <div class="sbs-toolbar">
+        <div style="display:flex; align-items:center; gap:0.45rem;">
+          <button id="sbsPrevPageBtn" class="btn btn-secondary small" type="button">&larr; Prev Page</button>
+          <span id="sbsPageIndicator" class="small"><strong>Page 1 / 1</strong></span>
+          <button id="sbsNextPageBtn" class="btn btn-secondary small" type="button">Next Page &rarr;</button>
+        </div>
+        <div style="display:flex; align-items:center; gap:0.5rem; flex-wrap:wrap;">
+          <select id="sbsQuestionScopeSelect" aria-label="Extracted question filter">
+            <option value="page">Extracted Questions on This Page</option>
+            <option value="all">All Unique Questions in This PDF</option>
+          </select>
+          <label class="btn btn-ghost small" style="cursor:pointer; margin:0;" title="Link local PDF file if viewing an older import after browser refresh">
+            Load Local PDF to View Pages
+            <input id="sbsRelinkPdfInput" type="file" accept=".pdf" style="display:none;" />
+          </label>
+        </div>
+      </div>
+
+      <div class="sbs-split-grid">
+        <div class="sbs-pane">
+          <div class="sbs-pane-title">Actual PDF Page (Click image to zoom)</div>
+          <div id="sbsPdfPageContainer" class="sbs-pane-body"></div>
+        </div>
+        <div class="sbs-pane">
+          <div class="sbs-pane-title" id="sbsRightTitle">Extracted English-Only Questions</div>
+          <div id="sbsQuestionsContainer" class="sbs-pane-body"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- High-Res Diagram & PYQ Page Lightbox -->
   <div id="diagramLightbox" class="diagram-lightbox hidden no-print" role="dialog" aria-modal="true" aria-label="Diagram Zoom Preview">
     <div class="diagram-lightbox-inner">
@@ -808,9 +856,9 @@
   </div>
 
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
-  <script src="./demo_data.js?v=20261217v19"></script>
-  <script src="./gemini_client.js?v=20261217v19"></script>
-  <script src="./app.js?v=20261217v19"></script>
+  <script src="./demo_data.js?v=20261217v20"></script>
+  <script src="./gemini_client.js?v=20261217v20"></script>
+  <script src="./app.js?v=20261217v20"></script>
 </body>
 
 </html>

@@ -2416,7 +2416,8 @@ Return ONLY valid JSON:
     const sysInst =
       "You are an academic document archivist processing BILINGUAL Hindi+English Indian board examination papers. " +
       "STRICT ENGLISH-ONLY MANDATE: Detect Hindi and English versions regardless of page layout. Retain ONLY the verbatim ORIGINAL ENGLISH wording exactly as printed. " +
-      "COMPLETELY EXCLUDE ALL Hindi/Devanagari text. NEVER translate, paraphrase, rewrite, or guess an English version from Hindi! " +
+      "COMPLETELY EXCLUDE ALL Hindi/Devanagari text. NEVER translate, paraphrase, rewrite, or extract Hindi counterparts separately! " +
+      "NO-SPLITTING RULE: Emit EXACTLY ONE JSON question item per main printed question number (Q1, Q2, ..., QN). Keep sub-parts (a)/(b)/(c) or (i)/(ii)/(iii) inside that ONE item's questionText, attach any internal 'OR' option inside the same item separated by '[OR]', and NEVER emit section headings, general instructions, cover metadata, or cross-page duplicates as separate questions. " +
       "Whenever a question includes a figure, circuit, ray diagram, or graph on the page, set hasDiagramOrTable: true, output tight normalized bounding box diagramBBox: [ymin, xmin, ymax, xmax] (integers 0-1000 framing ONLY that diagram), diagramDescription, and optionally crisp inline svgDiagram. " +
       "If English text is missing or unreadable, set englishMissingOrUnreadable: true and explain in flagReason. Respond ONLY with valid JSON.";
 
@@ -2469,6 +2470,7 @@ ${plainText ? `\nDocument Excerpt:\n${plainText.slice(0, 22000)}` : ""}`;
         .join("\n");
       const batchPrompt = `Perform Bilingual Hindi+English -> ENGLISH-ONLY extraction for ${examName} ${subject} (${filename}).
 Extract strictly for requested pageNumber(s): [${pageNumsStr}].
+NO-SPLITTING RULE: Emit EXACTLY ONE JSON question item per main printed question number (Q1, Q2, ..., QN). Keep sub-parts (a)/(b)/(c) or (i)/(ii)/(iii) inside ONE questionText; keep internal OR choices inside the same item separated by '[OR]'; NEVER repeat Hindi translations or emit instructions/headers as questions.
 CRITICAL COMPLETENESS RULE: Include a JSON entry inside "pages" for EVERY requested pageNumber ([${pageNumsStr}]). If a page is blank or instructions-only, set "questions": [] and "noQuestionsReason".
 For EVERY question with a diagram/graph/circuit on a page image, include diagramBBox: [ymin, xmin, ymax, xmax] (0-1000) framing ONLY that figure cleanly, diagramDescription, and optionally clean svgDiagram.
 Return ONLY valid JSON matching schema:
@@ -2607,12 +2609,60 @@ ${batchBlocks}${plainText && !renderedPages.length ? `\nDocument Excerpt:\n${pla
     let flaggedCnt = 0;
     let hindiExcluded = 0;
 
+    const isBoilerplateNonQuestionBrowser = (qText, qNo = "") => {
+      const s = String(qText || "").replace(/\s+/g, " ").trim();
+      if (!s) return true;
+      const alnum = s.replace(/[^a-zA-Z0-9]/g, "");
+      const hasMath = /[=∫√²³^]|\\frac/.test(s);
+      if (alnum.length < (hasMath ? 6 : 10)) return true;
+      if (s.length < 220 && !hasMath && !s.includes("?")) {
+        if (/^(?:general\s+instructions?|time\s+allowed|maximum\s+marks|this\s+question\s+paper\s+contains|section\s*[a-e]\b|p\.t\.o\.|all\s+questions\s+are\s+compulsory|use\s+of\s+calculators|read\s+the\s+following\s+instructions|note\s*:|for\s+visually\s+impaired)/i.test(s)) {
+          return true;
+        }
+      }
+      return false;
+    };
+
+    const canonicalQNoPartsBrowser = (oq) => {
+      const s = String(oq || "").replace(/\s+/g, " ").trim();
+      if (!s) return { base: "", sub: "", isOr: false };
+      const isOr = /\bOR\b/i.test(s);
+      const mb = s.match(/(?:Q\.?\s*|Question\s*)?(\d{1,3})\b/i);
+      const base = mb ? mb[1] : "";
+      const ms = s.match(/(?:\(([a-d]|[ivx]{1,4})\)|\.([a-d]))\s*$/i);
+      const sub = ms ? String(ms[1] || ms[2] || "").toLowerCase() : "";
+      return { base, sub, isOr };
+    };
+
+    const simScoresBrowser = (t1, t2) => {
+      const stop = new Set(["the", "is", "of", "in", "and", "to", "for", "a", "an", "find", "what", "which", "on", "at", "by", "with"]);
+      const tok = (t) => new Set((String(t || "").toLowerCase().match(/[a-z0-9]{2,}/g) || []).filter((w) => !stop.has(w)));
+      const s1 = tok(t1);
+      const s2 = tok(t2);
+      if (!s1.size || !s2.size) return { jacc: 0, contain: 0 };
+      let inter = 0;
+      for (const w of s1) if (s2.has(w)) inter += 1;
+      return {
+        jacc: inter / Math.max(1, s1.size + s2.size - inter),
+        contain: inter / Math.max(1, Math.min(s1.size, s2.size)),
+      };
+    };
+
+    const dedupedAllQuestions = [];
+    const byBaseNo = new Map();
+    let filteredDupOrNoiseCount = 0;
+    const perPageCleanMap = new Map();
+
     for (const pg of pagesIn) {
       const pNum = Number(pg.pageNumber || previewPages.length + 1);
       const pRef = `Page ${pNum}`;
       const pageImgPreview = pageImgMap.get(pNum) || fallbackImgUrl || "";
-      const audited = [];
+      const auditedForPg = [];
       for (const q of pg.questions || []) {
+        if (!q.needsManualReview && !DEVANAGARI_RE.test(q.questionText || "") && isBoilerplateNonQuestionBrowser(q.questionText, q.originalQNo)) {
+          filteredDupOrNoiseCount += 1;
+          continue;
+        }
         let diagramImage = q.diagramImage || "";
         if (!diagramImage && pageImgPreview && Array.isArray(q.diagramBBox)) {
           diagramImage = await cropNormalizedFromPageUrl(pageImgPreview, q.diagramBBox);
@@ -2629,21 +2679,60 @@ ${batchBlocks}${plainText && !renderedPages.length ? `\nDocument Excerpt:\n${pla
           paperSetCode: q.paperSetCode || payload.paperSetCode || "",
           sourcePdf: filename,
         });
+        const fpQ = fingerprintTextBrowser(cleanQ.questionText);
+        const { base, sub, isOr } = canonicalQNoPartsBrowser(cleanQ.originalQNo);
+        let matched = dedupedAllQuestions.find((ex) => ex._fp === fpQ) || (base ? byBaseNo.get(base) : null);
+        if (!matched && !base) {
+          matched = dedupedAllQuestions.find((ex) => {
+            const { jacc, contain } = simScoresBrowser(cleanQ.questionText, ex.questionText);
+            return jacc >= 0.70 || (contain >= 0.85 && Math.min(cleanQ.questionText.length, ex.questionText.length) >= 20);
+          });
+        }
+        if (matched) {
+          filteredDupOrNoiseCount += 1;
+          const { jacc, contain } = simScoresBrowser(cleanQ.questionText, matched.questionText);
+          if (fpQ === matched._fp || jacc >= 0.55 || contain >= 0.80) {
+            if (cleanQ.questionText.length > matched.questionText.length + 15) {
+              matched.questionText = cleanQ.questionText;
+              matched._fp = fpQ;
+            }
+            if (!matched.options?.length && cleanQ.options?.length) matched.options = cleanQ.options;
+            if (!matched.diagramImage && cleanQ.diagramImage) {
+              matched.diagramImage = cleanQ.diagramImage;
+              matched.hasDiagramOrTable = true;
+            }
+          } else if (isOr || /^\s*OR\b/i.test(cleanQ.questionText)) {
+            if (!matched.questionText.includes("[OR]") && !matched.questionText.toLowerCase().includes(cleanQ.questionText.slice(0, 40).toLowerCase())) {
+              matched.questionText = `${matched.questionText}\n[OR]\n${cleanQ.questionText}`;
+            }
+          } else if (sub || matched.questionText.length < 800) {
+            const tag = sub && !cleanQ.questionText.trim().startsWith("(") ? `(${sub}) ` : "";
+            if (!matched.questionText.toLowerCase().includes(cleanQ.questionText.slice(0, 40).toLowerCase())) {
+              matched.questionText = `${matched.questionText}\n${tag}${cleanQ.questionText}`;
+            }
+          }
+          continue;
+        }
+        cleanQ._fp = fpQ;
+        dedupedAllQuestions.push(cleanQ);
+        if (base) byBaseNo.set(base, cleanQ);
         if (cleanQ.containsRemainingHindi) devRem += 1;
         if (cleanQ.needsManualReview) flaggedCnt += 1;
         hindiExcluded += Number(cleanQ.hindiLinesStripped || 0);
         allQuestions.push(cleanQ);
-        audited.push(cleanQ);
+        auditedForPg.push(cleanQ);
       }
+      perPageCleanMap.set(pNum, auditedForPg);
       previewPages.push({
         pageNumber: pNum,
         pageRef: pRef,
         originalExcerpt: pg.originalExcerpt || (plainText ? plainText.slice(0, 3500) : `[Gemini Multimodal OCR processed Page ${pNum} of ${filename}]`),
         pageImagePreview: pageImgPreview,
         hasDevanagariOnOriginalPage: Boolean(pg.hasDevanagariOnOriginalPage ?? DEVANAGARI_RE.test(plainText)),
-        extractedQuestions: audited,
+        extractedQuestions: auditedForPg,
       });
     }
+    for (const q of allQuestions) delete q._fp;
 
     const effTotalPages = Number(payload.totalPages || renderedPages.length || previewPages.length || 1);
     const completedPg = Math.max(0, previewPages.length - flaggedCnt);
@@ -2903,11 +2992,29 @@ ${batchBlocks}${plainText && !renderedPages.length ? `\nDocument Excerpt:\n${pla
     let flaggedForReview = 0;
     for (const raw of questions) {
       const clean = auditBilingualEnglishOnlyBrowser(raw);
-      if ((clean.questionText || "").length < 4) continue;
+      const qsClean = String(clean.questionText || "").trim();
+      const alnumLen = qsClean.replace(/[^a-zA-Z0-9]/g, "").length;
+      if (!clean.needsManualReview && alnumLen < 6) continue;
+      if (!clean.needsManualReview && qsClean.length < 220 && !/[=∫√²³^]|\\frac/.test(qsClean) && !qsClean.includes("?") &&
+          /^(?:general\s+instructions?|time\s+allowed|maximum\s+marks|this\s+question\s+paper\s+contains|section\s*[a-e]\b|p\.t\.o\.|all\s+questions\s+are\s+compulsory)/i.test(qsClean)) {
+        continue;
+      }
       const fp = fingerprintTextBrowser(clean.questionText);
       const yr = clean.examYear || examYear || null;
       const sc = clean.paperSetCode || paperSetCode || "";
-      const dup = db.questions.find((x) => x.fingerprint === fp && (x.examYear || null) === yr && (x.paperSetCode || "") === sc);
+      const mBase = String(clean.originalQNo || "").match(/(?:Q\.?\s*|Question\s*)?(\d{1,3})\b/i);
+      const cBase = mBase ? mBase[1] : "";
+      const dup = db.questions.find((x) => {
+        if (x.fingerprint === fp && (x.examYear || null) === yr && (x.paperSetCode || "") === sc) return true;
+        if (String(x.sourcePdf || "").trim() === String(clean.sourcePdf || filename).trim() &&
+            String(x.examName || "").toLowerCase() === String(clean.examName || examName).toLowerCase() &&
+            String(x.subject || "").toLowerCase() === String(clean.subject || subject).toLowerCase()) {
+          if (x.fingerprint === fp) return true;
+          const xb = String(x.originalQNo || "").match(/(?:Q\.?\s*|Question\s*)?(\d{1,3})\b/i)?.[1] || "";
+          if (cBase && xb && cBase === xb) return true;
+        }
+        return false;
+      });
       if (dup) {
         duplicatesOrVariationsLinked += 1;
         continue;

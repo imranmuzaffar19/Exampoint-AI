@@ -2039,6 +2039,33 @@ class ExampointHandler(BaseHTTPRequestHandler):
             self._send_json(200, {"jobs": jobs})
             return
 
+        if path == "/api/pyq/source-page-image":
+            qs = urllib.parse.parse_qs(parsed.query or "")
+            source_pdf = (qs.get("sourcePdf") or [""])[0].strip()
+            exam_name = (qs.get("exam") or [""])[0].strip()
+            subject = (qs.get("subject") or [""])[0].strip()
+            try:
+                pno = max(1, int((qs.get("page") or ["1"])[0]))
+            except (TypeError, ValueError):
+                pno = 1
+            img_bytes = PYQ_BANK.get_archived_pdf_page_image(
+                source_pdf=source_pdf,
+                page_num=pno,
+                exam_name=exam_name,
+                subject=subject,
+                dpi=180,
+            )
+            if not img_bytes:
+                self._send_json(404, {"error": "Archived PDF page image not found."})
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "image/png")
+            self.send_header("Content-Length", str(len(img_bytes)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(img_bytes)
+            return
+
         if path == "/api/progress":
             qs = urllib.parse.parse_qs(parsed.query or "")
             job_id = (qs.get("id") or [""])[0].strip()
@@ -2416,7 +2443,10 @@ class ExampointHandler(BaseHTTPRequestHandler):
                 bilingual_sys = (
                     "You are an academic document archivist processing BILINGUAL Hindi+English Indian board examination papers. "
                     "STRICT ENGLISH-ONLY MANDATE: Extract and retain ONLY the verbatim ORIGINAL ENGLISH wording exactly as printed. "
-                    "COMPLETELY EXCLUDE ALL Hindi/Devanagari text (NEVER translate Hindi). "
+                    "COMPLETELY EXCLUDE ALL Hindi/Devanagari text (NEVER translate Hindi, NEVER extract Hindi version alongside English). "
+                    "NO-SPLITTING RULE: Emit EXACTLY ONE JSON question item per main printed question number (Q1, Q2, ..., QN). "
+                    "Keep sub-parts (a)/(b)/(c) or (i)/(ii)/(iii) INSIDE ONE questionText, keep internal 'OR' alternatives inside that SAME item separated by '[OR]', "
+                    "and NEVER emit section headers, general instructions, cover text, or partial cross-page orphans as extra questions. "
                     "You MUST return an entry in `pages` for EVERY requested pageNumber, even if that page has 0 questions (e.g. Instructions page / Blank page -> set questions: [] and noQuestionsReason: '...'). "
                     "Whenever a question has a diagram/circuit/graph, include diagramBBox: [ymin, xmin, ymax, xmax] (0-1000) and diagramDescription. Respond ONLY with valid JSON."
                 )
@@ -2434,6 +2464,7 @@ class ExampointHandler(BaseHTTPRequestHandler):
                         else:
                             blocks.append(f"--- PAGE {pn} EMBEDDED TEXT ---\n{txt[:7500]}")
                     pr = f"""Extract ONLY original ENGLISH questions from these {len(page_inputs)} page(s) ({page_nums_str}) of {j_exam} {j_subj}.
+NO-SPLITTING RULE: Emit EXACTLY ONE JSON question item per main printed question number (Q1, Q2, ..., QN). Keep sub-parts (a)/(b)/(c) or (i)/(ii)/(iii) inside ONE questionText; keep internal OR alternatives inside that same item separated by '[OR]'; NEVER duplicate Hindi translations or emit instructions/section titles as questions.
 CRITICAL COMPLETENESS RULE: Include a JSON object in `"pages"` for EVERY requested pageNumber ([{page_nums_str}]). Do NOT omit empty/instruction pages — set `"questions": []` and `"noQuestionsReason": "Instructions / Blank / Cover page"`.
 Return JSON:
 {{

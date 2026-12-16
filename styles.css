@@ -2646,6 +2646,114 @@ code {
   background: rgba(15, 23, 42, 0.1);
 }
 
+/* Side-by-Side Actual PDF vs. Extracted Questions Review Modal */
+.sbs-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  background: rgba(2, 6, 23, 0.82);
+  backdrop-filter: blur(10px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+}
+
+.sbs-modal.hidden {
+  display: none !important;
+}
+
+.sbs-modal-card {
+  width: min(1440px, 98vw);
+  height: min(92vh, 920px);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  box-shadow: 0 28px 80px rgba(0, 0, 0, 0.55);
+}
+
+.sbs-modal-head,
+.sbs-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  padding: 0.75rem 1.1rem;
+  border-bottom: 1px solid var(--border);
+  background: rgba(15, 23, 42, 0.65);
+}
+
+.sbs-toolbar {
+  background: rgba(15, 23, 42, 0.4);
+  padding: 0.55rem 1.1rem;
+}
+
+.sbs-split-grid {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0;
+}
+
+.sbs-pane {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border-right: 1px solid var(--border);
+}
+
+.sbs-pane:last-child {
+  border-right: 0;
+}
+
+.sbs-pane-title {
+  padding: 0.5rem 0.9rem;
+  font-size: 0.8rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+  border-bottom: 1px solid var(--border);
+}
+
+.sbs-pane-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 0.85rem;
+}
+
+.sbs-page-img {
+  width: 100%;
+  height: auto;
+  display: block;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: #ffffff;
+  cursor: zoom-in;
+}
+
+[data-theme="light"] .sbs-modal-head,
+[data-theme="light"] .sbs-toolbar {
+  background: #f1f5f9;
+}
+
+@media (max-width: 920px) {
+  .sbs-split-grid {
+    grid-template-columns: 1fr;
+    grid-template-rows: 1fr 1fr;
+  }
+  .sbs-pane {
+    border-right: 0;
+    border-bottom: 1px solid var(--border);
+  }
+}
+
 .advanced-drawer-body {
   margin-top: 0.7rem;
   padding-top: 0.65rem;

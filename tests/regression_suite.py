@@ -1421,6 +1421,106 @@ class ExampointRegressionSuite(unittest.TestCase):
             finally:
                 srv.PYQ_BANK = orig_bank
 
+    def test_19_anti_redundancy_28_questions_not_78_and_side_by_side_api(self):
+        import urllib.parse
+        from pypdf import PdfWriter
+        from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
+        import server as srv
+
+        html = (ROOT_DIR / "index.html").read_text(encoding="utf-8")
+        self.assertIn('id="pyqSideBySideModal"', html)
+        self.assertIn('id="sbsPdfPageContainer"', html)
+        self.assertIn('id="sbsQuestionsContainer"', html)
+
+        # Construct 78 noisy extracted items originating from a 28-question paper:
+        # 28 real questions + 15 split sub-parts + 10 split OR alternatives + 15 bilingual/batch duplicates + 10 instruction lines = 78 items
+        noisy_78 = []
+        for qn in range(1, 29):
+            noisy_78.append({
+                "originalQNo": f"Q{qn}",
+                "questionText": f"State and solve physics board problem number {qn} with constant k={qn * 3}.",
+                "chapter": "Electrostatics",
+                "marks": 2 if qn <= 18 else 3,
+                "sourcePdf": "CBSE_28Q_Board.pdf",
+                "pageRef": f"Page {min(12, (qn + 2) // 3)}",
+            })
+        for qn in range(1, 16):
+            noisy_78.append({
+                "originalQNo": f"Q{qn}(b)",
+                "questionText": f"Hence calculate potential difference for subpart (b) of problem {qn}.",
+                "chapter": "Electrostatics",
+                "marks": 1,
+                "sourcePdf": "CBSE_28Q_Board.pdf",
+                "pageRef": f"Page {min(12, (qn + 2) // 3)}",
+            })
+        for qn in range(16, 26):
+            noisy_78.append({
+                "originalQNo": f"Q{qn} OR",
+                "questionText": f"Derive alternate expression for field intensity in choice {qn}.",
+                "chapter": "Electrostatics",
+                "marks": 3,
+                "sourcePdf": "CBSE_28Q_Board.pdf",
+                "pageRef": f"Page {min(12, (qn + 2) // 3)}",
+            })
+        for qn in range(1, 16):
+            noisy_78.append({
+                "originalQNo": f"Q.{qn}",
+                "questionText": f"State and solve physics board problem number {qn} with constant k={qn * 3}.",
+                "chapter": "Electrostatics",
+                "marks": 2,
+                "sourcePdf": "CBSE_28Q_Board.pdf",
+                "pageRef": f"Page {min(12, (qn + 2) // 3 + 1)}",
+            })
+        for b_idx in range(10):
+            noisy_78.append({
+                "originalQNo": "",
+                "questionText": f"General Instructions: Section {'ABCDE'[b_idx % 5]} - All questions are compulsory.",
+                "marks": 1,
+                "sourcePdf": "CBSE_28Q_Board.pdf",
+                "pageRef": "Page 1",
+            })
+        self.assertEqual(len(noisy_78), 78)
+
+        deduped = pyq_engine._deduplicate_paper_items(noisy_78)
+        self.assertEqual(len(deduped), 28)
+        q20 = next(q for q in deduped if q["originalQNo"] == "Q20")
+        self.assertIn("[OR]", q20["questionText"])
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            bank = pyq_engine.PyqBank(Path(tmpdir) / "dedup28.db")
+            add_res = bank.add_questions(
+                noisy_78,
+                default_board="CBSE",
+                default_exam="12th CBSE",
+                default_subject="Physics",
+                default_source_pdf="CBSE_28Q_Board.pdf",
+            )
+            self.assertEqual(add_res["inserted"], 28)
+            stored = bank.list_questions(exam_name="12th CBSE", subject="Physics", limit=100)
+            self.assertEqual(len(stored), 28)
+
+            # Verify archived PDF page image rendering helper returns PNG bytes
+            w = PdfWriter()
+            pg = w.add_blank_page(width=595, height=842)
+            font_ref = w._add_object(DictionaryObject({NameObject("/Type"): NameObject("/Font"), NameObject("/Subtype"): NameObject("/Type1"), NameObject("/BaseFont"): NameObject("/Helvetica")}))
+            pg[NameObject("/Resources")] = DictionaryObject({NameObject("/Font"): DictionaryObject({NameObject("/F1"): font_ref})})
+            st = DecodedStreamObject()
+            st.set_data(b"BT /F1 12 Tf 50 740 Td (Q1. Test archived PDF render) Tj ET")
+            pg[NameObject("/Contents")] = w._add_object(st)
+            pdf_buf = io.BytesIO()
+            w.write(pdf_buf)
+            job = bank.start_or_resume_extraction_job(
+                filename="CBSE_28Q_Board.pdf",
+                raw_bytes=pdf_buf.getvalue(),
+                board="CBSE",
+                exam_name="12th CBSE",
+                subject="Physics",
+            )
+            self.assertTrue(job["job"]["archivePdfPath"])
+            png_bytes = bank.get_archived_pdf_page_image(source_pdf="CBSE_28Q_Board.pdf", page_num=1)
+            self.assertIsNotNone(png_bytes)
+            self.assertTrue(png_bytes.startswith(b"\x89PNG"))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

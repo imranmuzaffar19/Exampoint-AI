@@ -1262,10 +1262,11 @@ class PyqBank:
 
         _execute_subbatch(req_pages)
 
+        deduped_batch = _deduplicate_paper_items(batch_questions)
         store_res = {"inserted": 0, "duplicatesOrVariationsLinked": 0, "flaggedForReview": 0}
-        if batch_questions:
+        if deduped_batch:
             store_res = self.add_questions(
-                batch_questions,
+                deduped_batch,
                 default_board=job.get("board") or job["examName"],
                 default_exam=job["examName"],
                 default_subject=job["subject"],
@@ -1485,6 +1486,44 @@ class PyqBank:
             verified_count = int(cur.rowcount or 0)
         return {"verifiedCount": verified_count}
 
+    def get_archived_pdf_page_image(
+        self,
+        *,
+        source_pdf: str,
+        page_num: int = 1,
+        exam_name: str = "",
+        subject: str = "",
+        dpi: int = 180,
+    ) -> bytes | None:
+        """Render the requested page of an archived PDF on disk as PNG bytes for side-by-side review."""
+        if not source_pdf or page_num < 1:
+            return None
+        arch_path = ""
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT archive_pdf_path FROM extraction_jobs WHERE filename = ? AND archive_pdf_path != '' ORDER BY updated_at DESC LIMIT 1",
+                (source_pdf,),
+            ).fetchone()
+            if row and row["archive_pdf_path"]:
+                arch_path = str(row["archive_pdf_path"])
+            if not arch_path:
+                qrow = conn.execute(
+                    "SELECT archive_pdf_path FROM questions WHERE source_pdf = ? AND archive_pdf_path != '' ORDER BY id DESC LIMIT 1",
+                    (source_pdf,),
+                ).fetchone()
+                if qrow and qrow["archive_pdf_path"]:
+                    arch_path = str(qrow["archive_pdf_path"])
+        if not arch_path:
+            return None
+        arch_full = Path(arch_path) if Path(arch_path).is_absolute() else (self.db_path.parent / arch_path)
+        if not arch_full.exists():
+            return None
+        try:
+            pdf_bytes = arch_full.read_bytes()
+        except OSError:
+            return None
+        return render_pdf_page_png(pdf_bytes, page_num, dpi=dpi)
+
     def delete_question(self, question_id: int) -> dict[str, Any] | None:
         """Delete one stored PYQ record and prune its ingest_jobs traceability if no questions remain for that source."""
         with self._connect() as conn:
@@ -1646,11 +1685,27 @@ class PyqBank:
                     if not orig_qno:
                         missing_meta.append("originalQNo missing")
 
-                # Strict deduplication: never count duplicate document uploads as independent historical appearances
+                # Strict deduplication: never count duplicate document uploads OR redundant same-QNo/near-identical variants in the same PDF
+                if not item["needsManualReview"] and _is_boilerplate_non_question(q_text, orig_qno):
+                    continue
                 dup_row = conn.execute(
                     "SELECT id FROM questions WHERE fingerprint = ? AND COALESCE(exam_year, -1) = ? AND COALESCE(paper_set_code, '') = ?",
                     (fp, exam_year if exam_year is not None else -1, set_code),
                 ).fetchone()
+                if not dup_row and src_pdf:
+                    base_qn, _, _ = _canonical_qno_parts(orig_qno)
+                    for ex_same in existing:
+                        if str(ex_same.get("sourcePdf") or "").strip() != src_pdf:
+                            continue
+                        ex_base, _, _ = _canonical_qno_parts(ex_same.get("originalQNo") or "")
+                        if base_qn and ex_base and base_qn == ex_base:
+                            dup_row = {"id": ex_same.get("id")}
+                            break
+                        if not base_qn or not ex_base:
+                            jc, ct = _similarity_scores(q_text, ex_same.get("questionText") or "")
+                            if jc >= 0.70 or (ct >= 0.85 and len(q_text) >= 20):
+                                dup_row = {"id": ex_same.get("id")}
+                                break
                 if dup_row:
                     duplicates_linked += 1
                     continue
@@ -2723,6 +2778,114 @@ int main(int argc, const char * argv[]) {
     }
 }
 '''
+
+
+def _is_boilerplate_non_question(q_text: str, orig_qno: str = "") -> bool:
+    s = re.sub(r"\s+", " ", str(q_text or "")).strip()
+    if not s:
+        return True
+    alnum = re.sub(r"[^a-zA-Z0-9]", "", s)
+    has_math = any(sym in s for sym in ("=", "∫", "\\frac", "√", "²", "³", "^"))
+    if len(alnum) < (6 if has_math else 10):
+        return True
+    if len(s) < 220 and not has_math and "?" not in s:
+        low = s.lower()
+        if re.match(
+            r"^(?:general\s+instructions?|time\s+allowed|maximum\s+marks|this\s+question\s+paper\s+contains|"
+            r"section\s*[a-e]\b|p\.t\.o\.|all\s+questions\s+are\s+compulsory|use\s+of\s+calculators|"
+            r"read\s+the\s+following\s+instructions|note\s*:|for\s+visually\s+impaired)",
+            low,
+        ):
+            return True
+    return False
+
+
+def _canonical_qno_parts(orig_qno: str) -> tuple[str, str, bool]:
+    s = re.sub(r"\s+", " ", str(orig_qno or "")).strip()
+    if not s:
+        return "", "", False
+    is_or = bool(re.search(r"\bOR\b", s, re.IGNORECASE))
+    m_base = re.search(r"(?:Q\.?\s*|Question\s*)?(\d{1,3})\b", s, re.IGNORECASE)
+    base = m_base.group(1) if m_base else ""
+    m_sub = re.search(r"(?:\(([a-d]|[ivx]{1,4})\)|\.([a-d]))\s*$", s, re.IGNORECASE)
+    sub = (m_sub.group(1) or m_sub.group(2) or "").lower() if m_sub else ""
+    return base, sub, is_or
+
+
+def _similarity_scores(t1: str, t2: str) -> tuple[float, float]:
+    stop = {"the", "is", "of", "in", "and", "to", "for", "a", "an", "find", "what", "which", "on", "at", "by", "with"}
+    w1 = {w for w in re.findall(r"[a-z0-9]{2,}", str(t1 or "").lower()) if w not in stop}
+    w2 = {w for w in re.findall(r"[a-z0-9]{2,}", str(t2 or "").lower()) if w not in stop}
+    if not w1 or not w2:
+        return 0.0, 0.0
+    inter = len(w1 & w2)
+    jacc = inter / max(1, len(w1 | w2))
+    contain = inter / max(1, min(len(w1), len(w2)))
+    return jacc, contain
+
+
+def _deduplicate_paper_items(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Collapse same-question-number duplicates, split subparts/OR choices, and instruction noise within an extraction batch."""
+    cleaned_out: list[dict[str, Any]] = []
+    by_base_q: dict[str, dict[str, Any]] = {}
+    for raw in items:
+        q_txt = str(raw.get("questionText") or "").strip()
+        oq = str(raw.get("originalQNo") or "").strip()
+        if not raw.get("needsManualReview") and not contains_hindi_text(q_txt) and _is_boilerplate_non_question(q_txt, oq):
+            continue
+        fp = compute_fingerprint(q_txt)
+        base, sub, is_or = _canonical_qno_parts(oq)
+        src = str(raw.get("sourcePdf") or "").strip()
+        key_base = f"{src}::{base}" if base else ""
+
+        matched = None
+        # Check exact fingerprint first
+        for ex in cleaned_out:
+            if ex.get("_fp") == fp:
+                matched = ex
+                break
+        # Check same canonical Q-number within same source PDF
+        if matched is None and key_base and key_base in by_base_q:
+            matched = by_base_q[key_base]
+        # Check unnumbered high-overlap duplicate
+        if matched is None and not base:
+            for ex in cleaned_out:
+                if str(ex.get("sourcePdf") or "").strip() != src:
+                    continue
+                jacc, contain = _similarity_scores(q_txt, ex.get("questionText") or "")
+                if jacc >= 0.70 or (contain >= 0.85 and min(len(q_txt), len(ex.get("questionText") or "")) >= 20):
+                    matched = ex
+                    break
+
+        if matched is not None:
+            ex_txt = str(matched.get("questionText") or "").strip()
+            jacc, contain = _similarity_scores(q_txt, ex_txt)
+            if fp == matched.get("_fp") or jacc >= 0.55 or contain >= 0.80:
+                if len(q_txt) > len(ex_txt) + 15:
+                    matched["questionText"] = q_txt
+                    matched["_fp"] = fp
+                if not matched.get("options") and raw.get("options"):
+                    matched["options"] = raw.get("options")
+                if not matched.get("diagramImage") and raw.get("diagramImage"):
+                    matched["diagramImage"] = raw.get("diagramImage")
+                    matched["hasDiagramOrTable"] = True
+            elif is_or or re.match(r"^\s*OR\b", q_txt, re.IGNORECASE):
+                if "[OR]" not in ex_txt and q_txt[:40].lower() not in ex_txt.lower():
+                    matched["questionText"] = f"{ex_txt}\n[OR]\n{q_txt}"
+            elif sub or len(ex_txt) < 800:
+                tag = f"({sub}) " if sub and not q_txt.lstrip().startswith("(") else ""
+                if q_txt[:40].lower() not in ex_txt.lower():
+                    matched["questionText"] = f"{ex_txt}\n{tag}{q_txt}"
+            continue
+
+        entry = {**raw, "_fp": fp}
+        cleaned_out.append(entry)
+        if key_base:
+            by_base_q[key_base] = entry
+
+    for e in cleaned_out:
+        e.pop("_fp", None)
+    return cleaned_out
 
 
 def _get_native_pdf_tool() -> str | None:

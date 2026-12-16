@@ -10,7 +10,7 @@
   <link
     href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap"
     rel="stylesheet" />
-  <link rel="stylesheet" href="./styles.css?v=20261217v16" />
+  <link rel="stylesheet" href="./styles.css?v=20261217v17" />
 </head>
 
 <body>
@@ -484,8 +484,8 @@
 
           <div class="control-grid">
             <div class="field">
-              <label for="pyqFileInput">Past Paper File (Bilingual/English PDF, Scanned PDF, Image)</label>
-              <input id="pyqFileInput" type="file" accept=".pdf,image/png,image/jpeg,image/webp,.txt" />
+              <label for="pyqFileInput">Past Paper File(s) — Select 1 or Multiple PDFs / Images</label>
+              <input id="pyqFileInput" type="file" multiple accept=".pdf,image/png,image/jpeg,image/webp,.txt" />
             </div>
             <div class="field">
               <label for="pyqYearInput">Examination Year (if known)</label>
@@ -508,9 +508,11 @@
             </div>
           </div>
 
+          <div id="pyqFileSelectionList" class="pyq-file-chips hidden"></div>
+
           <div class="primary-actions" style="margin-top:0.95rem;">
-            <button id="pyqBatchExtractBtn" class="btn btn-primary" type="button">Extract &amp; Import All PDF Pages</button>
-            <span class="muted small">Reads every page of text &amp; scanned PDFs (10–100+ pages) batch-by-batch, removes Hindi text, crops diagrams, checkpoints progress, and lets you resume failed pages.</span>
+            <button id="pyqBatchExtractBtn" class="btn btn-primary" type="button">Extract &amp; Import Selected PDF(s)</button>
+            <span class="muted small">Overdrive Mode: select 1 or 15+ PDFs at once — processes every page concurrently in smart batches, strips Hindi text, crops diagrams, and checkpoints each batch.</span>
           </div>
 
           <details class="advanced-drawer" style="margin-top:0.85rem;">
@@ -799,9 +801,9 @@
   </div>
 
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
-  <script src="./demo_data.js?v=20261217v16"></script>
-  <script src="./gemini_client.js?v=20261217v16"></script>
-  <script src="./app.js?v=20261217v16"></script>
+  <script src="./demo_data.js?v=20261217v17"></script>
+  <script src="./gemini_client.js?v=20261217v17"></script>
+  <script src="./app.js?v=20261217v17"></script>
 </body>
 
 </html>

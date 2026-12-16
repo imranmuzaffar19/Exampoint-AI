@@ -1302,12 +1302,17 @@ class ExampointRegressionSuite(unittest.TestCase):
 
         html = (ROOT_DIR / "index.html").read_text(encoding="utf-8")
         self.assertIn('id="pyqBatchExtractBtn"', html)
-        self.assertIn("Extract &amp; Import All PDF Pages", html)
+        self.assertIn('id="pyqFileInput" type="file" multiple', html)
+        self.assertIn('id="pyqFileSelectionList"', html)
+        self.assertIn("Extract &amp; Import Selected PDF(s)", html)
         self.assertNotIn('id="pyqIngestBtn"', html)
         self.assertIn('class="advanced-drawer"', html)
 
         gc_js = (ROOT_DIR / "gemini_client.js").read_text(encoding="utf-8")
         self.assertNotIn("sameCluster", gc_js)
+        self.assertIn("!plainText && !b64Data && !renderedPages.length", gc_js)
+        self.assertEqual(srv.CORE_FLASH_MODEL, "gemini-2.5-flash")
+        self.assertEqual(srv.FAST_LITE_MODEL, "gemini-2.5-flash-lite")
 
         writer = PdfWriter()
         font_dict = DictionaryObject(

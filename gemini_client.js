@@ -6,13 +6,15 @@
   "use strict";
 
   const DEFAULT_MODEL = "smart-hybrid";
-  const CORE_FLASH_MODEL = "gemini-3.5-flash";
-  const AUDIT_REASONING_MODEL = "gemini-3.5-flash-lite";
-  const FAST_LITE_MODEL = "gemini-3.5-flash-lite";
-  const FALLBACK_MODEL = "gemini-3.1-flash-lite";
+  const CORE_FLASH_MODEL = "gemini-2.5-flash";
+  const AUDIT_REASONING_MODEL = "gemini-2.5-flash-lite";
+  const FAST_LITE_MODEL = "gemini-2.5-flash-lite";
+  const FALLBACK_MODEL = "gemini-3-flash-preview";
 
   function resolveStageModelBrowser(selectedModel, stage = "draft") {
     const cleaned = validateModelName(selectedModel || DEFAULT_MODEL);
+    if (cleaned === "gemini-3.5-flash") return CORE_FLASH_MODEL;
+    if (cleaned === "gemini-3.5-flash-lite") return FAST_LITE_MODEL;
     if (cleaned !== "smart-hybrid") return cleaned;
     const st = String(stage || "draft").toLowerCase();
     if (["ocr", "extract", "audit", "critic", "repair"].includes(st)) return FAST_LITE_MODEL;
@@ -389,6 +391,9 @@
     if (safeModel !== CORE_FLASH_MODEL) activeAttempts.push([CORE_FLASH_MODEL, false, timeoutMs]);
     if (![safeModel, CORE_FLASH_MODEL].includes(FAST_LITE_MODEL)) activeAttempts.push([FAST_LITE_MODEL, false, timeoutMs]);
     if (![safeModel, CORE_FLASH_MODEL, FAST_LITE_MODEL].includes(FALLBACK_MODEL)) activeAttempts.push([FALLBACK_MODEL, false, timeoutMs]);
+    if (![safeModel, CORE_FLASH_MODEL, FAST_LITE_MODEL, FALLBACK_MODEL].includes("gemini-3.1-flash-lite")) {
+      activeAttempts.push(["gemini-3.1-flash-lite", false, timeoutMs]);
+    }
 
     for (let i = 0; i < activeAttempts.length; i += 1) {
       const [candModel, candSearch, candTimeout] = activeAttempts[i];
@@ -419,14 +424,15 @@
             throw err;
           }
           const isRate = lastError.includes("HTTP 429") || lastError.includes("RESOURCE_EXHAUSTED");
+          const isNotFound = lastError.includes("HTTP 404") || /is not found/i.test(lastError);
           const isTransient = isRate || lastError.includes("HTTP 503") || /UNAVAILABLE|high demand|timed out/i.test(lastError);
           const isDaily = isRate && /free_tier_requests|perday|per_day|requests per day|limit:\s*0/i.test(lastError);
           if (candSearch && (isRate || /search|google_search/i.test(lastError))) {
             callGeminiWithSearch._searchCoolUntil = Date.now() + 600000;
           }
-          if (isRate) {
-            cooldowns.set(candModel, Date.now() + (isDaily ? 600000 : 180000));
-            if (isDaily || hasAlt) break;
+          if (isRate || isNotFound) {
+            cooldowns.set(candModel, Date.now() + (isDaily || isNotFound ? 600000 : 180000));
+            if (isDaily || isNotFound || hasAlt) break;
           }
           if (isTransient && !candSearch && rateTry === 0 && !hasAlt) {
             const m = lastError.match(/retry in (\d+(?:\.\d+)?)s/i);
@@ -2281,7 +2287,23 @@ Return ONLY valid JSON:
   }
 
   function saveBrowserPyqBank(db) {
-    localStorage.setItem(BROWSER_PYQ_STORAGE_KEY, JSON.stringify(db));
+    try {
+      localStorage.setItem(BROWSER_PYQ_STORAGE_KEY, JSON.stringify(db));
+    } catch (_) {
+      // Recover gracefully from localStorage quota exhaustion by compacting heavy raster thumbnails on older records
+      try {
+        for (let i = (db.questions || []).length - 1; i >= 0; i -= 1) {
+          if (db.questions[i].diagramImage) db.questions[i].diagramImage = "";
+          if (i % 10 === 0) {
+            try {
+              localStorage.setItem(BROWSER_PYQ_STORAGE_KEY, JSON.stringify(db));
+              return;
+            } catch (_) {}
+          }
+        }
+        localStorage.setItem(BROWSER_PYQ_STORAGE_KEY, JSON.stringify(db));
+      } catch (_) {}
+    }
   }
 
   function fingerprintTextBrowser(text) {
@@ -2377,11 +2399,10 @@ Return ONLY valid JSON:
         b64Data = rawB64;
       }
     }
-    if (!plainText && !b64Data) {
+    const renderedPages = Array.isArray(payload.renderedPages) ? payload.renderedPages : [];
+    if (!plainText && !b64Data && !renderedPages.length) {
       throw new Error("Please select a PDF/image file or paste text first.");
     }
-
-    const renderedPages = Array.isArray(payload.renderedPages) ? payload.renderedPages : [];
     const sysInst =
       "You are an academic document archivist processing BILINGUAL Hindi+English Indian board examination papers. " +
       "STRICT ENGLISH-ONLY MANDATE: Detect Hindi and English versions regardless of page layout. Retain ONLY the verbatim ORIGINAL ENGLISH wording exactly as printed. " +

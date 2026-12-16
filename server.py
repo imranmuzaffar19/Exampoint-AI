@@ -46,26 +46,31 @@ ALLOWED_STATIC_FILES = {
 }
 
 DEFAULT_MODEL = "smart-hybrid"
-CORE_FLASH_MODEL = "gemini-3.5-flash"
-AUDIT_REASONING_MODEL = "gemini-3.5-flash-lite"
-FAST_LITE_MODEL = "gemini-3.5-flash-lite"
-FALLBACK_MODEL = "gemini-3.1-flash-lite"
+CORE_FLASH_MODEL = "gemini-2.5-flash"
+AUDIT_REASONING_MODEL = "gemini-2.5-flash-lite"
+FAST_LITE_MODEL = "gemini-2.5-flash-lite"
+FALLBACK_MODEL = "gemini-3-flash-preview"
 
 AVAILABLE_MODELS = [
     {
         "id": "smart-hybrid",
-        "label": "Smart Hybrid AI (3.5-Flash + 3.5-Flash-Lite + SymPy — Recommended)",
-        "description": "Balanced speed & reliability: drafts with 3.5-Flash (auto-fallback to 3.5-Flash-Lite on quota) + fast T=0 audit + SymPy proof",
+        "label": "Smart Hybrid AI (Gemini 2.5 Flash + Flash-Lite + SymPy — Recommended)",
+        "description": "Balanced speed & reliability: drafts with 2.5-Flash (auto-fallback cleanly) + fast T=0 audit + SymPy proof",
     },
     {
-        "id": "gemini-3.5-flash-lite",
-        "label": "Gemini 3.5 Flash-Lite (Fastest — High Quota)",
+        "id": "gemini-2.5-flash-lite",
+        "label": "Gemini 2.5 Flash-Lite (Fastest — High Quota)",
         "description": "Fast, zero-wait model backed by SymPy & Physics deterministic verification",
     },
     {
-        "id": "gemini-3.5-flash",
-        "label": "Gemini 3.5 Flash (Deep Drafting)",
-        "description": "Strong mathematical reasoning (auto-falls back cleanly if quota-limited)",
+        "id": "gemini-2.5-flash",
+        "label": "Gemini 2.5 Flash (Deep Drafting & Vision)",
+        "description": "Strong mathematical & multimodal reasoning (auto-falls back cleanly if quota-limited)",
+    },
+    {
+        "id": "gemini-3-flash-preview",
+        "label": "Gemini 3 Flash Preview (Next-Gen Flash)",
+        "description": "Preview next-gen Flash model with strong STEM accuracy",
     },
     {
         "id": "gemini-3.1-flash-lite",
@@ -88,6 +93,10 @@ AVAILABLE_MODELS = [
 def resolve_stage_model(selected_model: str, stage: str = "draft") -> str:
     """Resolve optimal Gemini model for the requested pipeline stage under smart-hybrid routing."""
     cleaned = validate_model_name(selected_model or DEFAULT_MODEL)
+    if cleaned == "gemini-3.5-flash":
+        return CORE_FLASH_MODEL
+    if cleaned == "gemini-3.5-flash-lite":
+        return FAST_LITE_MODEL
     if cleaned != "smart-hybrid":
         return cleaned
     st = (stage or "draft").lower()
@@ -364,15 +373,16 @@ def call_gemini_with_search(
                 is_rate_limit = "HTTP 429" in last_error or "RESOURCE_EXHAUSTED" in last_error
                 is_transient = "HTTP 503" in last_error or "UNAVAILABLE" in last_error or "high demand" in last_error.lower() or "timed out" in last_error.lower()
                 err_low = last_error.lower()
+                is_not_found = "HTTP 404" in last_error or "is not found" in err_low
                 is_daily_exhausted = is_rate_limit and any(
                     tok in err_low for tok in ("free_tier_requests", "perday", "per_day", "requests per day", "limit: 0")
                 )
                 if cand_search and (is_rate_limit or "search" in err_low or "google_search" in err_low):
                     _SEARCH_COOLDOWN_UNTIL = time.monotonic() + 600.0
-                if is_rate_limit:
+                if is_rate_limit or is_not_found:
                     with _PACE_LOCK:
-                        _MODEL_COOLDOWN[cand_model] = time.monotonic() + (600.0 if is_daily_exhausted else 180.0)
-                    if is_daily_exhausted or has_alt:
+                        _MODEL_COOLDOWN[cand_model] = time.monotonic() + (600.0 if (is_daily_exhausted or is_not_found) else 180.0)
+                    if is_daily_exhausted or is_not_found or has_alt:
                         break
                     global _ADAPTIVE_GAP
                     with _PACE_LOCK:

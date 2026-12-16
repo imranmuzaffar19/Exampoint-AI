@@ -10,7 +10,7 @@
   <link
     href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap"
     rel="stylesheet" />
-  <link rel="stylesheet" href="./styles.css?v=20261217v22" />
+  <link rel="stylesheet" href="./styles.css?v=20261217v23" />
 </head>
 
 <body>
@@ -472,13 +472,13 @@
         <div class="card no-print">
           <div class="card-head">
             <div>
-              <h2>Verified Historical PYQ Bank &amp; All-Page PDF Extractor</h2>
-              <p class="muted">Upload any 10–100+ page past paper PDF (text or scanned, Hindi+English or English). Click <strong>Extract &amp; Import All PDF Pages</strong> — Exampoint AI detects every page, extracts English-only questions batch-by-batch, and tracks completion automatically.</p>
+              <h2>PYQ Bank Studio — Upload &amp; Per-PDF Databases</h2>
+              <p class="muted">Upload 1 or multiple PDFs below. Each PDF builds its own clean, deduplicated Question Database that you can review side-by-side, auto-fix, verify in one stop, or export.</p>
             </div>
             <div style="display:flex; flex-wrap:wrap; gap:0.5rem;">
-              <button id="printPyqReportBtn" class="btn btn-secondary" type="button">Print PYQ Report (PDF)</button>
-              <button id="pyqExportBtn" class="btn btn-secondary" type="button">Export Bank (.JSON)</button>
-              <button id="pyqRefreshBtn" class="btn btn-secondary" type="button">Refresh Bank</button>
+              <button id="printPyqReportBtn" class="btn btn-secondary" type="button">Print PYQ Report</button>
+              <button id="pyqExportBtn" class="btn btn-secondary" type="button">Export Full Bank (.JSON)</button>
+              <button id="pyqRefreshBtn" class="btn btn-secondary" type="button">Refresh</button>
             </div>
           </div>
 
@@ -514,11 +514,11 @@
           <div id="pyqFileSelectionList" class="pyq-file-chips hidden"></div>
 
           <div class="primary-actions" style="margin-top:0.95rem;">
-            <button id="pyqBatchExtractBtn" class="btn btn-primary" type="button">Extract &amp; Import Selected PDF(s)</button>
+            <button id="pyqBatchExtractBtn" class="btn btn-primary" type="button">Extract &amp; Create PDF Database(s)</button>
             <label class="toggle-chip" style="margin:0;">
               <input id="pyqSkipDuplicatesToggle" type="checkbox" checked /> Skip already-imported PDFs
             </label>
-            <span class="muted small">Overdrive Mode: processes every page concurrently, strips Hindi text, crops diagrams, and tracks per-PDF status.</span>
+            <span class="muted small">Auto-removes duplicates &amp; Hindi text, crops diagrams, and saves a dedicated database per PDF.</span>
           </div>
 
           <details class="advanced-drawer" style="margin-top:0.85rem;">
@@ -581,37 +581,54 @@
           <div id="pyqStagingBody"></div>
         </div>
 
-        <div id="pyqEvidenceSummary" class="card"></div>
-        <div class="card">
+        <!-- Per-PDF Extracted Databases (Clean, Non-Repetitive Vault Cards) -->
+        <div class="card no-print">
           <div class="card-head">
             <div>
-              <h2>Stored Historical Questions &amp; Traceability</h2>
-              <p class="muted">Filter, inspect source traceability, verify, or delete stored PYQs &amp; document history</p>
+              <h2>Extracted PDF Databases</h2>
+              <p class="muted" id="pyqVaultSummarySubtitle">Every uploaded PDF creates its own clean database below — review side-by-side, fix flagged diagrams, verify in one stop, or export.</p>
             </div>
-            <div style="display:flex; flex-wrap:wrap; gap:0.5rem; align-items:center;">
-              <div class="field" style="min-width:190px;">
-                <select id="pyqSourceFilter" aria-label="Filter PYQ source document">
-                  <option value="">All Source Documents</option>
-                </select>
-              </div>
-              <div class="field" style="min-width:170px;">
-                <select id="pyqStatusFilter" aria-label="Filter PYQ verification status">
-                  <option value="">All Statuses</option>
-                  <option value="verified">Verified Only</option>
-                  <option value="pending_review">Pending Review</option>
-                  <option value="flagged_uncertain">Flagged for Review</option>
-                  <option value="rejected">Rejected</option>
-                </select>
-              </div>
-              <button id="pyqBankReviewBtn" class="btn btn-primary" type="button" title="Inspect actual PDF pages side-by-side against extracted questions">Review PDF Side-by-Side</button>
-              <button id="pyqFixFlaggedBtn" class="btn btn-accent hidden" type="button" title="Process all flagged questions/diagrams using original PDF pages + Gemini Vision and repair them">Fix Flagged Qs (0)</button>
-              <button id="pyqVerifyAllBtn" class="btn btn-secondary" type="button" title="One-Stop: auto-repairs any flagged questions/diagrams in this PDF first, then verifies all clean questions">One-Stop Verify All PDF Qs</button>
-              <button id="pyqDeleteFilteredBtn" class="btn btn-danger-ghost" type="button" title="Delete only questions (and traceability) matching current Source/Status filter">Delete Filtered</button>
-              <button id="pyqClearSubjectBtn" class="btn btn-danger-ghost" type="button" title="Delete ALL stored historical questions &amp; traceability for this Exam + Subject">Clear Subject Bank</button>
+            <div style="display:flex; flex-wrap:wrap; gap:0.5rem;">
+              <button id="pyqClearSubjectBtn" class="btn btn-danger-ghost" type="button" title="Delete ALL stored PDF databases &amp; traceability for this Exam + Subject">Clear All Databases</button>
             </div>
           </div>
-          <div id="pyqQuestionList" class="concept-list"></div>
+          <div id="pyqPdfVaultsContainer" class="pdf-vaults-grid"></div>
         </div>
+
+        <!-- Collapsed Analytics, Frequency Insights & Global Search Filter -->
+        <details id="pyqAdvancedAnalyticsDrawer" class="advanced-drawer card no-print">
+          <summary id="pyqAnalyticsSummaryTitle">Cross-PDF Frequency Insights &amp; Global Question Filter</summary>
+          <div class="advanced-drawer-body">
+            <div id="pyqEvidenceSummary" style="margin-bottom:1rem;"></div>
+            <div class="card-head" style="margin-top:0.75rem; padding-top:0.75rem; border-top:1px dashed var(--border);">
+              <div>
+                <h3 style="margin:0;">All Stored Questions Filter</h3>
+                <p class="muted small">Filter across every PDF database or run batch actions globally</p>
+              </div>
+              <div style="display:flex; flex-wrap:wrap; gap:0.5rem; align-items:center;">
+                <div class="field" style="min-width:190px;">
+                  <select id="pyqSourceFilter" aria-label="Filter PYQ source document">
+                    <option value="">All Source Documents</option>
+                  </select>
+                </div>
+                <div class="field" style="min-width:170px;">
+                  <select id="pyqStatusFilter" aria-label="Filter PYQ verification status">
+                    <option value="">All Statuses</option>
+                    <option value="verified">Verified Only</option>
+                    <option value="pending_review">Pending Review</option>
+                    <option value="flagged_uncertain">Flagged for Review</option>
+                    <option value="rejected">Rejected</option>
+                  </select>
+                </div>
+                <button id="pyqBankReviewBtn" class="btn btn-primary" type="button" title="Inspect actual PDF pages side-by-side against extracted questions">Review PDF Side-by-Side</button>
+                <button id="pyqFixFlaggedBtn" class="btn btn-accent hidden" type="button" title="Process all flagged questions/diagrams using original PDF pages + Gemini Vision and repair them">Fix Flagged Qs (0)</button>
+                <button id="pyqVerifyAllBtn" class="btn btn-secondary" type="button" title="One-Stop: auto-repairs any flagged questions/diagrams in this PDF first, then verifies all clean questions">One-Stop Verify All PDF Qs</button>
+                <button id="pyqDeleteFilteredBtn" class="btn btn-danger-ghost" type="button" title="Delete only questions (and traceability) matching current Source/Status filter">Delete Filtered</button>
+              </div>
+            </div>
+            <div id="pyqQuestionList" class="concept-list"></div>
+          </div>
+        </details>
       </section>
 
       <!-- TAB 4: ACADEMIC RESEARCH REPORT & QA DELIVERABLES -->
@@ -858,9 +875,9 @@
   </div>
 
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
-  <script src="./demo_data.js?v=20261217v22"></script>
-  <script src="./gemini_client.js?v=20261217v22"></script>
-  <script src="./app.js?v=20261217v22"></script>
+  <script src="./demo_data.js?v=20261217v23"></script>
+  <script src="./gemini_client.js?v=20261217v23"></script>
+  <script src="./app.js?v=20261217v23"></script>
 </body>
 
 </html>

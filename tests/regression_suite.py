@@ -1307,7 +1307,7 @@ class ExampointRegressionSuite(unittest.TestCase):
         self.assertIn('id="pyqSkipDuplicatesToggle"', html)
         self.assertIn('id="pyqVerifyAllBtn"', html)
         self.assertIn('id="pyqFileSelectionList"', html)
-        self.assertIn("Extract &amp; Import Selected PDF(s)", html)
+        self.assertIn("Extract &amp; Create PDF Database(s)", html)
         self.assertNotIn('id="pyqIngestBtn"', html)
         self.assertIn('class="advanced-drawer"', html)
 
@@ -1535,6 +1535,8 @@ class ExampointRegressionSuite(unittest.TestCase):
         html = (ROOT_DIR / "index.html").read_text(encoding="utf-8")
         self.assertIn('id="pyqFixFlaggedBtn"', html)
         self.assertIn('id="sbsFixFlaggedBtn"', html)
+        self.assertIn('id="pyqPdfVaultsContainer"', html)
+        self.assertIn('id="pyqAdvancedAnalyticsDrawer"', html)
         self.assertIn("One-Stop Verify All PDF Qs", html)
 
         w = PdfWriter()

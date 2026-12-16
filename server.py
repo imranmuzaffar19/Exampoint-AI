@@ -1999,12 +1999,27 @@ class ExampointHandler(BaseHTTPRequestHandler):
             qs = urllib.parse.parse_qs(parsed.query or "")
             exam_name = (qs.get("exam") or [""])[0].strip()
             subject = (qs.get("subject") or [""])[0].strip()
+            source_pdf = (qs.get("sourcePdf") or [""])[0].strip()
             questions = PYQ_BANK.list_questions(exam_name=exam_name, subject=subject, limit=2000)
+            if source_pdf:
+                questions = [q for q in questions if str(q.get("sourcePdf") or "").strip() == source_pdf]
             evidence = PYQ_BANK.analyze_evidence(exam_name=exam_name, subject=subject)
-            body = json.dumps({"exam": exam_name, "subject": subject, "evidence": evidence, "questions": questions}, ensure_ascii=False, indent=2).encode("utf-8")
+            payload_out = {
+                "databaseType": "single_pdf_database" if source_pdf else "subject_pyq_bank",
+                "sourcePdf": source_pdf or None,
+                "exam": exam_name,
+                "subject": subject,
+                "questionCount": len(questions),
+                "questions": questions,
+            }
+            if not source_pdf:
+                payload_out["evidence"] = evidence
+            slug = re.sub(r"[^A-Za-z0-9._-]+", "_", Path(source_pdf).stem if source_pdf else "verified_pyq_bank").strip("_") or "pyq_bank"
+            dl_name = f"{slug}_database.json" if source_pdf else "verified_pyq_bank.json"
+            body = json.dumps(payload_out, ensure_ascii=False, indent=2).encode("utf-8")
             self.send_response(200)
             self.send_header("Content-Type", "application/json; charset=utf-8")
-            self.send_header("Content-Disposition", 'attachment; filename="verified_pyq_bank.json"')
+            self.send_header("Content-Disposition", f'attachment; filename="{dl_name}"')
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)

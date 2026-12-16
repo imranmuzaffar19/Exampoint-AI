@@ -2752,6 +2752,69 @@ code {
     border-right: 0;
     border-bottom: 1px solid var(--border);
   }
+  .sbs-pane:last-child {
+    border-bottom: 0;
+  }
+}
+
+/* Per-PDF Database Vault Cards (Clean, Non-Hectic PYQ Organization) */
+.pdf-vaults-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+}
+
+.pdf-vault-card {
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 0.95rem 1.05rem;
+  background: rgba(15, 23, 42, 0.58);
+  transition: border-color 0.2s ease, transform 0.15s ease;
+}
+
+.pdf-vault-card:hover {
+  border-color: rgba(56, 189, 248, 0.45);
+}
+
+.pdf-vault-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.85rem;
+  flex-wrap: wrap;
+}
+
+.pdf-vault-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-top: 0.35rem;
+  align-items: center;
+}
+
+.pdf-vault-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  align-items: center;
+}
+
+.pdf-vault-qs-drawer {
+  margin-top: 0.75rem;
+  padding-top: 0.65rem;
+  border-top: 1px dashed var(--border);
+}
+
+.pdf-vault-qs-drawer summary {
+  cursor: pointer;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--accent, #38bdf8);
+  user-select: none;
+}
+
+[data-theme="light"] .pdf-vault-card {
+  background: #f8fafc;
 }
 
 .advanced-drawer-body {

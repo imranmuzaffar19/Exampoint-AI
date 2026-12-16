@@ -38,6 +38,9 @@ except ImportError:  # pragma: no cover
 DEFAULT_DB_PATH = Path(__file__).resolve().parent / "exampoint_pyq.db"
 
 REPETITION_CLASSES = (
+    "Exact repeated",
+    "Conceptually repeated",
+    "Question pattern repetition",
     "Exact historical PYQ",
     "Modified historical PYQ",
     "Recurring question archetype",
@@ -47,14 +50,58 @@ REPETITION_CLASSES = (
 
 # Backwards-compatible alias map for any legacy records
 _LEGACY_CLASS_MAP = {
-    "Exact Repeated": "Exact historical PYQ",
-    "Exact": "Exact historical PYQ",
-    "Modified Wording": "Modified historical PYQ",
-    "Repeated Archetype": "Recurring question archetype",
-    "Repeated Concept": "Recurring concept",
-    "Formula Application": "Recurring concept",
+    "Exact Repeated": "Exact repeated",
+    "Exact": "Exact repeated",
+    "Modified Wording": "Conceptually repeated",
+    "Repeated Archetype": "Question pattern repetition",
+    "Repeated Concept": "Conceptually repeated",
+    "Formula Application": "Question pattern repetition",
     "New AI Practice": "Newly AI-generated question",
 }
+
+ALLOWED_MAIN_PAPER_CATEGORIES = ("main_board",)
+NON_MAIN_PAPER_CATEGORIES = (
+    "sample_paper",
+    "compartment",
+    "supplementary",
+    "unofficial_coaching",
+)
+
+
+def detect_paper_category(filename: str = "", header_text: str = "", explicit_category: str = "") -> str:
+    """
+    Classify uploaded document strictly so sample papers, compartment papers,
+    supplementary papers, and coaching material are EXCLUDED from main PYQ frequency counts.
+    """
+    exp = str(explicit_category or "").strip().lower()
+    if exp in ("main_board", "sample_paper", "compartment", "supplementary", "unofficial_coaching"):
+        return exp
+    blob = f" {filename} {header_text[:1200]} ".lower()
+    if re.search(r"(?:^|[\s_\-.])(?:sample[\s_\-]*question[\s_\-]*paper|sample[\s_\-]*paper|sqp|model[\s_\-]*paper|pre[\s_\-]*board|mock[\s_\-]*test)(?:$|[\s_\-.])", blob):
+        return "sample_paper"
+    if re.search(r"(?:^|[\s_\-.])(?:compartment|comptt)(?:$|[\s_\-.])", blob):
+        return "compartment"
+    if re.search(r"(?:^|[\s_\-.])(?:supplementary|suppl)(?:$|[\s_\-.])", blob):
+        return "supplementary"
+    if re.search(r"(?:^|[\s_\-.])(?:allen|aakash|akash|pw|physics[\s_\-]*wallah|resonance|fiitjee|byju|vedantu|coaching|tuition|practice[\s_\-]*sheet)(?:$|[\s_\-.])", blob):
+        return "unofficial_coaching"
+    return "main_board"
+
+
+def derive_question_pattern_tag(question_text: str, question_type: str = "", has_diagram: bool = False) -> str:
+    """Classify a question into Category C (Question Pattern Repetition) deterministically."""
+    t = f"{question_type} {question_text}".lower()
+    if "assertion" in t or ("assertion (a)" in t and "reason (r)" in t):
+        return "Assertion-Reason"
+    if "case study" in t or "case-based" in t or re.search(r"\(i\)[\s\S]*\(ii\)", t):
+        return "Case-Based"
+    if has_diagram or re.search(r"\b(?:figure|circuit diagram|ray diagram|graph shown|wheatstone|lcr)\b", t):
+        return "Diagram / Circuit / Graph"
+    if re.search(r"\b(?:derive|obtain an expression|deduce the formula|state and prove|gauss.?s law|biot.?savart|lens maker)\b", t):
+        return "Derivation / Theorem"
+    if re.search(r"\b(?:calculate|find the value|evaluate|determine the magnitude|how much|compute|numeric)\b", t) and re.search(r"\d", t):
+        return "Numerical Application"
+    return "Conceptual Reasoning"
 
 DEVANAGARI_RE = re.compile(r"[\u0900-\u097F]")
 DEVANAGARI_WORD_RE = re.compile(r"[\u0900-\u097F]+")
@@ -122,57 +169,87 @@ def classify_repetition(
     *,
     is_historical_extract: bool = False,
 ) -> dict[str, Any]:
-    """Compare a question against verified historical questions using text & mathematical structure."""
+    """
+    Compare a question against verified historical questions separating:
+      A) Exact Repeated Questions (identical or nearly identical wording, tok_sim >= 0.88 / fingerprint)
+      B) Conceptually Repeated Questions (same underlying concept/structure with different wording/numbers)
+      C) Question Pattern Repetition (pattern tag match when neither exact nor same concept)
+    Never merges Exact Repetition and Conceptual Repetition into one combined similarity!
+    """
     c_fp = compute_fingerprint(candidate_text)
-    best: dict[str, Any] | None = None
-    best_score = 0.0
-    best_kind = "Exact historical PYQ" if is_historical_extract else "Newly AI-generated question"
+    c_sig = compute_structural_signature(candidate_text)
+    c_pat = derive_question_pattern_tag(candidate_text)
+
+    best_exact: dict[str, Any] | None = None
+    best_exact_sim = 0.0
+    best_concept: dict[str, Any] | None = None
+    best_concept_sim = 0.0
 
     for row in existing_rows:
         r_text = str(row.get("questionText") or row.get("question_text") or "")
         if not r_text:
             continue
-        if c_fp == (row.get("fingerprint") or compute_fingerprint(r_text)):
-            return {
-                "classification": "Exact historical PYQ",
-                "similarity": 1.0,
-                "matchedId": row.get("id"),
-                "matchedClusterId": row.get("clusterId") or row.get("cluster_id"),
-                "matchedYear": row.get("examYear") or row.get("exam_year"),
-                "matchedSet": row.get("paperSetCode") or row.get("paper_set_code") or "",
-                "matchedSource": row.get("sourcePdf") or row.get("source_pdf") or "",
-                "matchedQNo": row.get("originalQNo") or row.get("original_q_no") or "",
-            }
+        r_fp = row.get("fingerprint") or compute_fingerprint(r_text)
         tok_sim = jaccard_similarity(candidate_text, r_text)
         str_sim = structural_similarity(candidate_text, r_text)
-        score = max(tok_sim, 0.92 * str_sim)
-        if score > best_score:
-            best_score = score
-            best = row
-            if tok_sim >= 0.78:
-                best_kind = "Modified historical PYQ"
-            elif str_sim >= 0.72:
-                best_kind = "Recurring question archetype"
-            elif candidate_chapter and str(row.get("chapter") or "").lower() == candidate_chapter.lower():
-                if candidate_topic and str(row.get("topic") or "").lower() == candidate_topic.lower():
-                    best_kind = "Recurring concept"
-                elif re.search(r"formula|law|ohm|bayes|gauss|integral|derivative|determinant|matrix", r_text, re.I):
-                    best_kind = "Recurring concept"
 
-    if best and best_score >= 0.62:
+        # Tier A: Exact / nearly identical wording
+        if c_fp == r_fp or tok_sim >= 0.88:
+            sim_val = 1.0 if c_fp == r_fp else tok_sim
+            if sim_val > best_exact_sim:
+                best_exact_sim = sim_val
+                best_exact = row
+            continue
+
+        # Tier B: Conceptual repetition (different wording/numbers, same concept/topic/structure)
+        same_ch = bool(candidate_chapter and str(row.get("chapter") or "").lower() == candidate_chapter.lower())
+        same_tp = bool(candidate_topic and str(row.get("topic") or "").lower() == candidate_topic.lower())
+        concept_score = max(tok_sim, str_sim)
+        if same_ch and same_tp:
+            concept_score = max(concept_score, 0.72)
+        if (str_sim >= 0.62 or tok_sim >= 0.56 or (same_ch and same_tp)) and concept_score > best_concept_sim:
+            best_concept_sim = concept_score
+            best_concept = row
+
+    if best_exact is not None:
         return {
-            "classification": best_kind,
-            "similarity": round(best_score, 3),
-            "matchedId": best.get("id"),
-            "matchedClusterId": best.get("clusterId") or best.get("cluster_id"),
-            "matchedYear": best.get("examYear") or best.get("exam_year"),
-            "matchedSet": best.get("paperSetCode") or best.get("paper_set_code") or "",
-            "matchedSource": best.get("sourcePdf") or best.get("source_pdf") or "",
-            "matchedQNo": best.get("originalQNo") or best.get("original_q_no") or "",
+            "classification": "Exact repeated",
+            "category": "exact_repeated",
+            "similarity": round(best_exact_sim, 3),
+            "exactClusterId": best_exact.get("exactClusterId") or best_exact.get("clusterId") or best_exact.get("cluster_id"),
+            "conceptualClusterId": best_exact.get("conceptualClusterId") or best_exact.get("clusterId") or best_exact.get("cluster_id"),
+            "patternTag": c_pat,
+            "matchedId": best_exact.get("id"),
+            "matchedClusterId": best_exact.get("exactClusterId") or best_exact.get("clusterId") or best_exact.get("cluster_id"),
+            "matchedYear": best_exact.get("examYear") or best_exact.get("exam_year"),
+            "matchedSet": best_exact.get("paperSetCode") or best_exact.get("paper_set_code") or "",
+            "matchedSource": best_exact.get("sourcePdf") or best_exact.get("source_pdf") or "",
+            "matchedQNo": best_exact.get("originalQNo") or best_exact.get("original_q_no") or "",
         }
+
+    if best_concept is not None and best_concept_sim >= 0.56:
+        return {
+            "classification": "Conceptually repeated",
+            "category": "conceptually_repeated",
+            "similarity": round(best_concept_sim, 3),
+            "exactClusterId": None,
+            "conceptualClusterId": best_concept.get("conceptualClusterId") or best_concept.get("clusterId") or best_concept.get("cluster_id"),
+            "patternTag": c_pat,
+            "matchedId": best_concept.get("id"),
+            "matchedClusterId": best_concept.get("conceptualClusterId") or best_concept.get("clusterId") or best_concept.get("cluster_id"),
+            "matchedYear": best_concept.get("examYear") or best_concept.get("exam_year"),
+            "matchedSet": best_concept.get("paperSetCode") or best_concept.get("paper_set_code") or "",
+            "matchedSource": best_concept.get("sourcePdf") or best_concept.get("source_pdf") or "",
+            "matchedQNo": best_concept.get("originalQNo") or best_concept.get("original_q_no") or "",
+        }
+
     return {
         "classification": "Exact historical PYQ" if is_historical_extract else "Newly AI-generated question",
-        "similarity": round(best_score, 3),
+        "category": "pattern_repetition" if is_historical_extract else "ai_generated",
+        "similarity": round(max(best_exact_sim, best_concept_sim), 3),
+        "exactClusterId": None,
+        "conceptualClusterId": f"con_{hashlib.sha256((candidate_chapter + ':' + candidate_topic + ':' + c_sig[:80]).lower().encode('utf-8')).hexdigest()[:12]}" if (candidate_chapter or candidate_topic) else None,
+        "patternTag": c_pat,
         "matchedId": None,
         "matchedClusterId": None,
         "matchedYear": None,
@@ -460,6 +537,12 @@ class PyqBank:
                     fingerprint TEXT NOT NULL,
                     archetype_sig TEXT NOT NULL,
                     cluster_id TEXT NOT NULL,
+                    exact_cluster_id TEXT DEFAULT '',
+                    conceptual_cluster_id TEXT DEFAULT '',
+                    pattern_tag TEXT DEFAULT '',
+                    paper_category TEXT DEFAULT 'main_board',
+                    archive_pdf_path TEXT DEFAULT '',
+                    file_sha256 TEXT DEFAULT '',
                     repetition_kind TEXT DEFAULT 'Exact historical PYQ',
                     source_kind TEXT NOT NULL DEFAULT 'verified_pyq',
                     created_at REAL NOT NULL
@@ -477,6 +560,9 @@ class PyqBank:
                     subject TEXT NOT NULL,
                     exam_year INTEGER,
                     paper_set_code TEXT DEFAULT '',
+                    paper_category TEXT DEFAULT 'main_board',
+                    archive_pdf_path TEXT DEFAULT '',
+                    file_sha256 TEXT DEFAULT '',
                     total_pages INTEGER DEFAULT 1,
                     extracted_count INTEGER DEFAULT 0,
                     ocr_used INTEGER DEFAULT 0,
@@ -501,10 +587,26 @@ class PyqBank:
                 ("diagram_spec_json", "TEXT DEFAULT ''"),
                 ("diagram_description", "TEXT DEFAULT ''"),
                 ("language_audit", "TEXT DEFAULT 'english_only'"),
+                ("exact_cluster_id", "TEXT DEFAULT ''"),
+                ("conceptual_cluster_id", "TEXT DEFAULT ''"),
+                ("pattern_tag", "TEXT DEFAULT ''"),
+                ("paper_category", "TEXT DEFAULT 'main_board'"),
+                ("archive_pdf_path", "TEXT DEFAULT ''"),
+                ("file_sha256", "TEXT DEFAULT ''"),
             ]
             for col_name, col_def in migrations:
                 if col_name not in existing_cols:
                     conn.execute(f"ALTER TABLE questions ADD COLUMN {col_name} {col_def}")
+            job_cols = {
+                row["name"] for row in conn.execute("PRAGMA table_info(ingest_jobs)").fetchall()
+            }
+            for col_name, col_def in (
+                ("paper_category", "TEXT DEFAULT 'main_board'"),
+                ("archive_pdf_path", "TEXT DEFAULT ''"),
+                ("file_sha256", "TEXT DEFAULT ''"),
+            ):
+                if col_name not in job_cols:
+                    conn.execute(f"ALTER TABLE ingest_jobs ADD COLUMN {col_name} {col_def}")
 
     @staticmethod
     def _row_to_dict(row: sqlite3.Row) -> dict[str, Any]:
@@ -545,10 +647,29 @@ class PyqBank:
             "fingerprint": row["fingerprint"],
             "archetypeSig": row["archetype_sig"],
             "clusterId": row["cluster_id"],
+            "exactClusterId": row["exact_cluster_id"] or row["cluster_id"],
+            "conceptualClusterId": row["conceptual_cluster_id"] or row["cluster_id"],
+            "patternTag": row["pattern_tag"] or derive_question_pattern_tag(row["question_text"], row["question_type"], bool(row["has_diagram_or_table"])),
+            "paperCategory": row["paper_category"] or "main_board",
+            "archivePdfPath": row["archive_pdf_path"] or "",
+            "fileSha256": row["file_sha256"] or "",
             "repetitionKind": rep_norm,
             "sourceKind": row["source_kind"],
             "createdAt": row["created_at"],
         }
+
+    def archive_source_document(self, filename: str, raw_bytes: bytes | None) -> tuple[str, str]:
+        """Preserve original uploaded PDF/image bytes in a dedicated archive directory without overwriting."""
+        if not raw_bytes:
+            return "", ""
+        sha = hashlib.sha256(raw_bytes).hexdigest()
+        arch_dir = self.db_path.parent / "source_archives"
+        arch_dir.mkdir(parents=True, exist_ok=True)
+        safe_name = re.sub(r"[^A-Za-z0-9._-]+", "_", Path(filename or "upload.pdf").name)[:80] or "upload.pdf"
+        dest = arch_dir / f"{sha[:12]}_{safe_name}"
+        if not dest.exists():
+            dest.write_bytes(raw_bytes)
+        return str(dest.relative_to(self.db_path.parent)), sha
 
     def list_questions(
         self,
@@ -759,11 +880,14 @@ class PyqBank:
         default_subject: str = "",
         default_session: str = "",
         default_source_pdf: str = "",
+        default_paper_category: str = "main_board",
+        archive_pdf_path: str = "",
+        file_sha256: str = "",
         source_kind: str = "verified_pyq",
         auto_verify_clean: bool = False,
     ) -> dict[str, Any]:
-        """Insert structured questions into the bank with bilingual English-only enforcement & deduplication."""
-        existing = self.list_questions(exam_name=default_exam, subject=default_subject, source_kind="verified_pyq", limit=800)
+        """Insert structured questions into the bank with bilingual English-only enforcement, 3-tier repetition linking & deduplication."""
+        existing = self.list_questions(exam_name=default_exam, subject=default_subject, source_kind="verified_pyq", limit=1200)
         inserted = 0
         duplicates_linked = 0
         flagged_count = 0
@@ -793,6 +917,25 @@ class PyqBank:
                 set_code = str(item.get("paperSetCode") or item.get("paper_set_code") or "").strip()
                 src_pdf = str(item.get("sourcePdf") or item.get("source_pdf") or default_source_pdf).strip()
                 page_ref = str(item.get("pageRef") or item.get("page_ref") or "").strip()
+                paper_cat = detect_paper_category(
+                    src_pdf,
+                    q_text,
+                    str(item.get("paperCategory") or default_paper_category or ""),
+                )
+                has_diag = bool(item.get("hasDiagramOrTable") or item.get("diagramImage") or item.get("svgDiagram") or item.get("diagramSpec"))
+                pat_tag = str(item.get("patternTag") or derive_question_pattern_tag(q_text, str(item.get("questionType") or item.get("type") or ""), has_diag)).strip()
+                arch_path = str(item.get("archivePdfPath") or archive_pdf_path or "").strip()
+                sha_val = str(item.get("fileSha256") or file_sha256 or "").strip()
+
+                # Never invent missing metadata; flag missing critical provenance fields clearly for reviewer inspection
+                missing_meta = []
+                if source_kind == "verified_pyq":
+                    if not exam_year:
+                        missing_meta.append("examYear missing")
+                    if not set_code:
+                        missing_meta.append("paperSetCode missing")
+                    if not orig_qno:
+                        missing_meta.append("originalQNo missing")
 
                 # Strict deduplication: never count duplicate document uploads as independent historical appearances
                 dup_row = conn.execute(
@@ -807,10 +950,16 @@ class PyqBank:
                     q_text,
                     chapter,
                     topic,
-                    existing,
+                    [e for e in existing if (e.get("paperCategory") or "main_board") == "main_board"],
                     is_historical_extract=(source_kind == "verified_pyq"),
                 )
-                cluster_id = match.get("matchedClusterId") or f"clu_{fp[:12]}"
+                exact_cid = match.get("exactClusterId") or f"ex_{fp[:12]}"
+                con_cid = match.get("conceptualClusterId") or (
+                    f"con_{hashlib.sha256((chapter + ':' + topic + ':' + sig[:80]).lower().encode('utf-8')).hexdigest()[:12]}"
+                    if (chapter or topic)
+                    else f"con_{fp[:12]}"
+                )
+                cluster_id = match.get("matchedClusterId") or exact_cid
                 rep_kind = match["classification"]
                 if match.get("matchedClusterId"):
                     duplicates_linked += 1
@@ -823,6 +972,11 @@ class PyqBank:
                 else:
                     ver_status = item["verificationStatus"]
 
+                rev_reason = item["reviewReason"]
+                if missing_meta:
+                    meta_note = f"Incomplete metadata ({', '.join(missing_meta)})."
+                    rev_reason = f"{rev_reason} | {meta_note}".strip(" |")
+
                 lang_audit = "flagged_hindi_mixed" if item["containsRemainingHindi"] else "english_only"
 
                 cur = conn.execute(
@@ -834,8 +988,9 @@ class PyqBank:
                         source_pdf, page_ref, verified_answer, solution_text, options_json,
                         extraction_confidence, verification_status, needs_manual_review,
                         review_reason, has_diagram_or_table, diagram_image, svg_diagram, diagram_spec_json, diagram_description, language_audit,
-                        fingerprint, archetype_sig, cluster_id, repetition_kind, source_kind, created_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        fingerprint, archetype_sig, cluster_id, exact_cluster_id, conceptual_cluster_id, pattern_tag,
+                        paper_category, archive_pdf_path, file_sha256, repetition_kind, source_kind, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         str(item.get("board") or default_board).strip() or default_exam,
@@ -861,8 +1016,8 @@ class PyqBank:
                         float(item["extractionConfidence"]),
                         ver_status,
                         1 if item["needsManualReview"] else 0,
-                        item["reviewReason"],
-                        1 if (item.get("hasDiagramOrTable") or item.get("diagramImage") or item.get("svgDiagram") or item.get("diagramSpec")) else 0,
+                        rev_reason,
+                        1 if has_diag else 0,
                         str(item.get("diagramImage") or "")[:450000],
                         str(item.get("svgDiagram") or "")[:30000],
                         json.dumps(item["diagramSpec"], ensure_ascii=False) if isinstance(item.get("diagramSpec"), dict) else "",
@@ -871,6 +1026,12 @@ class PyqBank:
                         fp,
                         sig,
                         cluster_id,
+                        exact_cid,
+                        con_cid,
+                        pat_tag,
+                        paper_cat,
+                        arch_path,
+                        sha_val,
                         rep_kind,
                         source_kind,
                         now,
@@ -884,6 +1045,10 @@ class PyqBank:
                         "id": new_id,
                         "fingerprint": fp,
                         "clusterId": cluster_id,
+                        "exactClusterId": exact_cid,
+                        "conceptualClusterId": con_cid,
+                        "patternTag": pat_tag,
+                        "paperCategory": paper_cat,
                         "questionText": q_text,
                         "chapter": chapter,
                         "topic": topic,
@@ -901,13 +1066,43 @@ class PyqBank:
             "insertedIds": added_ids,
         }
 
-    def analyze_evidence(self, *, exam_name: str, subject: str) -> dict[str, Any]:
-        """Compute strictly verified historical frequencies, topic distributions & review metrics; never fabricate."""
-        all_rows = self.list_questions(exam_name=exam_name, subject=subject, source_kind="verified_pyq", limit=1500)
-        # Exclude rejected rows from frequency analytics
-        rows = [r for r in all_rows if r.get("verificationStatus") != "rejected"]
+    def analyze_evidence(
+        self,
+        *,
+        exam_name: str,
+        subject: str,
+        window_years: int = 15,
+        end_year: int = 2026,
+    ) -> dict[str, Any]:
+        """
+        Compute strictly verified historical evidence from MAIN BOARD papers only within [end_year - window_years + 1 .. end_year].
+        Separates Category A (Exact Repeated), Category B (Conceptually Repeated), and Category C (Question Pattern Repetition).
+        Never fabricates years, frequency percentages, or sources.
+        """
+        win_yrs = max(3, min(int(window_years or 15), 25))
+        win_end = int(end_year or 2026)
+        win_start = win_end - win_yrs + 1
+
+        all_rows = self.list_questions(exam_name=exam_name, subject=subject, source_kind="verified_pyq", limit=2000)
+        active_rows = [r for r in all_rows if r.get("verificationStatus") != "rejected"]
+        excluded_non_board = [r for r in active_rows if (r.get("paperCategory") or "main_board") != "main_board"]
+        excluded_non_board_docs = sorted({str(r["sourcePdf"]) for r in excluded_non_board if r.get("sourcePdf")})
+
+        main_rows_all = [r for r in active_rows if (r.get("paperCategory") or "main_board") == "main_board"]
+        out_of_window_rows = [r for r in main_rows_all if r.get("examYear") and (int(r["examYear"]) < win_start or int(r["examYear"]) > win_end)]
+        missing_year_rows = [r for r in main_rows_all if not r.get("examYear")]
+        rows = [
+            r for r in main_rows_all
+            if not r.get("examYear") or (win_start <= int(r["examYear"]) <= win_end)
+        ]
+
         flagged_rows = [r for r in rows if r.get("needsManualReview") or r.get("verificationStatus") == "flagged_uncertain"]
         verified_clean_rows = [r for r in rows if r.get("verificationStatus") == "verified"]
+        confs = [float(r.get("extractionConfidence") or 1.0) for r in rows]
+        avg_ocr_conf = round(sum(confs) / len(confs), 3) if confs else 0.0
+        incomplete_meta_cnt = sum(
+            1 for r in rows if not r.get("examYear") or not r.get("paperSetCode") or not r.get("originalQNo")
+        )
 
         distinct_papers = {
             (r["examYear"], r["paperSetCode"] or r["sourcePdf"] or "default")
@@ -915,8 +1110,26 @@ class PyqBank:
             if r.get("examYear")
         }
         distinct_years = sorted({int(r["examYear"]) for r in rows if r.get("examYear")})
+        missing_years = [y for y in range(win_start, win_end + 1) if y not in distinct_years]
         source_docs = sorted({str(r["sourcePdf"]) for r in rows if r.get("sourcePdf")})
         paper_count = len(distinct_papers)
+
+        window_info = {
+            "windowYears": win_yrs,
+            "startYear": win_start,
+            "endYear": win_end,
+            "missingYears": missing_years,
+            "outOfWindowCount": len(out_of_window_rows),
+            "missingYearQuestionCount": len(missing_year_rows),
+            "excludedNonBoardCount": len(excluded_non_board),
+            "excludedNonBoardDocuments": excluded_non_board_docs,
+        }
+        ocr_summary = {
+            "averageOcrConfidence": avg_ocr_conf,
+            "verifiedSourceCount": sum(1 for r in rows if r.get("sourcePdf") and r.get("examYear")),
+            "unverifiedCount": len(rows) - len(verified_clean_rows),
+            "incompleteMetadataCount": incomplete_meta_cnt,
+        }
 
         if len(rows) < 3 or paper_count < 2:
             return {
@@ -928,22 +1141,31 @@ class PyqBank:
                 "verifiedPaperCount": paper_count,
                 "distinctYears": distinct_years,
                 "sourceDocuments": source_docs,
+                "windowInfo": window_info,
+                "ocrSummary": ocr_summary,
                 "calculationMethod": (
-                    "Frequency % = (Distinct verified historical papers featuring the concept / Total ingested historical papers). "
-                    f"Currently {len(rows)} extracted historical question(s) across {paper_count} year/paper(s) exist in the Question Bank — upload authentic past-paper PDFs/images to compute verified historical statistics."
+                    f"Only verified MAIN BOARD papers inside the {win_yrs}-year window ({win_start}–{win_end}) are counted; "
+                    f"sample/compartment/coaching uploads are excluded ({len(excluded_non_board)} excluded). "
+                    f"Currently {len(rows)} extracted question(s) across {paper_count} year/paper(s) exist."
                 ),
                 "conceptFrequencies": [],
                 "chapterDistribution": [],
                 "topicDistribution": [],
                 "questionTypeDistribution": [],
                 "variationClusters": [],
+                "exactDuplicateClusters": [],
+                "conceptualClusters": [],
+                "patternRepetitionSummary": [],
+                "questionRepetitionIndex": [],
             }
 
         concept_years: dict[str, dict[int, set[str]]] = {}
         chapter_counts: dict[str, dict[str, Any]] = {}
         topic_counts: dict[str, dict[str, Any]] = {}
         qtype_counts: dict[str, int] = {}
-        clusters: dict[str, list[dict[str, Any]]] = {}
+        pattern_counts: dict[str, dict[str, Any]] = {}
+        exact_clusters: dict[str, list[dict[str, Any]]] = {}
+        concept_clusters: dict[str, list[dict[str, Any]]] = {}
 
         for r in rows:
             concept_key = r["topic"] or r["chapter"] or "Uncategorized"
@@ -968,7 +1190,107 @@ class PyqBank:
             qt = r.get("questionType") or "Subjective"
             qtype_counts[qt] = qtype_counts.get(qt, 0) + 1
 
-            clusters.setdefault(r["clusterId"], []).append(r)
+            pat_tag = r.get("patternTag") or derive_question_pattern_tag(r.get("questionText") or "", qt, bool(r.get("hasDiagramOrTable")))
+            p_rec = pattern_counts.setdefault(pat_tag, {"pattern": pat_tag, "count": 0, "years": set()})
+            p_rec["count"] += 1
+            if yr:
+                p_rec["years"].add(int(yr))
+
+            exact_clusters.setdefault(r.get("exactClusterId") or r["clusterId"], []).append(r)
+            concept_clusters.setdefault(r.get("conceptualClusterId") or r["clusterId"], []).append(r)
+
+        def _build_source_refs(members: list[dict[str, Any]], kind_label: str) -> list[dict[str, Any]]:
+            refs = []
+            for m in sorted(members, key=lambda x: (-(x.get("examYear") or 0), x.get("paperSetCode") or "")):
+                refs.append(
+                    {
+                        "id": m["id"],
+                        "year": m.get("examYear"),
+                        "paperCode": m.get("paperSetCode") or "Code N/A",
+                        "qNo": m.get("originalQNo") or "Q?",
+                        "sourcePdf": m.get("sourcePdf") or "Upload",
+                        "pageRef": m.get("pageRef") or "",
+                        "kind": kind_label,
+                        "label": f"{m.get('examYear') or 'Year N/A'} - {m.get('paperSetCode') or m.get('sourcePdf') or 'Set N/A'} ({m.get('originalQNo') or 'Q?'})",
+                    }
+                )
+            return refs
+
+        exact_dup_list: list[dict[str, Any]] = []
+        for ecid, members in exact_clusters.items():
+            if len(members) > 1:
+                yrs = sorted({int(m["examYear"]) for m in members if m.get("examYear")})
+                exact_dup_list.append(
+                    {
+                        "clusterId": ecid,
+                        "category": "Exact repeated",
+                        "canonicalQuestion": members[0]["questionText"][:200],
+                        "chapter": members[0]["chapter"],
+                        "topic": members[0]["topic"],
+                        "exactRepetitionCount": len(members),
+                        "distinctYearsCount": len(yrs),
+                        "years": yrs,
+                        "sourceReferences": _build_source_refs(members, "exact"),
+                    }
+                )
+        exact_dup_list.sort(key=lambda x: (-x["exactRepetitionCount"], -x["distinctYearsCount"]))
+
+        conceptual_list: list[dict[str, Any]] = []
+        for ccid, members in concept_clusters.items():
+            # Distinct phrasing members inside conceptual cluster
+            distinct_fps = {m.get("exactClusterId") or m["fingerprint"] for m in members}
+            if len(members) > 1 and len(distinct_fps) > 1:
+                yrs = sorted({int(m["examYear"]) for m in members if m.get("examYear")})
+                conceptual_list.append(
+                    {
+                        "clusterId": ccid,
+                        "category": "Conceptually repeated",
+                        "concept": members[0]["topic"] or members[0]["chapter"],
+                        "chapter": members[0]["chapter"],
+                        "canonicalQuestion": members[0]["questionText"][:200],
+                        "conceptualRepetitionCount": len(members),
+                        "distinctYearsCount": len(yrs),
+                        "years": yrs,
+                        "sourceReferences": _build_source_refs(members, "conceptual"),
+                    }
+                )
+        conceptual_list.sort(key=lambda x: (-x["conceptualRepetitionCount"], -x["distinctYearsCount"]))
+
+        # Per-question full 3-category repetition index (Exact vs Conceptual strictly separated)
+        q_rep_index: list[dict[str, Any]] = []
+        seen_ecids: set[str] = set()
+        for r in rows:
+            ecid = r.get("exactClusterId") or r["clusterId"]
+            if ecid in seen_ecids:
+                continue
+            seen_ecids.add(ecid)
+            ccid = r.get("conceptualClusterId") or ecid
+            ex_members = exact_clusters.get(ecid, [r])
+            con_members = [m for m in concept_clusters.get(ccid, [r]) if (m.get("exactClusterId") or m["clusterId"]) != ecid]
+            combined_members = ex_members + con_members
+            ex_years = sorted({int(m["examYear"]) for m in ex_members if m.get("examYear")})
+            all_years = sorted({int(m["examYear"]) for m in combined_members if m.get("examYear")})
+            src_refs = _build_source_refs(ex_members, "exact") + _build_source_refs(con_members, "conceptual")
+            q_rep_index.append(
+                {
+                    "id": r["id"],
+                    "questionText": r["questionText"],
+                    "chapter": r["chapter"],
+                    "topic": r["topic"],
+                    "marks": r["marks"],
+                    "patternTag": r.get("patternTag") or derive_question_pattern_tag(r["questionText"], r.get("questionType") or ""),
+                    "totalAppearancesAcrossSets": len(combined_members),
+                    "distinctYearsCount": len(all_years),
+                    "exactRepetitionCount": len(ex_members),
+                    "conceptualRepetitionCount": len(con_members),
+                    "exactYears": ex_years,
+                    "appearedYears": all_years,
+                    "originalQNos": [m.get("originalQNo") or "Q?" for m in combined_members],
+                    "paperSetCodes": [m.get("paperSetCode") or "Set N/A" for m in combined_members],
+                    "sourceReferences": src_refs,
+                }
+            )
+        q_rep_index.sort(key=lambda x: (-x["exactRepetitionCount"], -x["distinctYearsCount"], -x["conceptualRepetitionCount"]))
 
         freq_list: list[dict[str, Any]] = []
         for concept, yr_map in concept_years.items():
@@ -982,7 +1304,7 @@ class PyqBank:
                     "yearsList": ordered_years,
                     "totalVerifiedAppearances": total_app,
                     "frequencyPercent": min(100.0, pct),
-                    "calculationNote": f"{total_app} verified appearance year(s) across {paper_count} documented papers",
+                    "calculationNote": f"{total_app} verified appearance year(s) across {paper_count} main-board papers ({win_start}–{win_end})",
                 }
             )
         freq_list.sort(key=lambda x: (-x["totalVerifiedAppearances"], x["concept"]))
@@ -1013,8 +1335,22 @@ class PyqBank:
             for k, v in sorted(qtype_counts.items(), key=lambda kv: -kv[1])
         ]
 
+        pattern_summary = [
+            {
+                "pattern": p["pattern"],
+                "count": p["count"],
+                "sharePercent": round((p["count"] / max(1, len(rows))) * 100.0, 1),
+                "yearsSeen": sorted(p["years"]),
+            }
+            for p in sorted(pattern_counts.values(), key=lambda x: -x["count"])
+        ]
+
         var_clusters = []
-        for cid, members in clusters.items():
+        combined_clusters: dict[str, list[dict[str, Any]]] = {}
+        for r in rows:
+            cid_key = r.get("conceptualClusterId") or r["clusterId"]
+            combined_clusters.setdefault(cid_key, []).append(r)
+        for cid, members in combined_clusters.items():
             if len(members) > 1:
                 var_clusters.append(
                     {
@@ -1048,14 +1384,20 @@ class PyqBank:
             "verifiedPaperCount": paper_count,
             "distinctYears": distinct_years,
             "sourceDocuments": source_docs,
+            "windowInfo": window_info,
+            "ocrSummary": ocr_summary,
             "calculationMethod": (
-                "Frequency % = (Verified distinct appearance years / Total documented papers in the Verified Historical Question Bank) × 100. "
-                "Duplicate document uploads on identical year & set are deduplicated. Zero synthetic percentages are added."
+                f"Frequency % = (Verified distinct appearance years inside {win_start}–{win_end} / Total documented MAIN BOARD papers) × 100. "
+                "Sample/compartment/coaching uploads are excluded; Exact Repetition and Conceptual Repetition are tracked strictly separately."
             ),
             "conceptFrequencies": freq_list[:25],
             "chapterDistribution": ch_list,
             "topicDistribution": topic_list[:40],
             "questionTypeDistribution": qtype_list,
+            "patternRepetitionSummary": pattern_summary,
+            "exactDuplicateClusters": exact_dup_list[:25],
+            "conceptualClusters": conceptual_list[:25],
+            "questionRepetitionIndex": q_rep_index[:50],
             "variationClusters": var_clusters[:25],
         }
 
@@ -1066,16 +1408,24 @@ class PyqBank:
         exam_name: str,
         subject: str,
         deleted_patterns: list[str] | None = None,
+        window_years: int = 15,
+        end_year: int = 2026,
         limit: int = 18,
     ) -> dict[str, Any]:
         """
-        Evidence-based candidate selector supporting each of the 5 distinct sample-paper modes.
-        Automatically filters deleted topics and prioritizes verified English-only records.
+        Evidence-based candidate selector supporting ALL sample-paper modes strictly from MAIN BOARD PYQs.
+        Attaches full separated Exact vs Conceptual historical appearance records on each candidate.
         """
-        all_rows = self.list_questions(exam_name=exam_name, subject=subject, source_kind="verified_pyq", limit=800)
+        win_yrs = max(3, min(int(window_years or 15), 25))
+        win_end = int(end_year or 2026)
+        win_start = win_end - win_yrs + 1
+
+        all_rows = self.list_questions(exam_name=exam_name, subject=subject, source_kind="verified_pyq", limit=1500)
         rows = [
             r for r in all_rows
             if r.get("verificationStatus") != "rejected"
+            and (r.get("paperCategory") or "main_board") == "main_board"
+            and (not r.get("examYear") or (win_start <= int(r["examYear"]) <= win_end))
             and not r.get("needsManualReview")
             and not contains_hindi_text(r.get("questionText") or "")
         ]
@@ -1083,13 +1433,11 @@ class PyqBank:
             return {"candidates": [], "omittedDeletedCount": 0, "mode": mode}
 
         del_res = [re.compile(p, re.IGNORECASE) for p in (deleted_patterns or [])]
-        cluster_counts: dict[str, int] = {}
-        cluster_years: dict[str, set[int]] = {}
+        ex_groups: dict[str, list[dict[str, Any]]] = {}
+        con_groups: dict[str, list[dict[str, Any]]] = {}
         for r in rows:
-            cid = r["clusterId"]
-            cluster_counts[cid] = cluster_counts.get(cid, 0) + 1
-            if r.get("examYear"):
-                cluster_years.setdefault(cid, set()).add(int(r["examYear"]))
+            ex_groups.setdefault(r.get("exactClusterId") or r["clusterId"], []).append(r)
+            con_groups.setdefault(r.get("conceptualClusterId") or r["clusterId"], []).append(r)
 
         mode_up = str(mode or "HIGH MOCK").upper()
 
@@ -1097,14 +1445,24 @@ class PyqBank:
             txt = (r.get("questionText") or "").lower()
             qtype = (r.get("questionType") or "").lower()
             diff = (r.get("difficulty") or "Medium").lower()
-            freq = len(cluster_years.get(r["clusterId"], set())) or cluster_counts.get(r["clusterId"], 1)
+            ecid = r.get("exactClusterId") or r["clusterId"]
+            ccid = r.get("conceptualClusterId") or ecid
+            ex_cnt = len(ex_groups.get(ecid, []))
+            con_cnt = len([m for m in con_groups.get(ccid, []) if (m.get("exactClusterId") or m["clusterId"]) != ecid])
+            ex_yrs = len({m["examYear"] for m in ex_groups.get(ecid, []) if m.get("examYear")})
+            con_yrs = len({m["examYear"] for m in con_groups.get(ccid, []) if m.get("examYear")})
             ver_bonus = 2.0 if r.get("verificationStatus") == "verified" else 0.0
 
             if "REPEATED" in mode_up:
-                return (freq * 10.0 + ver_bonus + cluster_counts.get(r["clusterId"], 1), r.get("examYear") or 0)
+                return (ex_yrs * 14.0 + ex_cnt * 6.0 + con_yrs * 4.0 + ver_bonus, r.get("examYear") or 0)
+            if "CONCEPTUAL" in mode_up:
+                return (con_yrs * 10.0 + con_cnt * 5.0 + (4.0 if any(k in txt for k in ("explain", "why", "state", "derive", "interpret")) else 0.0) + ver_bonus, r.get("examYear") or 0)
+            if "PREDICTED" in mode_up:
+                recency = 4.0 if (r.get("examYear") or 0) >= (win_end - 3) else 1.0
+                return ((ex_yrs + con_yrs) * 6.0 + recency + ver_bonus, r.get("examYear") or 0)
             if "COMPETENCY" in mode_up:
                 comp_hits = sum(1 for kw in ("assertion", "reason", "case", "explain", "why", "justify", "deduce", "graph", "application", "real") if kw in txt or kw in qtype)
-                return (comp_hits * 5.0 + ver_bonus + freq, r.get("examYear") or 0)
+                return (comp_hits * 5.0 + ver_bonus + ex_yrs + con_yrs, r.get("examYear") or 0)
             if "NUMERICAL" in mode_up or "MULTI-STEP" in mode_up:
                 num_hits = sum(1 for kw in ("calculate", "evaluate", "find", "determine", "solve", "integrate", "differentiate", "derive", "compute") if kw in txt)
                 digit_bonus = 3.0 if re.search(r"\d", txt) else 0.0
@@ -1112,9 +1470,8 @@ class PyqBank:
             if "RANK" in mode_up or "BOOSTER" in mode_up:
                 diff_bonus = 8.0 if "hard" in diff else (3.0 if float(r.get("marks") or 1) >= 4 else 0.0)
                 return (diff_bonus + ver_bonus + float(r.get("marks") or 1), r.get("examYear") or 0)
-            # HIGH MOCK: balanced medium + recent year + clean chapter distribution
             bal_bonus = 4.0 if "medium" in diff else 2.0
-            return (bal_bonus + freq * 1.5 + ver_bonus, r.get("examYear") or 0)
+            return (bal_bonus + (ex_yrs + con_yrs) * 1.5 + ver_bonus, r.get("examYear") or 0)
 
         ranked = sorted(rows, key=_score_row, reverse=True)
         selected: list[dict[str, Any]] = []
@@ -1127,19 +1484,42 @@ class PyqBank:
             if any(dre.search(q_text) for dre in del_res):
                 omitted_deleted += 1
                 continue
-            cid = r["clusterId"]
-            if cid in seen_clusters:
+            ecid = r.get("exactClusterId") or r["clusterId"]
+            if ecid in seen_clusters:
                 continue
             pair = (r["chapter"].lower(), r["topic"].lower()) if r["topic"] else (r["chapter"].lower(), r["archetypeSig"][:40])
-            # For MOST REPEATED QUESTIONS allow top archetypes from same chapter as long as cluster is unique
             if "REPEATED" not in mode_up and pair in seen_concept_pairs:
                 continue
-            seen_clusters.add(cid)
+            seen_clusters.add(ecid)
             seen_concept_pairs.add(pair)
-            yr_list = sorted(cluster_years.get(cid, set()))
+
+            ccid = r.get("conceptualClusterId") or ecid
+            ex_members = ex_groups.get(ecid, [r])
+            con_members = [m for m in con_groups.get(ccid, []) if (m.get("exactClusterId") or m["clusterId"]) != ecid]
+            combined = ex_members + con_members
+            yrs_sorted = sorted({int(m["examYear"]) for m in combined if m.get("examYear")}, reverse=True)
+            refs = [
+                {
+                    "year": m.get("examYear"),
+                    "paperCode": m.get("paperSetCode") or "Code N/A",
+                    "qNo": m.get("originalQNo") or "Q?",
+                    "sourcePdf": m.get("sourcePdf") or "Upload",
+                    "label": f"{m.get('examYear') or 'Year N/A'} - {m.get('paperSetCode') or m.get('sourcePdf') or 'Set N/A'} ({m.get('originalQNo') or 'Q?'})",
+                }
+                for m in sorted(combined, key=lambda x: (-(x.get("examYear") or 0), x.get("paperSetCode") or ""))
+            ]
             enriched = dict(r)
-            enriched["historicalAppearances"] = max(len(yr_list), cluster_counts.get(cid, 1))
-            enriched["historicalYears"] = yr_list
+            enriched["historicalAppearances"] = len(combined)
+            enriched["historicalYears"] = yrs_sorted
+            enriched["historicalRecord"] = {
+                "appearedYears": yrs_sorted,
+                "totalDistinctYears": len(yrs_sorted),
+                "totalPaperAppearances": len(combined),
+                "exactRepetitionCount": len(ex_members),
+                "conceptualRepetitionCount": len(con_members),
+                "patternTag": r.get("patternTag") or derive_question_pattern_tag(q_text, r.get("questionType") or ""),
+                "sourceReferences": refs,
+            }
             selected.append(enriched)
             if len(selected) >= limit:
                 break
@@ -1169,6 +1549,7 @@ class PyqBank:
         exam_year: int | None = None,
         academic_session: str = "",
         paper_set_code: str = "",
+        paper_category: str = "",
         page_numbers: list[int] | None = None,
         rendered_pages: dict[int, bytes] | None = None,
         llm_extract_text_fn: Callable[[str, str], list[dict[str, Any]]] | None = None,
@@ -1369,8 +1750,11 @@ class PyqBank:
                 hindi_excluded_lines += int(q.get("hindiLinesStripped") or 0)
                 all_extracted.append(q)
 
+        eff_cat = detect_paper_category(filename, plain_text, paper_category)
         return {
             "sourcePdf": filename or "Uploaded Document",
+            "paperCategory": eff_cat,
+            "excludedFromMainFrequency": eff_cat != "main_board",
             "totalPages": total_pages,
             "testedPageCount": len(preview_pages),
             "ocrUsed": ocr_used,
@@ -1394,11 +1778,15 @@ class PyqBank:
         exam_year: int | None = None,
         academic_session: str = "",
         paper_set_code: str = "",
+        paper_category: str = "",
+        raw_bytes: bytes | None = None,
         total_pages: int = 1,
         ocr_used: bool = False,
         approve_clean: bool = True,
     ) -> dict[str, Any]:
-        """Stage 2: Commit user-approved English-only historical questions into SQLite PYQ Bank."""
+        """Stage 2: Archive original source file and commit user-approved English-only questions into SQLite PYQ Bank."""
+        eff_cat = detect_paper_category(filename, "", paper_category)
+        arch_path, sha_val = self.archive_source_document(filename, raw_bytes)
         store_res = self.add_questions(
             questions,
             default_board=board,
@@ -1407,14 +1795,19 @@ class PyqBank:
             default_subject=subject,
             default_session=academic_session,
             default_source_pdf=filename or "Approved Document",
+            default_paper_category=eff_cat,
+            archive_pdf_path=arch_path,
+            file_sha256=sha_val,
             source_kind="verified_pyq",
             auto_verify_clean=approve_clean,
         )
         with self._connect() as conn:
             conn.execute(
                 """
-                INSERT INTO ingest_jobs (source_pdf, board, exam_name, subject, exam_year, paper_set_code, total_pages, extracted_count, ocr_used, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO ingest_jobs (
+                    source_pdf, board, exam_name, subject, exam_year, paper_set_code,
+                    paper_category, archive_pdf_path, file_sha256, total_pages, extracted_count, ocr_used, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     filename or "Text/Upload",
@@ -1423,6 +1816,9 @@ class PyqBank:
                     subject,
                     exam_year,
                     paper_set_code,
+                    eff_cat,
+                    arch_path,
+                    sha_val,
                     total_pages,
                     store_res["inserted"],
                     1 if ocr_used else 0,
@@ -1431,6 +1827,9 @@ class PyqBank:
             )
         return {
             "sourcePdf": filename or "Approved Document",
+            "paperCategory": eff_cat,
+            "excludedFromMainFrequency": eff_cat != "main_board",
+            "archivePdfPath": arch_path,
             "totalPages": total_pages,
             "ocrUsed": ocr_used,
             "extractedCount": len(questions),
@@ -1451,12 +1850,13 @@ class PyqBank:
         exam_year: int | None = None,
         academic_session: str = "",
         paper_set_code: str = "",
+        paper_category: str = "",
         rendered_pages: dict[int, bytes] | None = None,
         llm_extract_text_fn: Callable[[str, str], list[dict[str, Any]]] | None = None,
         llm_ocr_fn: Callable[[bytes, str, str], list[dict[str, Any]]] | None = None,
         llm_page_fn: Callable[[str, bytes | None, str, str], list[dict[str, Any]]] | None = None,
     ) -> dict[str, Any]:
-        """Direct extraction + bilingual validation + storage (preserves legacy ingest API)."""
+        """Direct extraction + bilingual validation + original PDF archiving + storage."""
         preview = self.preview_document_extraction(
             filename=filename,
             raw_bytes=raw_bytes,
@@ -1472,6 +1872,7 @@ class PyqBank:
             llm_ocr_fn=llm_ocr_fn,
             llm_page_fn=llm_page_fn,
         )
+        eff_cat = detect_paper_category(filename, plain_text, paper_category)
         commit_res = self.commit_reviewed_questions(
             questions=preview["questions"],
             filename=filename,
@@ -1482,6 +1883,8 @@ class PyqBank:
             exam_year=exam_year,
             academic_session=academic_session,
             paper_set_code=paper_set_code,
+            paper_category=eff_cat,
+            raw_bytes=raw_bytes,
             total_pages=preview["totalPages"],
             ocr_used=preview["ocrUsed"],
             approve_clean=False,  # direct ingest puts clean rows into pending_review until verified

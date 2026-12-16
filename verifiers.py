@@ -704,7 +704,7 @@ def verify_physics_question_independently(q: dict[str, Any]) -> dict[str, Any]:
         else:
             verified_indep = True
 
-    # 5. MCQ check
+    # 5. MCQ check (including unit-stripped symbolic equivalence to catch unintended multiple correct answers)
     if opts:
         checks_run.append("MCQ Option Integrity")
         if len(opts) != 4:
@@ -712,6 +712,12 @@ def verify_physics_question_independently(q: dict[str, Any]) -> dict[str, Any]:
         clean_opts = [re.sub(r"^(?:\(?[A-Da-d][).:\-]\s*)+", "", str(o)).strip() for o in opts]
         if len({o.lower() for o in clean_opts}) < len(clean_opts):
             errors.append("Duplicate MCQ options detected.")
+        else:
+            stripped_num_opts = [re.sub(r"\s*(?:m/s²|m/s|km/h|kΩ|mΩ|μF|uF|pF|mA|mV|eV|MeV|[VAΩJNWTHCm])\s*$", "", o).strip() for o in clean_opts]
+            for i in range(len(stripped_num_opts)):
+                for j in range(i + 1, len(stripped_num_opts)):
+                    if expressions_equivalent(stripped_num_opts[i], stripped_num_opts[j]) is True:
+                        errors.append(f"Mathematically equivalent MCQ options: '{opts[i]}' and '{opts[j]}' (multiple correct ambiguity).")
         clean_ans = re.sub(r"^(?:\(?[A-Da-d][).:\-]\s*)+", "", ans).strip()
         if ans not in opts and clean_ans not in clean_opts:
             errors.append(f"MCQ correctAnswer '{ans}' does not match any option.")
@@ -881,12 +887,26 @@ def audit_and_score_paper_quality(
     if ak_title and OFFICIAL_MISLABEL_RE.search(ak_title) and paper.get("sourceOrigin") != "official_board_sqp":
         critical_errors.append("Generated paper mislabels its answer key as 'Official Marking Scheme'; must use 'SUGGESTED ANSWER KEY & DETAILED SOLUTIONS'.")
 
-    # Historical PYQ evidence grounding check (against real SQLite bank if available)
-    existing_pyqs = (
-        pyq_bank.list_questions(exam_name=exam, subject=subject, source_kind="verified_pyq", limit=500)
+    # Historical PYQ evidence grounding check (against real MAIN BOARD SQLite records if available)
+    raw_pyqs = (
+        pyq_bank.list_questions(exam_name=exam, subject=subject, source_kind="verified_pyq", limit=1500)
         if pyq_bank is not None
         else []
     )
+    existing_pyqs = [
+        r for r in raw_pyqs
+        if r.get("verificationStatus") != "rejected" and (r.get("paperCategory") or "main_board") == "main_board"
+    ]
+    bank_evidence = (
+        pyq_bank.analyze_evidence(exam_name=exam, subject=subject)
+        if pyq_bank is not None
+        else {}
+    )
+    exact_groups: dict[str, list[dict[str, Any]]] = {}
+    concept_groups: dict[str, list[dict[str, Any]]] = {}
+    for row in existing_pyqs:
+        exact_groups.setdefault(row.get("exactClusterId") or row["clusterId"], []).append(row)
+        concept_groups.setdefault(row.get("conceptualClusterId") or row["clusterId"], []).append(row)
     verified_pyq_matches = 0
     unverified_freq_claims = 0
 
@@ -945,26 +965,61 @@ def audit_and_score_paper_quality(
         )
         if rep["matchedId"] is not None:
             verified_pyq_matches += 1
+            ecid = rep.get("exactClusterId") or rep.get("matchedClusterId") or ""
+            ccid = rep.get("conceptualClusterId") or ecid
+            ex_members = exact_groups.get(ecid, []) if ecid else []
+            con_members = [m for m in (concept_groups.get(ccid, []) if ccid else []) if (m.get("exactClusterId") or m["clusterId"]) != ecid]
+            combined_members = ex_members + con_members
+            appeared_years = sorted({int(m["examYear"]) for m in combined_members if m.get("examYear")}, reverse=True)
+            if not appeared_years and rep.get("matchedYear"):
+                appeared_years = [int(rep["matchedYear"])]
+            source_refs = [
+                f"{m.get('examYear') or 'Year N/A'} - {m.get('paperSetCode') or m.get('sourcePdf') or 'Set N/A'} ({m.get('originalQNo') or 'Q?'})"
+                for m in sorted(combined_members, key=lambda x: (-(x.get("examYear") or 0), x.get("paperSetCode") or ""))
+            ]
+            if not source_refs:
+                source_refs = [f"{rep.get('matchedYear') or 'Year N/A'} - {rep.get('matchedSet') or rep.get('matchedSource') or 'Set N/A'} ({rep.get('matchedQNo') or 'Q?'})"]
+            hist_rec = {
+                "origin": "verified_pyq_match",
+                "classification": rep["classification"],
+                "appearedYears": appeared_years,
+                "totalDistinctYears": len(appeared_years),
+                "totalPaperAppearances": max(1, len(combined_members)),
+                "exactRepetitionCount": len(ex_members),
+                "conceptualRepetitionCount": len(con_members),
+                "patternTag": rep.get("patternTag") or pyq_engine.derive_question_pattern_tag(str(q.get("questionText") or ""), str(q.get("type") or "")),
+                "sourceReferences": source_refs,
+            }
             q["pyqTrace"] = {
                 "origin": "verified_pyq_match",
                 "classification": rep["classification"],
                 "similarity": rep["similarity"],
                 "matchedYear": rep["matchedYear"],
                 "matchedSet": rep["matchedSet"],
+                "matchedQNo": rep.get("matchedQNo") or "",
                 "sourcePdf": rep["matchedSource"],
+                "historicalRecord": hist_rec,
             }
+            q["historicalRecord"] = hist_rec
         else:
             q["pyqTrace"] = {
                 "origin": "ai_generated",
                 "classification": "New AI Practice",
                 "similarity": rep["similarity"],
-                "note": "No matching entry in local Verified Historical Question Bank",
+                "note": "Source not verified — AI Practice Question (no main-board match in local archive)",
             }
-            # Flag unsupported percentage claims like "93% High-Yield Match" without historical backing
+            # Guard against fabricated historical years or synthetic frequency percentages without local evidence
             ptag = str(q.get("probabilityTag") or "")
-            if re.search(r"\d+\s*%", ptag) and not existing_pyqs:
+            pref = str(q.get("pyqReference") or "")
+            if (re.search(r"\d+\s*%", ptag) or re.search(r"\b(?:199\d|20[0-2]\d)\b", pref)) and not existing_pyqs:
                 unverified_freq_claims += 1
                 q["probabilityTag"] = "AI Practice (No Local PYQ Archive)"
+                q["pyqReference"] = "Source not verified (No Local Main-Board Archive Match)"
+            elif re.search(r"\b(?:199\d|20[0-2]\d)\b", pref):
+                unverified_freq_claims += 1
+                q["pyqReference"] = "Source not verified — AI Practice Question"
+            elif not pref:
+                q["pyqReference"] = "Source not verified — AI Practice Question"
 
         for fv in (q.get("questionText"), q.get("correctAnswer"), q.get("stepByStepSolution")):
             if fv and RAW_LATEX_OR_CTRL_RE.search(str(fv)):
@@ -1039,6 +1094,29 @@ def audit_and_score_paper_quality(
             "failedVerification": math_phy_failed,
             "verifiedPyqBankMatches": verified_pyq_matches,
             "localPyqBankSize": len(existing_pyqs),
+        },
+        "internalVerificationReport": {
+            "totalPyqPapersUploaded": int(bank_evidence.get("verifiedPaperCount") or 0),
+            "excludedNonBoardRecords": int((bank_evidence.get("windowInfo") or {}).get("excludedNonBoardCount") or 0),
+            "totalQuestionsExtracted": int(bank_evidence.get("verifiedQuestionCount") or len(existing_pyqs)),
+            "averageOcrConfidence": float((bank_evidence.get("ocrSummary") or {}).get("averageOcrConfidence") or 0.0),
+            "questionsWithVerifiedSources": verified_pyq_matches,
+            "unverifiedQuestions": len(all_qs) - verified_pyq_matches,
+            "exactDuplicatesDetected": {
+                "historicalClusters": len(bank_evidence.get("exactDuplicateClusters") or []),
+                "intraPaperOverlaps": len(redundancies),
+            },
+            "conceptualSimilaritiesDetected": len(bank_evidence.get("conceptualClusters") or []),
+            "missingYears": list((bank_evidence.get("windowInfo") or {}).get("missingYears") or []),
+            "windowYears": int((bank_evidence.get("windowInfo") or {}).get("windowYears") or 15),
+            "chapterWisePyqDistribution": list(bank_evidence.get("chapterDistribution") or []),
+            "frequencyAnalysis": list(bank_evidence.get("questionRepetitionIndex") or [])[:20],
+            "answerValidationSummary": {
+                "verified": math_phy_verified,
+                "manualReview": math_phy_manual,
+                "failed": math_phy_failed,
+                "sympyAvailable": _SYMPY_AVAILABLE,
+            },
         },
         "criticalErrors": critical_errors,
         "warnings": warnings,

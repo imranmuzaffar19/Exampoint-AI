@@ -655,6 +655,12 @@ PAPER_SET_BLUEPRINTS = [
 ]
 
 
+EXTRA_PAPER_MODE_DIRECTIVES = {
+    "CONCEPTUAL UNDERSTANDING": "Focus deeply on conceptual explanations, laws, principles, qualitative reasoning, Assertion-Reason logic, and conceptual variations across recurring concepts (without fabricating historical claims).",
+    "PREDICTED PRACTICE": "Synthesize a forward-looking board-level practice paper grounded in verified historical chapter weightage and recurring concepts inside the examination window; NEVER claim historical repetition guarantees future exam appearance.",
+}
+
+
 def resolve_official_cbse_weightage(exam: str, subject: str) -> list[dict]:
     """Return official CBSE chapter/unit marks distribution from exam_configs."""
     return exam_configs.resolve_official_cbse_weightage(exam, subject)
@@ -754,25 +760,39 @@ def build_paper_prompt(
     set_label = blueprint["setLabel"]
     set_letter = chr(65 + (set_index % 26))
     qp_code = f"{'55' if 'physics' in subject.lower() else '56' if 'chem' in subject.lower() else '65'}/1/{set_letter}"
-    focus_title = blueprint["focusTitle"]
-    mode_key = blueprint.get("modeKey") or focus_title
+    mode_key = (
+        paper_mode.upper()
+        if str(paper_mode or "").upper() in EXTRA_PAPER_MODE_DIRECTIVES
+        else (blueprint.get("modeKey") or blueprint["focusTitle"])
+    )
+    focus_title = mode_key if mode_key in EXTRA_PAPER_MODE_DIRECTIVES else blueprint["focusTitle"]
+    directive = EXTRA_PAPER_MODE_DIRECTIVES.get(mode_key) or blueprint["directive"]
 
     cand_info = PYQ_BANK.select_research_candidates(
         mode=mode_key,
         exam_name=exam,
         subject=subject,
         deleted_patterns=deleted_patterns,
+        window_years=years,
         limit=18,
     )
     verified_pyq_candidates = cand_info["candidates"]
-    pyq_bank_block = (
-        f"- VERIFIED HISTORICAL QUESTION BANK EVIDENCE FOR MODE '{mode_key}' (prioritize incorporating/adapting these verified English-only PYQs with real traceability; {cand_info['omittedDeletedCount']} deleted-topic PYQ(s) auto-excluded):\n  * "
-        + "\n  * ".join(
-            f"[ID#{q.get('id')} | Years: {q.get('historicalYears') or [q.get('examYear') or 'N/A']} | Set: {q.get('paperSetCode') or 'N/A'} | Q#: {q.get('originalQNo') or '?'} | Appearances: {q.get('historicalAppearances', 1)} | {q.get('chapter') or 'Gen'} | {q.get('marks')}M] {str(q.get('questionText') or '')[:170]}"
-            for q in verified_pyq_candidates
+    def _format_cand_line(q: dict) -> str:
+        hr = q.get("historicalRecord") or {}
+        yrs = hr.get("appearedYears") or ([q.get("examYear")] if q.get("examYear") else [])
+        ex_c = hr.get("exactRepetitionCount", 1)
+        con_c = hr.get("conceptualRepetitionCount", 0)
+        refs = [r.get("label") for r in (hr.get("sourceReferences") or [])[:3] if isinstance(r, dict)]
+        ref_str = "; ".join(refs) if refs else f"{q.get('examYear') or 'N/A'} - {q.get('paperSetCode') or 'Set N/A'} ({q.get('originalQNo') or '?'})"
+        return (
+            f"[ID#{q.get('id')} | Years: {yrs or ['N/A']} | DistinctYrs: {len(yrs)} | ExactCnt: {ex_c} | ConceptCnt: {con_c} | "
+            f"Refs: {ref_str} | {q.get('chapter') or 'Gen'} | {q.get('marks')}M] {str(q.get('questionText') or '')[:165]}"
         )
+    pyq_bank_block = (
+        f"- VERIFIED MAIN-BOARD PYQ EVIDENCE FOR MODE '{mode_key}' (prioritize adapting/including these verified English-only PYQs with real traceability; {cand_info['omittedDeletedCount']} deleted-topic PYQ(s) auto-excluded; never claim guarantees of future appearance):\n  * "
+        + "\n  * ".join(_format_cand_line(q) for q in verified_pyq_candidates)
         if verified_pyq_candidates
-        else "- VERIFIED PYQ BANK STATUS: No local uploaded past-paper PDFs matched this exam/subject yet. NEVER invent fake past-paper years, set codes, or percentages — tag `pyqReference` as 'Synthesized from Official Blueprint' and `probabilityTag` as 'Newly AI-generated question'."
+        else "- VERIFIED PYQ BANK STATUS: No local uploaded main-board past-paper PDFs matched this exam/subject yet. NEVER invent fake past-paper years, set codes, or percentages — tag `pyqReference` as 'Source not verified — AI Practice Question' and `probabilityTag` as 'AI Practice (Source Not Verified)'."
     )
     raw_q_count = payload.get("questionCount")
     if raw_q_count in (None, "", "board-standard"):
@@ -849,7 +869,7 @@ def build_paper_prompt(
 - Authentic PYQ Archive Basis: Last {years} Years ({start_year}–2026 official board/exam papers)
 - Appearing Exam Year: {appearing_year}
 - Paper Set / QP Code: {set_label} (QP Code: {qp_code}, {focus_title})
-- Set Variation Directive: {blueprint["directive"]} (Ensure completely original questions distinct from other sets)
+- Set Variation Directive: {directive} (Ensure completely original questions distinct from other sets; never claim historical repetition guarantees future appearance)
 - Paper Mode: {paper_mode}
 - Target Difficulty: {difficulty}
 - Official Blueprint: Max Marks = {board_bp["maxMarks"]}, Duration = {board_bp["durationMinutes"]} minutes
@@ -1907,10 +1927,14 @@ class ExampointHandler(BaseHTTPRequestHandler):
             subject = (qs.get("subject") or [""])[0].strip()
             chapter = (qs.get("chapter") or [""])[0].strip()
             vstatus = (qs.get("status") or [""])[0].strip()
+            try:
+                win_years = int((qs.get("windowYears") or ["15"])[0])
+            except (TypeError, ValueError):
+                win_years = 15
             questions = PYQ_BANK.list_questions(
                 exam_name=exam_name, subject=subject, chapter=chapter, verification_status=vstatus, limit=500
             )
-            evidence = PYQ_BANK.analyze_evidence(exam_name=exam_name, subject=subject)
+            evidence = PYQ_BANK.analyze_evidence(exam_name=exam_name, subject=subject, window_years=win_years)
             self._send_json(200, {"questions": questions, "evidence": evidence})
             return
 
@@ -2061,6 +2085,15 @@ class ExampointHandler(BaseHTTPRequestHandler):
                 return
             exam_name = str(payload.get("examName") or "12th CBSE").strip()
             subject = str(payload.get("subject") or "Mathematics").strip()
+            paper_cat = str(payload.get("paperCategory") or "").strip()
+            win_years = int(payload.get("windowYears") or 15)
+            arch_bytes = None
+            raw_b64 = str(payload.get("fileBase64") or "").strip()
+            if raw_b64:
+                try:
+                    arch_bytes, _ = pyq_engine.decode_base64_payload(raw_b64)
+                except Exception:
+                    arch_bytes = None
             commit_res = PYQ_BANK.commit_reviewed_questions(
                 questions=questions,
                 filename=str(payload.get("filename") or "Approved_PYQ_Batch").strip(),
@@ -2071,11 +2104,13 @@ class ExampointHandler(BaseHTTPRequestHandler):
                 exam_year=payload.get("examYear"),
                 academic_session=str(payload.get("academicSession") or "").strip(),
                 paper_set_code=str(payload.get("paperSetCode") or "").strip(),
+                paper_category=paper_cat,
+                raw_bytes=arch_bytes,
                 total_pages=int(payload.get("totalPages") or 1),
                 ocr_used=bool(payload.get("ocrUsed")),
                 approve_clean=bool(payload.get("approveClean", True)),
             )
-            evidence = PYQ_BANK.analyze_evidence(exam_name=exam_name, subject=subject)
+            evidence = PYQ_BANK.analyze_evidence(exam_name=exam_name, subject=subject, window_years=win_years)
             stored_qs = PYQ_BANK.list_questions(exam_name=exam_name, subject=subject, limit=500)
             self._send_json(200, {"commit": commit_res, "evidence": evidence, "questions": stored_qs})
             return
@@ -2338,6 +2373,7 @@ Return JSON:
                 def _ocr_bytes(doc_bytes: bytes, mtype: str, page_ref: str) -> list[dict]:
                     return _extract_page_multimodal("", doc_bytes, mtype, page_ref)
 
+                paper_cat = str(payload.get("paperCategory") or "").strip()
                 use_llm = bool(api_key) and not bool(payload.get("deterministicOnly"))
                 if path == "/api/pyq/preview-extract":
                     preview = PYQ_BANK.preview_document_extraction(
@@ -2350,6 +2386,7 @@ Return JSON:
                         exam_year=exam_year,
                         academic_session=academic_session,
                         paper_set_code=paper_set_code,
+                        paper_category=paper_cat,
                         page_numbers=page_numbers,
                         rendered_pages=rendered_pages,
                         llm_extract_text_fn=_extract_txt if use_llm else None,
@@ -2370,12 +2407,14 @@ Return JSON:
                         exam_year=exam_year,
                         academic_session=academic_session,
                         paper_set_code=paper_set_code,
+                        paper_category=paper_cat,
                         rendered_pages=rendered_pages,
                         llm_extract_text_fn=_extract_txt,
                         llm_ocr_fn=_ocr_bytes,
                         llm_page_fn=_extract_page_multimodal,
                     )
-                    evidence = PYQ_BANK.analyze_evidence(exam_name=exam_name, subject=subject)
+                    win_years = int(payload.get("windowYears") or 15)
+                    evidence = PYQ_BANK.analyze_evidence(exam_name=exam_name, subject=subject, window_years=win_years)
                     self._send_json(200, {"ingest": res, "evidence": evidence, "questions": PYQ_BANK.list_questions(exam_name=exam_name, subject=subject, limit=500)})
             elif path == "/api/paper/regenerate-question":
                 paper = payload.get("paper")

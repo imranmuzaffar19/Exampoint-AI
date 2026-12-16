@@ -2005,6 +2005,7 @@ Return ONLY valid JSON:
     const score = Number((patScore + sylScore + pyqScore + mathScore + divScore + akScore + pdfScore).toFixed(1));
     if (nQs > 0) warns.push("Browser-mode QA cannot run server SymPy symbolic checks or local SQLite PYQ archive matching.");
 
+    const ev = analyzeEvidenceBrowser({ examName: paper?.exam || "", subject: paper?.subject || "" });
     return {
       score,
       maxScore: 100,
@@ -2018,6 +2019,24 @@ Return ONLY valid JSON:
         diversityAndQuality: { score: divScore, max: 10 },
         answerKeyAccuracy: { score: akScore, max: 10 },
         pdfPresentation: { score: pdfScore, max: 10 },
+      },
+      internalVerificationReport: {
+        totalPyqPapersUploaded: ev.verifiedPaperCount || 0,
+        excludedNonBoardRecords: ev.windowInfo?.excludedNonBoardCount || 0,
+        totalQuestionsExtracted: ev.verifiedQuestionCount || 0,
+        averageOcrConfidence: ev.ocrSummary?.averageOcrConfidence || 0,
+        questionsWithVerifiedSources: 0,
+        unverifiedQuestions: allQs.length,
+        exactDuplicatesDetected: {
+          historicalClusters: (ev.exactDuplicateClusters || []).length,
+          intraPaperOverlaps: redundancies.length,
+        },
+        conceptualSimilaritiesDetected: (ev.conceptualClusters || []).length,
+        missingYears: ev.windowInfo?.missingYears || [],
+        windowYears: ev.windowInfo?.windowYears || 15,
+        chapterWisePyqDistribution: ev.chapterDistribution || [],
+        frequencyAnalysis: ev.questionRepetitionIndex || [],
+        answerValidationSummary: { verified: 0, manualReview: allQs.length, failed: crit.length, sympyAvailable: false },
       },
       criticalErrors: crit,
       warnings: warns,
@@ -2529,14 +2548,66 @@ ${plainText ? `\nDocument Excerpt:\n${plainText.slice(0, 22000)}` : ""}`;
     });
   }
 
-  function analyzeEvidenceBrowser({ examName = "", subject = "" } = {}) {
-    const rows = listPyqBankBrowser({ examName, subject }).filter((r) => r.verificationStatus !== "rejected");
+  function detectPaperCategoryBrowser(filename = "", headerText = "", explicitCategory = "") {
+    const exp = String(explicitCategory || "").trim().toLowerCase();
+    if (["main_board", "sample_paper", "compartment", "supplementary", "unofficial_coaching"].includes(exp)) return exp;
+    const blob = ` ${filename} ${headerText.slice(0, 1200)} `.toLowerCase();
+    if (/(?:^|[\s_\-.])(?:sample[\s_\-]*question[\s_\-]*paper|sample[\s_\-]*paper|sqp|model[\s_\-]*paper|pre[\s_\-]*board|mock[\s_\-]*test)(?:$|[\s_\-.])/.test(blob)) return "sample_paper";
+    if (/(?:^|[\s_\-.])(?:compartment|comptt)(?:$|[\s_\-.])/.test(blob)) return "compartment";
+    if (/(?:^|[\s_\-.])(?:supplementary|suppl)(?:$|[\s_\-.])/.test(blob)) return "supplementary";
+    if (/(?:^|[\s_\-.])(?:allen|aakash|akash|pw|physics[\s_\-]*wallah|resonance|fiitjee|byju|vedantu|coaching|tuition)(?:$|[\s_\-.])/.test(blob)) return "unofficial_coaching";
+    return "main_board";
+  }
+
+  function derivePatternTagBrowser(questionText = "", questionType = "", hasDiag = false) {
+    const t = `${questionType} ${questionText}`.toLowerCase();
+    if (t.includes("assertion")) return "Assertion-Reason";
+    if (t.includes("case study") || t.includes("case-based")) return "Case-Based";
+    if (hasDiag || /\b(?:figure|circuit diagram|ray diagram|graph shown|wheatstone|lcr)\b/.test(t)) return "Diagram / Circuit / Graph";
+    if (/\b(?:derive|obtain an expression|deduce|state and prove|gauss.?s law)\b/.test(t)) return "Derivation / Theorem";
+    if (/\b(?:calculate|find the value|evaluate|determine|compute)\b/.test(t) && /\d/.test(t)) return "Numerical Application";
+    return "Conceptual Reasoning";
+  }
+
+  function analyzeEvidenceBrowser({ examName = "", subject = "", windowYears = 15, endYear = 2026 } = {}) {
+    const winYrs = Math.max(3, Math.min(Number(windowYears || 15), 25));
+    const winEnd = Number(endYear || 2026);
+    const winStart = winEnd - winYrs + 1;
+
+    const allActive = listPyqBankBrowser({ examName, subject }).filter((r) => r.verificationStatus !== "rejected");
+    const excludedNonBoard = allActive.filter((r) => (r.paperCategory || "main_board") !== "main_board");
+    const rows = allActive.filter(
+      (r) =>
+        (r.paperCategory || "main_board") === "main_board" &&
+        (!r.examYear || (Number(r.examYear) >= winStart && Number(r.examYear) <= winEnd))
+    );
     const flagged = rows.filter((r) => r.needsManualReview || r.verificationStatus === "flagged_uncertain");
     const verifiedClean = rows.filter((r) => r.verificationStatus === "verified");
+    const avgOcrConf = rows.length
+      ? Number((rows.reduce((s, r) => s + Number(r.extractionConfidence || 1), 0) / rows.length).toFixed(3))
+      : 0;
     const paperKeys = new Set(rows.filter((r) => r.examYear).map((r) => `${r.examYear}::${r.paperSetCode || r.sourcePdf || "main"}`));
     const distinctYears = [...new Set(rows.map((r) => Number(r.examYear)).filter(Boolean))].sort((a, b) => a - b);
+    const missingYears = [];
+    for (let y = winStart; y <= winEnd; y += 1) {
+      if (!distinctYears.includes(y)) missingYears.push(y);
+    }
     const sourceDocuments = [...new Set(rows.map((r) => r.sourcePdf).filter(Boolean))].sort();
     const paperCount = paperKeys.size;
+    const windowInfo = {
+      windowYears: winYrs,
+      startYear: winStart,
+      endYear: winEnd,
+      missingYears,
+      excludedNonBoardCount: excludedNonBoard.length,
+      excludedNonBoardDocuments: [...new Set(excludedNonBoard.map((r) => r.sourcePdf).filter(Boolean))].sort(),
+    };
+    const ocrSummary = {
+      averageOcrConfidence: avgOcrConf,
+      verifiedSourceCount: rows.filter((r) => r.sourcePdf && r.examYear).length,
+      unverifiedCount: rows.length - verifiedClean.length,
+      incompleteMetadataCount: rows.filter((r) => !r.examYear || !r.paperSetCode || !r.originalQNo).length,
+    };
 
     if (rows.length < 3 || paperCount < 2) {
       return {
@@ -2548,11 +2619,17 @@ ${plainText ? `\nDocument Excerpt:\n${plainText.slice(0, 22000)}` : ""}`;
         verifiedPaperCount: paperCount,
         distinctYears,
         sourceDocuments,
-        calculationMethod: `Frequency % = (Verified appearance years / Total documented papers). Currently ${rows.length} question(s) across ${paperCount} paper(s) in browser PYQ Bank.`,
+        windowInfo,
+        ocrSummary,
+        calculationMethod: `Only MAIN BOARD papers inside ${winStart}–${winEnd} are counted (${excludedNonBoard.length} non-main-board excluded). Currently ${rows.length} question(s) across ${paperCount} paper(s).`,
         conceptFrequencies: [],
         chapterDistribution: [],
         topicDistribution: [],
         questionTypeDistribution: [],
+        patternRepetitionSummary: [],
+        exactDuplicateClusters: [],
+        conceptualClusters: [],
+        questionRepetitionIndex: [],
         variationClusters: [],
       };
     }
@@ -2560,7 +2637,9 @@ ${plainText ? `\nDocument Excerpt:\n${plainText.slice(0, 22000)}` : ""}`;
     const conceptYears = new Map();
     const chMap = new Map();
     const tpMap = new Map();
-    const clMap = new Map();
+    const exMap = new Map();
+    const conMap = new Map();
+    const patMap = new Map();
     for (const r of rows) {
       const ck = r.topic || r.chapter || "Uncategorized";
       if (r.examYear) {
@@ -2580,10 +2659,71 @@ ${plainText ? `\nDocument Excerpt:\n${plainText.slice(0, 22000)}` : ""}`;
       tr.questionCount += 1;
       if (r.examYear) tr.years.add(Number(r.examYear));
 
-      const cid = r.clusterId || r.fingerprint;
-      if (!clMap.has(cid)) clMap.set(cid, []);
-      clMap.get(cid).push(r);
+      const ecid = r.exactClusterId || r.fingerprint;
+      if (!exMap.has(ecid)) exMap.set(ecid, []);
+      exMap.get(ecid).push(r);
+
+      const ccid = r.conceptualClusterId || `${ch}::${r.topic || ecid}`;
+      if (!conMap.has(ccid)) conMap.set(ccid, []);
+      conMap.get(ccid).push(r);
+
+      const pat = r.patternTag || derivePatternTagBrowser(r.questionText, r.questionType, r.hasDiagramOrTable);
+      patMap.set(pat, (patMap.get(pat) || 0) + 1);
     }
+
+    const exactDuplicateClusters = [...exMap.entries()]
+      .filter(([, m]) => m.length > 1)
+      .map(([clusterId, members]) => ({
+        clusterId,
+        category: "Exact repeated",
+        canonicalQuestion: members[0].questionText.slice(0, 200),
+        chapter: members[0].chapter,
+        exactRepetitionCount: members.length,
+        distinctYearsCount: new Set(members.map((m) => m.examYear).filter(Boolean)).size,
+        years: [...new Set(members.map((m) => m.examYear).filter(Boolean))].sort(),
+      }))
+      .sort((a, b) => b.exactRepetitionCount - a.exactRepetitionCount);
+
+    const conceptualClusters = [...conMap.entries()]
+      .filter(([, m]) => m.length > 1 && new Set(m.map((x) => x.exactClusterId || x.fingerprint)).size > 1)
+      .map(([clusterId, members]) => ({
+        clusterId,
+        category: "Conceptually repeated",
+        concept: members[0].topic || members[0].chapter,
+        chapter: members[0].chapter,
+        conceptualRepetitionCount: members.length,
+        distinctYearsCount: new Set(members.map((m) => m.examYear).filter(Boolean)).size,
+        years: [...new Set(members.map((m) => m.examYear).filter(Boolean))].sort(),
+      }))
+      .sort((a, b) => b.conceptualRepetitionCount - a.conceptualRepetitionCount);
+
+    const questionRepetitionIndex = [...exMap.values()].map((exMembers) => {
+      const r = exMembers[0];
+      const ecid = r.exactClusterId || r.fingerprint;
+      const ccid = r.conceptualClusterId || `${r.chapter || "General"}::${r.topic || ecid}`;
+      const conMembers = (conMap.get(ccid) || []).filter((m) => (m.exactClusterId || m.fingerprint) !== ecid);
+      const combined = [...exMembers, ...conMembers];
+      const yrs = [...new Set(combined.map((m) => Number(m.examYear)).filter(Boolean))].sort((a, b) => b - a);
+      return {
+        id: r.id,
+        questionText: r.questionText,
+        chapter: r.chapter,
+        topic: r.topic,
+        patternTag: r.patternTag || derivePatternTagBrowser(r.questionText, r.questionType, r.hasDiagramOrTable),
+        totalAppearancesAcrossSets: combined.length,
+        distinctYearsCount: yrs.length,
+        exactRepetitionCount: exMembers.length,
+        conceptualRepetitionCount: conMembers.length,
+        appearedYears: yrs,
+        sourceReferences: combined.map((m) => ({
+          year: m.examYear,
+          paperCode: m.paperSetCode || "Code N/A",
+          qNo: m.originalQNo || "Q?",
+          sourcePdf: m.sourcePdf || "Upload",
+          label: `${m.examYear || "Year N/A"} - ${m.paperSetCode || m.sourcePdf || "Set N/A"} (${m.originalQNo || "Q?"})`,
+        })),
+      };
+    }).sort((a, b) => b.exactRepetitionCount - a.exactRepetitionCount || b.distinctYearsCount - a.distinctYearsCount);
 
     const conceptFrequencies = [...conceptYears.entries()].map(([concept, yrSet]) => {
       const yearsList = [...yrSet].sort((a, b) => a - b);
@@ -2592,7 +2732,7 @@ ${plainText ? `\nDocument Excerpt:\n${plainText.slice(0, 22000)}` : ""}`;
         yearsList,
         totalVerifiedAppearances: yearsList.length,
         frequencyPercent: Math.min(100, Number(((yearsList.length / Math.max(1, paperCount)) * 100).toFixed(1))),
-        calculationNote: `${yearsList.length} verified year(s) across ${paperCount} documented papers`,
+        calculationNote: `${yearsList.length} verified year(s) across ${paperCount} main-board papers (${winStart}–${winEnd})`,
       };
     }).sort((a, b) => b.totalVerifiedAppearances - a.totalVerifiedAppearances);
 
@@ -2605,22 +2745,23 @@ ${plainText ? `\nDocument Excerpt:\n${plainText.slice(0, 22000)}` : ""}`;
       verifiedPaperCount: paperCount,
       distinctYears,
       sourceDocuments,
-      calculationMethod: "Frequency % = (Verified distinct appearance years / Total documented papers) × 100. Duplicate uploads on the same year & set are deduplicated.",
+      windowInfo,
+      ocrSummary,
+      calculationMethod: `Frequency % = (Verified distinct appearance years inside ${winStart}–${winEnd} / Total documented MAIN BOARD papers) × 100. Sample/compartment/coaching uploads are excluded; Exact and Conceptual repetitions are tracked separately.`,
       conceptFrequencies: conceptFrequencies.slice(0, 20),
       chapterDistribution: [...chMap.values()].map((c) => ({ ...c, yearsSeen: [...c.years].sort(), sharePercent: Number(((c.questionCount / rows.length) * 100).toFixed(1)) })),
       topicDistribution: [...tpMap.values()].map((t) => ({ ...t, yearsSeen: [...t.years].sort() })),
-      variationClusters: [...clMap.entries()].filter(([, m]) => m.length > 1).map(([clusterId, members]) => ({
-        clusterId,
-        canonicalQuestion: members[0].questionText.slice(0, 180),
-        chapter: members[0].chapter,
-        appearances: members.length,
-        years: [...new Set(members.map((m) => m.examYear).filter(Boolean))].sort(),
-      })),
+      patternRepetitionSummary: [...patMap.entries()].map(([pattern, count]) => ({ pattern, count, sharePercent: Number(((count / rows.length) * 100).toFixed(1)) })),
+      exactDuplicateClusters,
+      conceptualClusters,
+      questionRepetitionIndex: questionRepetitionIndex.slice(0, 40),
+      variationClusters: exactDuplicateClusters,
     };
   }
 
-  function commitReviewedQuestionsBrowser({ questions = [], filename = "Uploaded_PYQ", examName = "12th CBSE", subject = "Mathematics", academicSession = "", examYear = null, paperSetCode = "", totalPages = 1, ocrUsed = false, approveClean = true } = {}) {
+  function commitReviewedQuestionsBrowser({ questions = [], filename = "Uploaded_PYQ", examName = "12th CBSE", subject = "Mathematics", academicSession = "", examYear = null, paperSetCode = "", paperCategory = "", totalPages = 1, ocrUsed = false, approveClean = true } = {}) {
     const db = loadBrowserPyqBank();
+    const effCat = detectPaperCategoryBrowser(filename, "", paperCategory);
     let inserted = 0;
     let duplicatesOrVariationsLinked = 0;
     let flaggedForReview = 0;
@@ -2635,9 +2776,12 @@ ${plainText ? `\nDocument Excerpt:\n${plainText.slice(0, 22000)}` : ""}`;
         duplicatesOrVariationsLinked += 1;
         continue;
       }
-      const sameCluster = db.questions.find((x) => x.fingerprint === fp);
-      const clusterId = sameCluster ? sameCluster.clusterId : `clu_${fp.slice(0, 12)}`;
-      if (sameCluster) duplicatesOrVariationsLinked += 1;
+      const sameExact = db.questions.find((x) => x.fingerprint === fp && (x.paperCategory || "main_board") === "main_board");
+      const sameConcept = sameExact ? null : db.questions.find((x) => (x.paperCategory || "main_board") === "main_board" && clean.chapter && clean.topic && String(x.chapter || "").toLowerCase() === clean.chapter.toLowerCase() && String(x.topic || "").toLowerCase() === clean.topic.toLowerCase());
+      const exactClusterId = sameExact ? (sameExact.exactClusterId || sameExact.clusterId) : `ex_${fp.slice(0, 12)}`;
+      const conceptualClusterId = sameConcept ? (sameConcept.conceptualClusterId || `${clean.chapter}::${clean.topic}`) : `${clean.chapter || "General"}::${clean.topic || exactClusterId}`;
+      const clusterId = exactClusterId;
+      if (sameExact || sameConcept) duplicatesOrVariationsLinked += 1;
       const verStatus = clean.needsManualReview ? "flagged_uncertain" : (approveClean ? "verified" : "pending_review");
       if (clean.needsManualReview) flaggedForReview += 1;
       db.questions.unshift({
@@ -2647,6 +2791,10 @@ ${plainText ? `\nDocument Excerpt:\n${plainText.slice(0, 22000)}` : ""}`;
         academicSession: clean.academicSession || academicSession,
         examYear: yr,
         paperSetCode: sc,
+        paperCategory: detectPaperCategoryBrowser(filename, clean.questionText, paperCategory),
+        patternTag: clean.patternTag || derivePatternTagBrowser(clean.questionText, clean.questionType, clean.hasDiagramOrTable),
+        exactClusterId,
+        conceptualClusterId,
         originalQNo: clean.originalQNo || "",
         chapter: clean.chapter || "",
         topic: clean.topic || "",

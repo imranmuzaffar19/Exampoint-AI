@@ -123,6 +123,7 @@
     pyqFileInput: document.getElementById("pyqFileInput"),
     pyqYearInput: document.getElementById("pyqYearInput"),
     pyqSetInput: document.getElementById("pyqSetInput"),
+    pyqCategorySelect: document.getElementById("pyqCategorySelect"),
     pyqPagesInput: document.getElementById("pyqPagesInput"),
     pyqPasteInput: document.getElementById("pyqPasteInput"),
     pyqPreviewBtn: document.getElementById("pyqPreviewBtn"),
@@ -916,6 +917,18 @@
                   ? `<span class="pill no-print">${escapeHtml(q.probabilityTag)}</span>`
                   : "";
 
+            const histRec = q.historicalRecord || q.pyqTrace?.historicalRecord || null;
+            const histBlockHtml =
+              pyqOrig === "verified_pyq_match" && histRec
+                ? `<div class="q-history-record">
+                    <strong>Verified Historical Appearance Record</strong> · <em>${escapeHtml(histRec.classification || q.pyqTrace?.classification || "Verified PYQ")}</em>
+                    <div><strong>Appeared in:</strong> ${escapeHtml((histRec.appearedYears || []).length ? histRec.appearedYears.join(", ") : "Year Unspecified")} · <strong>Total distinct years:</strong> ${escapeHtml(histRec.totalDistinctYears ?? 0)} · <strong>Total paper appearances:</strong> ${escapeHtml(histRec.totalPaperAppearances ?? 1)} · <strong>Exact repetitions:</strong> ${escapeHtml(histRec.exactRepetitionCount ?? 1)} · <strong>Conceptual repetitions:</strong> ${escapeHtml(histRec.conceptualRepetitionCount ?? 0)}</div>
+                    ${(histRec.sourceReferences || []).length ? `<div class="muted" style="margin-top:0.2rem;"><strong>Source references:</strong> ${escapeHtml(histRec.sourceReferences.join(" | "))}</div>` : ""}
+                  </div>`
+                : q.pyqReference
+                  ? `<div class="q-history-record unverified no-print"><strong>Source Status:</strong> ${escapeHtml(q.pyqReference)}</div>`
+                  : `<div class="q-history-record unverified no-print"><strong>Source Status:</strong> Source not verified — AI Practice Question</div>`;
+
             return `
               <div class="question-card" id="${interactive ? `card-${escapeHtml(qKey)}` : `p${paperIndex}-card-${escapeHtml(qKey)}`}">
                 <div class="q-head-keep">
@@ -930,7 +943,7 @@
                     </div>
                     <div class="muted">[${escapeHtml(q.marks ?? 1)} Mark${Number(q.marks ?? 1) === 1 ? "" : "s"}${q.negativeMarks ? ` | -${escapeHtml(q.negativeMarks)}` : ""}]</div>
                   </div>
-                  ${q.pyqReference ? `<div class="small muted no-print" style="margin-bottom:0.45rem;">Source Trace: ${escapeHtml(q.pyqReference)}</div>` : ""}
+                  ${histBlockHtml}
                   <div class="q-body">${escapeHtml(q.questionText)}</div>
                   ${renderQuestionDiagramSvg(q)}
                   ${optionsHtml}
@@ -1181,6 +1194,14 @@
     const vSummary = vstats.totalQuestions
       ? `<span class="pill">${vstats.independentlyVerified || 0} Solver-Verified · ${vstats.manualReviewNeeded || 0} Manual Review · ${vstats.failedVerification || 0} Failed</span>`
       : "";
+    const ivr = qa.internalVerificationReport || null;
+    const ivrHtml = ivr
+      ? `<div class="info-box small" style="margin-top:0.65rem;">
+          <strong>Internal PYQ &amp; Accuracy Verification Report (${escapeHtml(ivr.windowYears || 15)}-Yr Main-Board Window):</strong>
+          Uploaded PYQ Papers: <strong>${escapeHtml(ivr.totalPyqPapersUploaded ?? 0)}</strong> (Excluded Sample/Compartment: <strong>${escapeHtml(ivr.excludedNonBoardRecords ?? 0)}</strong>) · Extracted PYQs: <strong>${escapeHtml(ivr.totalQuestionsExtracted ?? 0)}</strong> · Avg OCR Confidence: <strong>${escapeHtml(ivr.averageOcrConfidence ?? 0)}</strong> · Paper Verified-Source Qs: <strong>${escapeHtml(ivr.questionsWithVerifiedSources ?? 0)}</strong> · Unverified Qs: <strong>${escapeHtml(ivr.unverifiedQuestions ?? 0)}</strong> · Exact Duplicates: <strong>${escapeHtml(ivr.exactDuplicatesDetected?.historicalClusters ?? 0)}</strong> hist / <strong>${escapeHtml(ivr.exactDuplicatesDetected?.intraPaperOverlaps ?? 0)}</strong> intra · Conceptual Similarities: <strong>${escapeHtml(ivr.conceptualSimilaritiesDetected ?? 0)}</strong>
+          ${(ivr.missingYears || []).length ? `<div class="muted" style="margin-top:0.25rem;"><strong>Missing Board Years in Window:</strong> ${escapeHtml(ivr.missingYears.join(", "))}</div>` : ""}
+        </div>`
+      : "";
 
     el.qualityReportPanel.innerHTML = `
       <div class="qa-report-head">
@@ -1191,6 +1212,7 @@
         <span class="qa-score-badge ${qa.ready ? "ready" : "blocked"}">${escapeHtml(qa.score)} / 100 · ${escapeHtml(qa.statusLabel)}</span>
       </div>
       <div class="qa-bars-grid">${metricsHtml}</div>
+      ${ivrHtml}
       ${critHtml}
       ${warnHtml}
     `;
@@ -1371,23 +1393,25 @@
   }
 
   let _stagedPyqPreview = null;
+  let _stagedSourceBase64 = "";
 
   async function loadPyqBank() {
     if (!el.pyqEvidenceSummary || !el.pyqQuestionList) return;
     const exam = getEffectiveExamName();
     const subject = getEffectiveSubjectName();
     const statusFilter = el.pyqStatusFilter?.value || "";
+    const windowYears = Number(el.yearsSelect?.value || 15);
     try {
       let data;
       if (state.staticHostMode) {
         const cli = window.EXAMPOINT_BROWSER_CLIENT;
         data = {
           questions: cli.listPyqBankBrowser({ examName: exam, subject, statusFilter }),
-          evidence: cli.analyzeEvidenceBrowser({ examName: exam, subject }),
+          evidence: cli.analyzeEvidenceBrowser({ examName: exam, subject, windowYears }),
         };
       } else {
         const resp = await fetch(
-          `./api/pyq/bank?exam=${encodeURIComponent(exam)}&subject=${encodeURIComponent(subject)}&status=${encodeURIComponent(statusFilter)}`
+          `./api/pyq/bank?exam=${encodeURIComponent(exam)}&subject=${encodeURIComponent(subject)}&status=${encodeURIComponent(statusFilter)}&windowYears=${encodeURIComponent(windowYears)}`
         );
         data = await resp.json();
       }
@@ -1422,16 +1446,44 @@
             .join("")}</div></div>`
         : "";
 
+      const winInfo = ev.windowInfo || {};
+      const ocrSum = ev.ocrSummary || {};
+      const repIndexHtml = (ev.questionRepetitionIndex || []).length
+        ? `<div style="margin-top:0.75rem;"><strong>3-Category Question Repetition Analysis (Exact vs. Conceptual vs. Pattern — Never Combined):</strong><div class="concept-list" style="margin-top:0.45rem;">${ev.questionRepetitionIndex
+            .slice(0, 12)
+            .map(
+              (r) => `<div class="concept-item">
+                <div class="concept-head">
+                  <strong>${escapeHtml(r.chapter || "General")} · ${escapeHtml(r.patternTag || "Pattern")}</strong>
+                  <span class="freq-badge">Exact: ${escapeHtml(r.exactRepetitionCount)} · Conceptual: ${escapeHtml(r.conceptualRepetitionCount)} · Distinct Yrs: ${escapeHtml(r.distinctYearsCount)} · Total Sets: ${escapeHtml(r.totalAppearancesAcrossSets)}</span>
+                </div>
+                <div class="small" style="margin:0.25rem 0;">${escapeHtml((r.questionText || "").slice(0, 180))}${(r.questionText || "").length > 180 ? "..." : ""}</div>
+                <div class="small muted">Appeared in: ${escapeHtml((r.appearedYears || []).join(", ") || "Unspecified")} · Sources: ${escapeHtml((r.sourceReferences || []).slice(0, 4).map((s) => s.label).join(" | "))}</div>
+              </div>`
+            )
+            .join("")}</div></div>`
+        : "";
+
       el.pyqEvidenceSummary.innerHTML = `
         <div class="card-head" style="margin-bottom:0.5rem;">
           <div>
-            <h2>Historical Evidence Status — ${escapeHtml(exam)} (${escapeHtml(subject)})</h2>
-            <p class="muted">${escapeHtml(ev.status || "Insufficient historical data")} · ${escapeHtml(ev.verifiedQuestionCount || 0)} record(s) across ${escapeHtml(ev.verifiedPaperCount || 0)} paper(s) (${escapeHtml(ev.approvedVerifiedCount || 0)} Approved Verified · ${escapeHtml(ev.flaggedReviewCount || 0)} Flagged)</p>
+            <h2>Historical Evidence &amp; Internal QA Status — ${escapeHtml(exam)} (${escapeHtml(subject)})</h2>
+            <p class="muted">${escapeHtml(ev.status || "Insufficient historical data")} · <strong>${escapeHtml(ev.verifiedQuestionCount || 0)}</strong> main-board Q(s) across <strong>${escapeHtml(ev.verifiedPaperCount || 0)}</strong> paper(s) (${escapeHtml(ev.approvedVerifiedCount || 0)} Verified · ${escapeHtml(ev.flaggedReviewCount || 0)} Flagged · Excluded Non-Board: ${escapeHtml(winInfo.excludedNonBoardCount || 0)})</p>
           </div>
           <span class="pill">${ev.sufficientData ? "Evidence Ready" : "Insufficient Data"}</span>
         </div>
-        <div class="info-box small"><strong>Calculation Method:</strong> ${escapeHtml(ev.calculationMethod || "Only verified appearances in uploaded historical papers are counted.")}</div>
+        <div class="qa-bars-grid" style="margin-bottom:0.55rem;">
+          <div class="qa-metric-box"><strong>Window:</strong> ${escapeHtml(winInfo.startYear || 2012)}–${escapeHtml(winInfo.endYear || 2026)} (${escapeHtml(winInfo.windowYears || windowYears)} Yrs)</div>
+          <div class="qa-metric-box"><strong>Avg OCR Conf:</strong> ${escapeHtml(ocrSum.averageOcrConfidence ?? 0)}</div>
+          <div class="qa-metric-box"><strong>Verified Sources:</strong> ${escapeHtml(ocrSum.verifiedSourceCount ?? 0)}</div>
+          <div class="qa-metric-box"><strong>Exact Clusters:</strong> ${escapeHtml((ev.exactDuplicateClusters || []).length)}</div>
+          <div class="qa-metric-box"><strong>Conceptual Clusters:</strong> ${escapeHtml((ev.conceptualClusters || []).length)}</div>
+          <div class="qa-metric-box"><strong>Incomplete Metadata:</strong> ${escapeHtml(ocrSum.incompleteMetadataCount ?? 0)}</div>
+        </div>
+        ${(winInfo.missingYears || []).length ? `<div class="small muted" style="margin-bottom:0.45rem;"><strong>Missing Board Years (${winInfo.missingYears.length}):</strong> ${escapeHtml(winInfo.missingYears.join(", "))}</div>` : ""}
+        <div class="info-box small"><strong>Calculation Method:</strong> ${escapeHtml(ev.calculationMethod || "Only verified main-board appearances in uploaded historical papers are counted.")}</div>
         ${docsHtml}
+        ${repIndexHtml}
         ${freqsHtml}
       `;
 
@@ -1704,6 +1756,8 @@
       academicSession: el.appearingYearSelect?.value || "",
       examYear: el.pyqYearInput?.value ? Number(el.pyqYearInput.value) : null,
       paperSetCode: el.pyqSetInput?.value?.trim() || "",
+      paperCategory: el.pyqCategorySelect?.value || "",
+      windowYears: Number(el.yearsSelect?.value || 15),
       pageNumbers: pageFilter,
       model: el.modelSelect.value,
       apiKey: getSavedApiKey(),
@@ -1726,6 +1780,7 @@
     showBanner("Running Bilingual English-Only extraction preview (original document unchanged)...", "info");
     try {
       const payload = await readSelectedPyqPayload();
+      _stagedSourceBase64 = payload.fileBase64 && payload.fileBase64.length <= 18_000_000 ? payload.fileBase64 : "";
       let data;
       if (state.staticHostMode) {
         data = await window.EXAMPOINT_BROWSER_CLIENT.previewBilingualExtractionBrowser(payload);
@@ -1763,6 +1818,9 @@
         academicSession: el.appearingYearSelect?.value || "",
         examYear: el.pyqYearInput?.value ? Number(el.pyqYearInput.value) : null,
         paperSetCode: el.pyqSetInput?.value?.trim() || "",
+        paperCategory: el.pyqCategorySelect?.value || _stagedPyqPreview.paperCategory || "",
+        fileBase64: _stagedSourceBase64 || "",
+        windowYears: Number(el.yearsSelect?.value || 15),
         totalPages: _stagedPyqPreview.totalPages || 1,
         ocrUsed: Boolean(_stagedPyqPreview.ocrUsed),
         approveClean: true,

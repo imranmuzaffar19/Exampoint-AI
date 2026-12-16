@@ -988,6 +988,117 @@ class ExampointRegressionSuite(unittest.TestCase):
             self.assertEqual(ev2["verifiedQuestionCount"], 0)
             self.assertEqual(ev2["sourceDocuments"], [])
 
+    def test_16_authentic_15yr_pyq_engine_categories_window_and_qa_report(self) -> None:
+        import tempfile
+
+        # 1. Verify sample papers, compartment papers & coaching material auto-exclude from main_board
+        self.assertEqual(pyq_engine.detect_paper_category("CBSE_Physics_2024_55_1_1.pdf"), "main_board")
+        self.assertEqual(pyq_engine.detect_paper_category("CBSE_Physics_SQP_2025.pdf"), "sample_paper")
+        self.assertEqual(pyq_engine.detect_paper_category("Physics_Compartment_2023.pdf"), "compartment")
+        self.assertEqual(pyq_engine.detect_paper_category("Physics_Supplementary_2022.pdf"), "supplementary")
+        self.assertEqual(pyq_engine.detect_paper_category("Allen_Physics_Mock.pdf"), "unofficial_coaching")
+
+        with tempfile.TemporaryDirectory() as tmpd:
+            bank = pyq_engine.PyqBank(Path(tmpd) / "test_15yr.db")
+            # Commit 2024 & 2022 main-board papers featuring exact Gauss Law + conceptually varied Gauss Law + Numerical
+            bank.commit_reviewed_questions(
+                questions=[
+                    {"originalQNo": "Q12", "questionText": "State Gauss's law in electrostatics and use it to derive electric field due to an infinitely long straight uniformly charged wire.", "chapter": "Electric Charges and Fields", "topic": "Gauss Law", "marks": 3, "examYear": 2024, "paperSetCode": "55/1/1"},
+                    {"originalQNo": "Q18", "questionText": "Obtain expression for equivalent capacitance of two capacitors connected in series.", "chapter": "Electrostatic Potential and Capacitance", "topic": "Capacitor Grouping", "marks": 2, "examYear": 2024, "paperSetCode": "55/1/1"},
+                ],
+                filename="CBSE_Physics_2024_Main.pdf",
+                board="CBSE",
+                exam_name="12th CBSE",
+                subject="Physics",
+                exam_year=2024,
+                paper_set_code="55/1/1",
+                raw_bytes=b"%PDF-1.4\n%fake-archive-bytes-2024\n%%EOF",
+            )
+            bank.commit_reviewed_questions(
+                questions=[
+                    {"originalQNo": "Q9", "questionText": "State Gauss's law in electrostatics and use it to derive electric field due to an infinitely long straight uniformly charged wire.", "chapter": "Electric Charges and Fields", "topic": "Gauss Law", "marks": 3, "examYear": 2022, "paperSetCode": "55/2/1"},
+                    {"originalQNo": "Q15", "questionText": "Apply Gauss theorem to calculate outward electric flux through a closed cube enclosing dipole charges.", "chapter": "Electric Charges and Fields", "topic": "Gauss Law", "marks": 3, "examYear": 2020, "paperSetCode": "55/3/1"},
+                ],
+                filename="CBSE_Physics_2022_Main.pdf",
+                board="CBSE",
+                exam_name="12th CBSE",
+                subject="Physics",
+                exam_year=2022,
+                paper_set_code="55/2/1",
+            )
+            # Ingest an official CBSE Sample Paper (SQP) and an older 2005 paper (outside 15-yr window 2012..2026)
+            sqp_res = bank.commit_reviewed_questions(
+                questions=[
+                    {"originalQNo": "Q1", "questionText": "SQP question on dipole torque in uniform electric field.", "chapter": "Electric Charges and Fields", "topic": "Dipole", "marks": 1, "examYear": 2025, "paperSetCode": "SQP"},
+                ],
+                filename="CBSE_Physics_SQP_2025.pdf",
+                board="CBSE",
+                exam_name="12th CBSE",
+                subject="Physics",
+                exam_year=2025,
+                paper_set_code="SQP",
+            )
+            self.assertEqual(sqp_res["paperCategory"], "sample_paper")
+            self.assertTrue(sqp_res["excludedFromMainFrequency"])
+
+            ev = bank.analyze_evidence(exam_name="12th CBSE", subject="Physics", window_years=15, end_year=2026)
+            self.assertTrue(ev["sufficientData"])
+            # SQP excluded from main frequency counts
+            self.assertEqual(ev["verifiedQuestionCount"], 4)
+            self.assertEqual(ev["windowInfo"]["excludedNonBoardCount"], 1)
+            self.assertIn(2025, ev["windowInfo"]["missingYears"])
+            self.assertGreater(len(ev["exactDuplicateClusters"]), 0)
+            self.assertGreater(len(ev["conceptualClusters"]), 0)
+
+            # Separate exact vs conceptual counts in repetition index (2 exact Gauss Law + 1 conceptual Gauss theorem)
+            gauss_rec = next(r for r in ev["questionRepetitionIndex"] if "Gauss's law" in r["questionText"])
+            self.assertEqual(gauss_rec["exactRepetitionCount"], 2)
+            self.assertEqual(gauss_rec["conceptualRepetitionCount"], 1)
+            self.assertEqual(gauss_rec["distinctYearsCount"], 3)
+
+            # Original PDF archive preserved on disk
+            saved_rows = bank.list_questions(exam_name="12th CBSE", subject="Physics")
+            archived = [r for r in saved_rows if r["archivePdfPath"]]
+            self.assertTrue(archived)
+            self.assertTrue((Path(tmpd) / archived[0]["archivePdfPath"]).exists())
+
+            # Candidate selection attaches historicalRecord cleanly
+            cand_res = bank.select_research_candidates(mode="MOST REPEATED QUESTIONS", exam_name="12th CBSE", subject="Physics", window_years=15)
+            top_cand = cand_res["candidates"][0]
+            self.assertIn("historicalRecord", top_cand)
+            self.assertEqual(top_cand["historicalRecord"]["exactRepetitionCount"], 2)
+            self.assertEqual(top_cand["historicalRecord"]["conceptualRepetitionCount"], 1)
+
+            # QA Report on sample paper populates internalVerificationReport and catches fabricated AI year claim
+            ai_paper = {
+                "exam": "12th CBSE",
+                "subject": "Physics",
+                "sections": [
+                    {
+                        "sectionName": "Section A",
+                        "questions": [
+                            {
+                                "number": 1,
+                                "type": "MCQ",
+                                "marks": 1,
+                                "chapter": "Current Electricity",
+                                "questionText": "Find current when V = 6 V across R = 12 Ω.",
+                                "options": ["0.5 A", "1/2 A", "2 A", "4 A"],
+                                "correctAnswer": "0.5 A",
+                                "stepByStepSolution": "I = 6 / 12 = 0.5 A",
+                                "pyqReference": "Appeared in CBSE 2019",
+                            }
+                        ],
+                    }
+                ],
+            }
+            qa = verifiers.audit_and_score_paper_quality(ai_paper, pyq_bank=bank, is_board_standard=False)
+            self.assertFalse(qa["ready"])
+            # Physics verifier catches equivalent options '0.5 A' vs '1/2 A'
+            self.assertTrue(any("equivalent mcq options" in e.lower() for e in qa["criticalErrors"]))
+            self.assertIn("internalVerificationReport", qa)
+            self.assertEqual(qa["internalVerificationReport"]["excludedNonBoardRecords"], 1)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

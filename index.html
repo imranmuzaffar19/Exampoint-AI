@@ -10,7 +10,7 @@
   <link
     href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap"
     rel="stylesheet" />
-  <link rel="stylesheet" href="./styles.css?v=20261216v13" />
+  <link rel="stylesheet" href="./styles.css?v=20261217v14" />
 </head>
 
 <body>
@@ -364,6 +364,8 @@
                     <option value="HIGH MOCK">HIGH MOCK (Official Full Blueprint)</option>
                     <option value="MOST REPEATED QUESTIONS">MOST REPEATED QUESTIONS (Evidence-Ranked PYQs)</option>
                     <option value="COMPETENCY-BASED">COMPETENCY-BASED (Case Study &amp; Assertion-Reason)</option>
+                    <option value="CONCEPTUAL UNDERSTANDING">CONCEPTUAL UNDERSTANDING (Laws &amp; Concept Variations)</option>
+                    <option value="PREDICTED PRACTICE">PREDICTED PRACTICE (Trend-Grounded, Non-Guaranteed)</option>
                     <option value="NUMERICAL AND MULTI-STEP">NUMERICAL AND MULTI-STEP (Calculation Drill)</option>
                     <option value="RANK BOOSTER CHALLENGE">RANK BOOSTER CHALLENGE (Higher-Order Synthesis)</option>
                   </select>
@@ -491,7 +493,18 @@
             </div>
             <div class="field">
               <label for="pyqSetInput">Paper Set / QP Code (optional)</label>
-              <input id="pyqSetInput" type="text" placeholder="e.g. 65/1/1 or Set A" />
+              <input id="pyqSetInput" type="text" placeholder="e.g. 55/1/1 or 65/1/1" />
+            </div>
+            <div class="field">
+              <label for="pyqCategorySelect">Paper Classification (Main Board Only Filter)</label>
+              <select id="pyqCategorySelect" aria-label="Paper Classification">
+                <option value="">Auto-detect (Exclude Sample/Compartment)</option>
+                <option value="main_board">Main Board Exam Paper (Count in PYQs)</option>
+                <option value="sample_paper">Sample Paper / SQP (Exclude from PYQ Freq)</option>
+                <option value="compartment">Compartment Paper (Exclude from PYQ Freq)</option>
+                <option value="supplementary">Supplementary Paper (Exclude from PYQ Freq)</option>
+                <option value="unofficial_coaching">Coaching / Model Paper (Exclude from PYQ Freq)</option>
+              </select>
             </div>
             <div class="field">
               <label for="pyqPagesInput">Test Pages (for representative preview)</label>
@@ -753,9 +766,9 @@
   </div>
 
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
-  <script src="./demo_data.js?v=20261216v13"></script>
-  <script src="./gemini_client.js?v=20261216v13"></script>
-  <script src="./app.js?v=20261216v13"></script>
+  <script src="./demo_data.js?v=20261217v14"></script>
+  <script src="./gemini_client.js?v=20261217v14"></script>
+  <script src="./app.js?v=20261217v14"></script>
 </body>
 
 </html>

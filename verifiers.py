@@ -219,6 +219,38 @@ def verify_math_question_independently(q: dict[str, Any]) -> dict[str, Any]:
                 elif eq_ok is True:
                     verified_indep = True
 
+    # 1b. Indefinite Integral verification: ∫ f(x) dx = G(x) (+ C) => diff(G, x) == f(x)
+    if _SYMPY_AVAILABLE:
+        for m_int in re.finditer(r"∫\s*([^d\n=]+?)\s*dx\s*=\s*([^\n;]+)", q_text + "\n" + sol, re.IGNORECASE):
+            integrand = try_parse_sympy(m_int.group(1))
+            rhs_clean = re.sub(r"\+\s*C\b", "", m_int.group(2), flags=re.IGNORECASE).strip()
+            antideriv = try_parse_sympy(rhs_clean)
+            if integrand is not None and antideriv is not None and not isinstance(antideriv, (list, tuple)):
+                x = sp.Symbol("x", real=True)
+                diff_back = sp.diff(antideriv, x)
+                eq_ok = expressions_equivalent(str(diff_back), str(integrand), tol=1e-3)
+                checks_run.append("SymPy Integral Antiderivative Check")
+                if eq_ok is False:
+                    errors.append(f"Integral check failed: d/dx({rhs_clean}) evaluates to {diff_back}, which does not match integrand {integrand}.")
+                elif eq_ok is True:
+                    verified_indep = True
+
+    # 1c. Matrix determinant check: det([[a, b], [c, d]]) = val or 2x2 determinant
+    if _SYMPY_AVAILABLE:
+        for m_det in re.finditer(r"det\s*\(\s*(\[\s*\[[^\]]+\](?:\s*,\s*\[[^\]]+\])+\s*\])\s*\)\s*=\s*([^\n,;]+)", q_text + "\n" + sol, re.IGNORECASE):
+            try:
+                mat_rows = ast.literal_eval(m_det.group(1))
+                mat_det = sp.Matrix(mat_rows).det()
+                claimed = try_parse_sympy(m_det.group(2))
+                if claimed is not None:
+                    checks_run.append("SymPy Matrix Determinant Check")
+                    if expressions_equivalent(str(mat_det), str(claimed)) is False:
+                        errors.append(f"Determinant check failed: det({mat_rows}) = {mat_det}, not {m_det.group(2)}.")
+                    else:
+                        verified_indep = True
+            except Exception:
+                pass
+
     # 2. Vector scalar projection: if question specifies i, j, k vectors, verify scalar projection independently
     vec_matches = re.findall(r"(-?\d*)\s*i\^?\s*([+-]\s*\d*)\s*j\^?\s*([+-]\s*\d*)\s*k\^?", q_text.replace("î", "i").replace("ĵ", "j").replace("k̂", "k"))
     if "projection" in q_text.lower() and len(vec_matches) >= 2:
@@ -407,6 +439,20 @@ def verify_physics_question_independently(q: dict[str, Any]) -> dict[str, Any]:
                         errors.append(f"Physics calculation discrepancy: '{segs[0]}' ({v1:.4g}) != '{segs[1]}' ({v2:.4g}).")
                     else:
                         verified_indep = True
+
+    # 4b. Transformer ratio & LCR impedance & Capacitor sanity checks when parameterized
+    m_tr = re.search(r"N[ₚp]\s*=\s*(\d+(?:\.\d+)?).*?N[ₛs]\s*=\s*(\d+(?:\.\d+)?).*?V[ₚp]\s*=\s*(\d+(?:\.\d+)?)\s*V", q_text, re.IGNORECASE)
+    if m_tr:
+        np_val, ns_val, vp_val = float(m_tr.group(1)), float(m_tr.group(2)), float(m_tr.group(3))
+        if np_val > 0:
+            vs_expected = vp_val * (ns_val / np_val)
+            m_vs = re.search(r"(\d+(?:\.\d+)?)\s*V", ans)
+            if m_vs:
+                checks_run.append("Physics Transformer Ratio Check")
+                if abs(float(m_vs.group(1)) - vs_expected) > max(1.0, 0.03 * vs_expected):
+                    errors.append(f"Transformer voltage Vs = Vp*(Ns/Np) evaluates to {vs_expected:.4g} V, not {m_vs.group(1)} V.")
+                else:
+                    verified_indep = True
 
     # 5. MCQ check
     if opts:
@@ -743,3 +789,40 @@ def audit_and_score_paper_quality(
         "redundancies": redundancies,
         "patternStats": pattern_res["stats"],
     }
+
+
+def recompute_question_answer(q: dict[str, Any], subject: str = "") -> dict[str, Any]:
+    """Deterministically attempt SymPy recomputation for edited Math/Physics questions before falling back to LLM."""
+    q_text = str(q.get("questionText") or "")
+    out = {"recomputedAnswer": None, "method": "", "verified": False}
+    if not _SYMPY_AVAILABLE:
+        return out
+
+    # Case 1: d/dx(...)
+    m_d = re.search(r"d\s*/\s*dx\s*\((.+)\)\s*(?:\bat\s*x\s*=\s*(-?\d+(?:\.\d+)?))?", q_text, re.IGNORECASE)
+    if m_d:
+        expr_s = m_d.group(1)
+        # Strip trailing words if greedy captured too far
+        expr_s = expr_s.split(";")[0].split(",")[0].strip()
+        fn = try_parse_sympy(expr_s)
+        if fn is not None:
+            x = sp.Symbol("x", real=True)
+            deriv = sp.simplify(sp.diff(fn, x))
+            if m_d.group(2):
+                val = deriv.subs(x, float(m_d.group(2)))
+                out = {"recomputedAnswer": str(sp.nsimplify(val)), "method": f"SymPy d/dx({expr_s}) at x={m_d.group(2)}", "verified": True}
+            else:
+                out = {"recomputedAnswer": str(deriv), "method": f"SymPy d/dx({expr_s})", "verified": True}
+            return out
+
+    # Case 2: Determinant det([[...]])
+    m_det = re.search(r"det\s*\(\s*(\[\s*\[[^\]]+\](?:\s*,\s*\[[^\]]+\])+\s*\])\s*\)", q_text, re.IGNORECASE)
+    if m_det:
+        try:
+            mat_rows = ast.literal_eval(m_det.group(1))
+            val = sp.Matrix(mat_rows).det()
+            return {"recomputedAnswer": str(val), "method": "SymPy Matrix Determinant", "verified": True}
+        except Exception:
+            pass
+
+    return out

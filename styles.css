@@ -2384,4 +2384,50 @@ code {
   .print-paper-bundle-item + .print-paper-bundle-item {
     page-break-before: always;
   }
+  /* Separate Professional Report Print Layouts */
+  body.printing-analysis #tab-paper,
+  body.printing-analysis #tab-pyqbank {
+    display: none !important;
+  }
+  body.printing-analysis #tab-analysis {
+    display: block !important;
+  }
+  body.printing-analysis .card,
+  body.printing-analysis .kpi-card,
+  body.printing-analysis .insight-banner,
+  body.printing-pyq .card {
+    background: #ffffff !important;
+    color: #000000 !important;
+    border-color: #94a3b8 !important;
+    box-shadow: none !important;
+    break-inside: avoid;
+  }
+  body.printing-analysis .kpi-value {
+    color: #000000 !important;
+    -webkit-text-fill-color: #000000 !important;
+  }
+  body.printing-pyq #tab-paper,
+  body.printing-pyq #tab-analysis {
+    display: none !important;
+  }
+  body.printing-pyq #tab-pyqbank {
+    display: block !important;
+  }
+  body.print-questions-only .print-only-marking {
+    display: none !important;
+  }
+  body.print-key-only .section-block,
+  body.print-key-only .instructions-box,
+  body.print-solutions-only .section-block,
+  body.print-solutions-only .instructions-box {
+    display: none !important;
+  }
+  body.print-key-only .print-only-marking,
+  body.print-solutions-only .print-only-marking {
+    display: block !important;
+    page-break-before: auto !important;
+  }
+  body.print-key-only .print-only-marking .small {
+    display: none !important;
+  }
 }

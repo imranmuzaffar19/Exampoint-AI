@@ -568,6 +568,46 @@ class ExampointRegressionSuite(unittest.TestCase):
         self.assertIn("SUGGESTED ANSWER KEY &amp; DETAILED SOLUTIONS", xml)
         self.assertNotIn("OFFICIAL MARKING SCHEME", xml)
 
+    def test_08_sympy_integrals_matrices_physics_transformer_and_recompute(self) -> None:
+        bad_int = {
+            "number": 27,
+            "chapter": "Integrals",
+            "questionText": "Evaluate ∫ 3*x**2 dx",
+            "options": [],
+            "correctAnswer": "x**2 + C",
+            "stepByStepSolution": "∫ 3*x**2 dx = x**2 + C",
+        }
+        self.assertEqual(verifiers.verify_math_question_independently(bad_int)["status"], "failed")
+
+        bad_det = {
+            "number": 4,
+            "chapter": "Determinants",
+            "questionText": "Evaluate det([[2, 3], [1, 4]])",
+            "options": [],
+            "correctAnswer": "11",
+            "stepByStepSolution": "det([[2, 3], [1, 4]]) = 11",
+        }
+        self.assertEqual(verifiers.verify_math_question_independently(bad_det)["status"], "failed")
+
+        recalc = verifiers.recompute_question_answer({"questionText": "Find d/dx(x**4 + 2*x) at x = 2"}, "Mathematics")
+        self.assertTrue(recalc["verified"])
+        self.assertEqual(recalc["recomputedAnswer"], "34")
+
+        bad_tr = {
+            "number": 18,
+            "chapter": "Alternating Current",
+            "questionText": "An ideal step-up transformer has primary turns Np = 100, secondary turns Ns = 500 and primary voltage Vp = 220 V. Find secondary voltage.",
+            "options": [],
+            "correctAnswer": "44 V",
+            "stepByStepSolution": "Vs = Vp * Ns / Np\nVs = 44 V",
+        }
+        self.assertEqual(verifiers.verify_physics_question_independently(bad_tr)["status"], "failed")
+
+    def test_09_separate_report_print_layouts_in_css(self) -> None:
+        css = (ROOT_DIR / "styles.css").read_text(encoding="utf-8")
+        for cls in ("body.printing-analysis", "body.printing-pyq", "body.print-questions-only", "body.print-key-only", "body.print-solutions-only"):
+            self.assertIn(cls, css)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

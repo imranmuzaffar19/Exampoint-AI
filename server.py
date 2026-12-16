@@ -947,8 +947,8 @@ Return ONLY a single valid JSON object with this exact schema:
           "chapter": "Prescribed Chapter Name",
           "unit": "Official Unit Name (from CBSE marks weightage table)",
           "difficulty": "Easy | Medium | Hard",
-          "probabilityTag": "e.g. 93% High-Yield Match",
-          "pyqReference": "e.g. Pattern seen in 2019, 2022, 2024",
+          "probabilityTag": "{'Verified PYQ Match' if verified_pyq_candidates else 'AI Practice (No Local PYQ Archive)'}",
+          "pyqReference": "{'Matched Year & Set from Archive' if verified_pyq_candidates else 'Synthesized from Official Blueprint'}",
           "questionText": "Full self-contained question text with ALL numerical values, physical constants (e.g. g = 9.8 m/s², π = 22/7), and complete geometric/circuit descriptions (for Assertion-Reason, include both Assertion (A) and Reason (R); for Case Study, include the brief passage and sub-parts (i), (ii), (iii)). NEVER refer to missing/undrawn figures.",
           "stepByStepSolution": "Work out EVERY arithmetic step explicitly from given numbers to final result BEFORE filling options/answer, with mark split e.g. Formula [1/2] -> Substitution -> Final Value [1/2].",
           "correctAnswer": "Exact final value or verbatim matching MCQ option text",
@@ -1378,6 +1378,14 @@ def audit_and_repair_paper(api_key: str, model: str, paper: dict, appearing_year
     # Targeted final repair loop (up to 2 rounds) combining deterministic integrity + QA blockers (A-R slots, OR deficits, redundancies)
     def _collect_repair_targets(p_obj: dict, qa_obj: dict) -> list[dict]:
         err_map: dict[int, list[str]] = {}
+        q_lookup: dict[int, dict] = {}
+        for sec in p_obj.get("sections") or []:
+            for q in sec.get("questions") or []:
+                try:
+                    q_lookup[int(q.get("number"))] = q
+                except (TypeError, ValueError):
+                    pass
+
         for r in find_integrity_issues(p_obj):
             err_map.setdefault(int(r["number"]), []).extend(r["reasons"])
         for cerr in qa_obj.get("criticalErrors") or []:
@@ -1397,11 +1405,15 @@ def audit_and_repair_paper(api_key: str, model: str, paper: dict, appearing_year
                             if not exam_configs._question_has_or_choice(q):
                                 err_map.setdefault(int(q["number"]), []).append(f"Add mandatory equivalent internal OR choice (`fixedOrQuestion`) in {sec_name}")
                                 need -= 1
-        for r_info in qa_obj.get("redundancies") or []:
+        missing_chs = (qa_obj.get("patternStats") or {}).get("missingChapters") or []
+        for idx_r, r_info in enumerate(qa_obj.get("redundancies") or []):
+            q1_num = r_info.get("q1")
             q2_num = r_info.get("q2")
             if q2_num:
+                q1_txt = str((q_lookup.get(int(q1_num)) or {}).get("questionText") or "")[:95]
+                alt_ch = missing_chs[idx_r % len(missing_chs)] if missing_chs else "a completely distinct subtopic/theorem inside the same unit"
                 err_map.setdefault(int(q2_num), []).append(
-                    f"Redundant with Q{r_info.get('q1')}: rewrite completely using a different theorem/archetype in the same chapter"
+                    f"CRITICAL REDUNDANCY WITH Q{q1_num} ('{q1_txt}'): Rewrite Q{q2_num} FROM SCRATCH using {alt_ch} so it has ZERO overlap with Q{q1_num}."
                 )
         return [{"number": k, "reasons": list(dict.fromkeys(v))} for k, v in err_map.items()]
 
@@ -1938,6 +1950,8 @@ class ExampointHandler(BaseHTTPRequestHandler):
             "/api/pyq/ingest",
             "/api/paper/validate",
             "/api/paper/regenerate-question",
+            "/api/paper/regenerate-section",
+            "/api/paper/verify-question",
         )
         if path not in allowed_posts:
             self._send_json(404, {"error": f"Unknown API route: {path}"})
@@ -2208,6 +2222,92 @@ Return ONLY valid JSON:
                             sec["questions"][idx_q] = new_q
                 if audited_items:
                     _apply_audit_items(paper, {q_num: audited_items[0]})
+                paper = enforce_mcq_consistency(paper)
+                qa = verifiers.audit_and_score_paper_quality(paper, pyq_bank=PYQ_BANK)
+                paper["qualityReport"] = qa
+                paper["auditMeta"] = {**(paper.get("auditMeta") or {}), "verified": qa["ready"], "qualityScore": qa["score"]}
+                self._send_json(200, {"paper": paper, "qualityReport": qa})
+            elif path == "/api/paper/verify-question":
+                paper = payload.get("paper")
+                q_num = int(payload.get("questionNumber") or 0)
+                if not isinstance(paper, dict) or q_num <= 0:
+                    raise ValueError("Valid paper object and questionNumber required.")
+                target_q = None
+                for sec in paper.get("sections") or []:
+                    for q in sec.get("questions") or []:
+                        if int(q.get("number") or 0) == q_num:
+                            target_q = q
+                            break
+                if target_q is None:
+                    raise ValueError(f"Question Q{q_num} not found.")
+                subject = str(paper.get("subject") or "")
+                exam = str(paper.get("exam") or "")
+                appearing_year = str(paper.get("appearingYear") or "2026-27 (Appearing 2027)")
+                sympy_recalc = verifiers.recompute_question_answer(target_q, subject)
+                if sympy_recalc.get("verified") and sympy_recalc.get("recomputedAnswer"):
+                    target_q["correctAnswer"] = sympy_recalc["recomputedAnswer"]
+                    target_q["stepByStepSolution"] = (
+                        f"Deterministic Verification ({sympy_recalc['method']}):\nResult = {sympy_recalc['recomputedAnswer']}"
+                    )
+                else:
+                    audited_items = _audit_question_batch(api_key, DEFAULT_MODEL if "lite" in model.lower() else model, exam, subject, appearing_year, [target_q])
+                    if audited_items:
+                        _apply_audit_items(paper, {q_num: audited_items[0]})
+                paper = enforce_mcq_consistency(paper)
+                qa = verifiers.audit_and_score_paper_quality(paper, pyq_bank=PYQ_BANK)
+                paper["qualityReport"] = qa
+                paper["auditMeta"] = {**(paper.get("auditMeta") or {}), "verified": qa["ready"], "qualityScore": qa["score"]}
+                self._send_json(200, {"paper": paper, "qualityReport": qa, "recomputeInfo": sympy_recalc})
+            elif path == "/api/paper/regenerate-section":
+                paper = payload.get("paper")
+                sec_idx = int(payload.get("sectionIndex") or 0)
+                sections = paper.get("sections") or [] if isinstance(paper, dict) else []
+                if not isinstance(paper, dict) or sec_idx < 0 or sec_idx >= len(sections):
+                    raise ValueError("Valid paper and sectionIndex required.")
+                target_sec = sections[sec_idx]
+                exam = str(paper.get("exam") or "12th CBSE")
+                subject = str(paper.get("subject") or "Mathematics")
+                appearing_year = str(paper.get("appearingYear") or "2026-27 (Appearing 2027)")
+                instruction = str(payload.get("instruction") or "Regenerate this section with completely fresh, distinct, high-yield board problems.").strip()
+                deleted_block = format_deleted_topics_constraint(exam, subject, appearing_year)
+                other_qs = [
+                    f"Q{q.get('number')}: {str(q.get('questionText') or '')[:80]}"
+                    for s_i, sec in enumerate(sections)
+                    if s_i != sec_idx
+                    for q in (sec.get("questions") or [])
+                ]
+                slot_specs = [
+                    {
+                        "number": q.get("number"),
+                        "type": q.get("type"),
+                        "marks": q.get("marks"),
+                        "unit": q.get("unit"),
+                        "chapter": q.get("chapter"),
+                        "hasOrChoice": exam_configs._question_has_or_choice(q),
+                    }
+                    for q in (target_sec.get("questions") or [])
+                ]
+                sys_i = "You are Exampoint AI. Regenerate all questions in this single section keeping exact question numbers, marks, units, Assertion-Reason structure, and internal OR slots. Respond ONLY with JSON."
+                pr = f"""Regenerate ONLY {target_sec.get('sectionName')} for {exam} {subject} ({appearing_year}).
+{deleted_block}
+Guidance: {instruction}
+Required question slots (preserve exact `number`, `marks`, `unit`, `type`, and include complete `orQuestion` wherever `hasOrChoice` is true):
+{json.dumps(slot_specs, ensure_ascii=False)}
+Do NOT duplicate these questions from other sections:
+{chr(10).join(other_qs[:30])}
+Return ONLY valid JSON: {{"questions": [ {{ "number": ..., "type": "...", "marks": ..., "unit": "...", "chapter": "...", "difficulty": "...", "probabilityTag": "AI Regenerated", "pyqReference": "Regenerated Section", "questionText": "...", "options": [...], "stepByStepSolution": "...", "correctAnswer": "...", "orQuestion": null }} ]}}"""
+                sec_json, _ = call_gemini_with_search(api_key=api_key, model=model, prompt=pr, system_instruction=sys_i, temperature=0.28, timeout=120, use_search=False)
+                new_qs = [q for q in (sec_json.get("questions") or []) if isinstance(q, dict)]
+                if len(new_qs) != len(slot_specs):
+                    raise ValueError(f"Expected {len(slot_specs)} questions for section, got {len(new_qs)}.")
+                for spec, nq in zip(slot_specs, new_qs):
+                    nq["number"] = spec["number"]
+                    nq["marks"] = spec["marks"]
+                    nq["unit"] = nq.get("unit") or spec["unit"]
+                    nq["type"] = nq.get("type") or spec["type"]
+                audited_items = _audit_question_batch(api_key, DEFAULT_MODEL if "lite" in model.lower() else model, exam, subject, appearing_year, new_qs)
+                target_sec["questions"] = new_qs
+                _apply_audit_items(paper, {it["number"]: it for it in audited_items if isinstance(it, dict) and it.get("number") is not None})
                 paper = enforce_mcq_consistency(paper)
                 qa = verifiers.audit_and_score_paper_quality(paper, pyq_bank=PYQ_BANK)
                 paper["qualityReport"] = qa

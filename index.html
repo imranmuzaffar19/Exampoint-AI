@@ -10,7 +10,7 @@
   <link
     href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap"
     rel="stylesheet" />
-  <link rel="stylesheet" href="./styles.css?v=20261216v6" />
+  <link rel="stylesheet" href="./styles.css?v=20261216v7" />
 </head>
 
 <body>
@@ -210,6 +210,9 @@
         </div>
 
         <div id="analysisContent">
+          <div class="no-print" style="display:flex; justify-content:flex-end; margin-bottom:0.65rem;">
+            <button id="printAnalysisReportBtn" class="btn btn-secondary" type="button">Download Chapter Analysis Report (PDF)</button>
+          </div>
           <!-- KPI Row -->
           <div class="kpi-grid" id="kpiGrid"></div>
 
@@ -395,6 +398,12 @@
                 <option value="4">4 Sample Papers</option>
                 <option value="5">All 5 Sample Papers</option>
               </select>
+              <select id="pdfLayoutMode" class="compact-select" aria-label="PDF print layout" title="Choose full booklet, questions only, concise answer key, or detailed solutions">
+                <option value="full" selected>PDF: Full Booklet</option>
+                <option value="questions">PDF: Question Paper Only</option>
+                <option value="key">PDF: Answer Key Only</option>
+                <option value="solutions">PDF: Detailed Solutions</option>
+              </select>
               <button id="printAllBtn" class="btn btn-primary" type="button">Download Bundle (PDF)</button>
               <button id="printSingleBtn" class="btn btn-secondary" type="button">Download Active (PDF)</button>
               <button id="exportDocxBtn" class="btn btn-accent" type="button">Bundle (.DOCX)</button>
@@ -435,14 +444,17 @@
       </section>
 
       <!-- TAB 3: VERIFIED HISTORICAL PYQ QUESTION BANK -->
-      <section id="tab-pyqbank" class="tab-panel no-print">
-        <div class="card">
+      <section id="tab-pyqbank" class="tab-panel">
+        <div class="card no-print">
           <div class="card-head">
             <div>
               <h2>Verified Historical PYQ Bank &amp; OCR Ingestion</h2>
               <p class="muted">Upload past-paper PDFs, scanned PDFs, images, or paste raw text to store traceable verified questions &amp; real appearance counts</p>
             </div>
-            <button id="pyqRefreshBtn" class="btn btn-secondary" type="button">Refresh Bank</button>
+            <div style="display:flex; gap:0.5rem;">
+              <button id="printPyqReportBtn" class="btn btn-secondary" type="button">Print PYQ Report (PDF)</button>
+              <button id="pyqRefreshBtn" class="btn btn-secondary" type="button">Refresh Bank</button>
+            </div>
           </div>
 
           <div class="control-grid">
@@ -533,7 +545,10 @@
         </div>
       </div>
       <div class="modal-foot">
-        <button id="regenEditQBtn" class="btn btn-secondary" type="button">AI Regenerate Question</button>
+        <div style="display:flex; flex-wrap:wrap; gap:0.5rem;">
+          <button id="recalcEditQBtn" class="btn btn-accent" type="button">SymPy / AI Recalculate Key</button>
+          <button id="regenEditQBtn" class="btn btn-secondary" type="button">AI Regenerate Question</button>
+        </div>
         <div style="display:flex; gap:0.5rem;">
           <button id="cancelEditQBtn" class="btn btn-ghost" type="button">Cancel</button>
           <button id="saveEditQBtn" class="btn btn-primary" type="button">Save &amp; Re-Verify Answer Key</button>
@@ -649,9 +664,9 @@
     </div>
   </div>
 
-  <script src="./demo_data.js?v=20261216v6"></script>
-  <script src="./gemini_client.js?v=20261216v6"></script>
-  <script src="./app.js?v=20261216v6"></script>
+  <script src="./demo_data.js?v=20261216v7"></script>
+  <script src="./gemini_client.js?v=20261216v7"></script>
+  <script src="./app.js?v=20261216v7"></script>
 </body>
 
 </html>

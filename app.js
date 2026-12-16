@@ -96,10 +96,13 @@
     includeMarkingSchemeToggle: document.getElementById("includeMarkingSchemeToggle"),
     quizScorePill: document.getElementById("quizScorePill"),
     verifyAllBtn: document.getElementById("verifyAllBtn"),
+    pdfLayoutMode: document.getElementById("pdfLayoutMode"),
     downloadCountSelect: document.getElementById("downloadCountSelect"),
     downloadSetChecklist: document.getElementById("downloadSetChecklist"),
     printAllBtn: document.getElementById("printAllBtn"),
     printSingleBtn: document.getElementById("printSingleBtn"),
+    printAnalysisReportBtn: document.getElementById("printAnalysisReportBtn"),
+    printPyqReportBtn: document.getElementById("printPyqReportBtn"),
     exportDocxBtn: document.getElementById("exportDocxBtn"),
     exportSingleDocxBtn: document.getElementById("exportSingleDocxBtn"),
     exportMdBtn: document.getElementById("exportMdBtn"),
@@ -130,6 +133,7 @@
     closeEditQModalBtn: document.getElementById("closeEditQModalBtn"),
     cancelEditQBtn: document.getElementById("cancelEditQBtn"),
     saveEditQBtn: document.getElementById("saveEditQBtn"),
+    recalcEditQBtn: document.getElementById("recalcEditQBtn"),
     regenEditQBtn: document.getElementById("regenEditQBtn"),
     editQText: document.getElementById("editQText"),
     editQOptions: document.getElementById("editQOptions"),
@@ -778,7 +782,7 @@
       .join("");
 
     const sectionsHtml = (paper.sections || [])
-      .map((sec) => {
+      .map((sec, secIdx) => {
         const questionsHtml = (sec.questions || [])
           .map((q) => {
             const qKey = `q_${q.number}`;
@@ -877,9 +881,12 @@
 
         return `
           <div class="section-block">
-            <div class="section-banner">
-              <h3>${escapeHtml(sec.sectionName)}</h3>
-              ${sec.description ? `<p class="muted">${escapeHtml(sec.description)}</p>` : ""}
+            <div class="section-banner" style="display:flex; justify-content:space-between; align-items:center; gap:0.75rem;">
+              <div>
+                <h3>${escapeHtml(sec.sectionName)}</h3>
+                ${sec.description ? `<p class="muted">${escapeHtml(sec.description)}</p>` : ""}
+              </div>
+              ${interactive ? `<button type="button" class="btn btn-ghost regen-sec-btn no-print" data-secidx="${secIdx}" style="padding:0.32rem 0.7rem; font-size:0.78rem;">Regenerate Section</button>` : ""}
             </div>
             ${questionsHtml}
           </div>
@@ -1142,12 +1149,15 @@
       });
     });
 
-    // Wire inline question editing & single-question regeneration
+    // Wire inline question editing, section & single-question regeneration
     el.paperSheet.querySelectorAll(".edit-q-btn").forEach((btn) => {
       btn.addEventListener("click", () => openQuestionEditModal(Number(btn.dataset.qnum)));
     });
     el.paperSheet.querySelectorAll(".regen-q-btn").forEach((btn) => {
       btn.addEventListener("click", () => regenerateSingleQuestion(Number(btn.dataset.qnum)));
+    });
+    el.paperSheet.querySelectorAll(".regen-sec-btn").forEach((btn) => {
+      btn.addEventListener("click", () => regenerateSection(Number(btn.dataset.secidx)));
     });
   }
 
@@ -1382,6 +1392,88 @@
       showBanner(`PYQ ingestion failed: ${err.message}`, "error");
     } finally {
       el.pyqIngestBtn.disabled = false;
+    }
+  }
+
+  async function recalculateEditedQuestionKey() {
+    const paper = getActivePaper();
+    const q = findQuestionInPaper(paper, _editingQNum);
+    if (!paper || !q) return;
+    if (state.staticHostMode) {
+      showBanner("SymPy answer recalculation requires the local Python server.", "error");
+      return;
+    }
+    q.questionText = el.editQText.value.trim();
+    q.options = el.editQOptions.value.split("\n").map((s) => s.trim()).filter(Boolean);
+    q.correctAnswer = el.editQAnswer.value.trim();
+    q.stepByStepSolution = el.editQSolution.value.trim();
+    el.recalcEditQBtn.disabled = true;
+    try {
+      const resp = await fetch("./api/paper/verify-question", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          paper,
+          questionNumber: _editingQNum,
+          model: el.modelSelect.value,
+          apiKey: getSavedApiKey(),
+        }),
+      });
+      const data = await resp.json();
+      if (!resp.ok) throw new Error(data.error || `HTTP ${resp.status}`);
+      state.papers[state.activePaperIndex] = data.paper;
+      const updatedQ = findQuestionInPaper(data.paper, _editingQNum);
+      if (updatedQ) {
+        el.editQAnswer.value = updatedQ.correctAnswer || "";
+        el.editQSolution.value = updatedQ.stepByStepSolution || "";
+      }
+      renderPaper();
+      const method = data.recomputeInfo?.verified ? data.recomputeInfo.method : "T=0 Audit";
+      showBanner(`Q${_editingQNum} answer key recalculated & verified (${method}; score ${data.qualityReport?.score ?? "?"}/100).`, "success");
+    } catch (err) {
+      showBanner(`Answer recalculation failed: ${err.message}`, "error");
+    } finally {
+      el.recalcEditQBtn.disabled = false;
+    }
+  }
+
+  async function regenerateSection(secIdx) {
+    const paper = getActivePaper();
+    const sec = (paper?.sections || [])[secIdx];
+    if (!paper || !sec) return;
+    if (state.staticHostMode) {
+      showBanner("Section regeneration requires the local Python server.", "info");
+      return;
+    }
+    if (!hasLiveKey()) {
+      openApiModal();
+      return;
+    }
+    const instruction = window.prompt(
+      `Regenerate ${sec.sectionName}: enter optional focus (e.g. 'more application numericals') or keep default:`,
+      "Regenerate this section with fresh, distinct, high-yield board-standard questions."
+    );
+    if (instruction === null) return;
+    showBanner(`Regenerating ${sec.sectionName} (${(sec.questions || []).length} questions) + QA audit...`, "info");
+    try {
+      const resp = await fetch("./api/paper/regenerate-section", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          paper,
+          sectionIndex: secIdx,
+          instruction,
+          model: el.modelSelect.value,
+          apiKey: getSavedApiKey(),
+        }),
+      });
+      const data = await resp.json();
+      if (!resp.ok) throw new Error(data.error || `HTTP ${resp.status}`);
+      state.papers[state.activePaperIndex] = data.paper;
+      renderPaper();
+      showBanner(`${sec.sectionName} regenerated & QA updated (${data.qualityReport?.score ?? "?"}/100).`, "success");
+    } catch (err) {
+      showBanner(`Failed to regenerate section: ${err.message}`, "error");
     }
   }
 
@@ -2101,10 +2193,21 @@
     }
 
     const first = targetPapers[0];
+    const layoutMode = el.pdfLayoutMode?.value || "full";
+    const layoutCls =
+      layoutMode === "questions" ? "print-questions-only" :
+      layoutMode === "key" ? "print-key-only" :
+      layoutMode === "solutions" ? "print-solutions-only" : "";
     const forgeTitle = printAll
       ? `Forging ${targetPapers.length}-Set ${first?.exam || "Board"} PDF Bundle...`
       : `Forging ${first?.setLabel || "Active"} ${first?.subject || "Sample Paper"} PDF...`;
-    const forgeSubtitle = `${first?.exam || ""} · ${first?.subject || ""} (${targetPapers.length} verified paper${targetPapers.length > 1 ? "s" : ""} + clean A4 formatting)`;
+    const forgeSubtitle = `${first?.exam || ""} · ${first?.subject || ""} (${targetPapers.length} verified paper${targetPapers.length > 1 ? "s" : ""} · ${layoutMode} layout)`;
+
+    const clearLayoutCls = () => {
+      document.body.classList.remove("print-questions-only", "print-key-only", "print-solutions-only");
+    };
+    clearLayoutCls();
+    if (layoutCls) document.body.classList.add(layoutCls);
 
     if (printAll) {
       if (window._printCleanupTimer) clearTimeout(window._printCleanupTimer);
@@ -2124,6 +2227,7 @@
           window._printCleanupTimer = null;
         }
         document.body.classList.remove("printing-all");
+        clearLayoutCls();
         el.allPapersPrintSheet.innerHTML = "";
         window.removeEventListener("afterprint", cleanup);
       };
@@ -2134,9 +2238,26 @@
     } else {
       document.body.classList.remove("printing-all");
       el.allPapersPrintSheet.innerHTML = "";
+      const cleanupSingle = () => {
+        clearLayoutCls();
+        window.removeEventListener("afterprint", cleanupSingle);
+      };
+      window.addEventListener("afterprint", cleanupSingle);
       await runPdfForgeAnimation({ title: forgeTitle, subtitle: forgeSubtitle });
       window.print();
     }
+  }
+
+  async function printSpecialReport(clsName, title, subtitle) {
+    document.body.classList.remove("printing-analysis", "printing-pyq", "printing-all");
+    document.body.classList.add(clsName);
+    const cleanup = () => {
+      document.body.classList.remove("printing-analysis", "printing-pyq");
+      window.removeEventListener("afterprint", cleanup);
+    };
+    window.addEventListener("afterprint", cleanup);
+    await runPdfForgeAnimation({ title, subtitle });
+    window.print();
   }
 
   async function exportPaperMarkdown() {
@@ -2358,11 +2479,18 @@
     el.exportSingleDocxBtn.addEventListener("click", () => exportPaperDocx(true));
     el.exportMdBtn.addEventListener("click", exportPaperMarkdown);
     el.exportJsonBtn.addEventListener("click", exportPaperJson);
+    el.printAnalysisReportBtn?.addEventListener("click", () =>
+      printSpecialReport("printing-analysis", "Forging Chapter-Wise PYQ Analysis Report (PDF)...", `${getEffectiveExamName()} · ${getEffectiveSubjectName()}`)
+    );
+    el.printPyqReportBtn?.addEventListener("click", () =>
+      printSpecialReport("printing-pyq", "Forging Verified PYQ Frequency Report (PDF)...", `${getEffectiveExamName()} · ${getEffectiveSubjectName()}`)
+    );
     el.pyqIngestBtn?.addEventListener("click", handlePyqIngest);
     el.pyqRefreshBtn?.addEventListener("click", loadPyqBank);
     el.closeEditQModalBtn?.addEventListener("click", closeQuestionEditModal);
     el.cancelEditQBtn?.addEventListener("click", closeQuestionEditModal);
     el.saveEditQBtn?.addEventListener("click", saveEditedQuestion);
+    el.recalcEditQBtn?.addEventListener("click", recalculateEditedQuestionKey);
     el.regenEditQBtn?.addEventListener("click", () => {
       if (_editingQNum) regenerateSingleQuestion(_editingQNum);
     });

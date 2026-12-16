@@ -130,6 +130,9 @@
     pyqRefreshBtn: document.getElementById("pyqRefreshBtn"),
     pyqExportBtn: document.getElementById("pyqExportBtn"),
     pyqStatusFilter: document.getElementById("pyqStatusFilter"),
+    pyqSourceFilter: document.getElementById("pyqSourceFilter"),
+    pyqDeleteFilteredBtn: document.getElementById("pyqDeleteFilteredBtn"),
+    pyqClearSubjectBtn: document.getElementById("pyqClearSubjectBtn"),
     pyqStagingCard: document.getElementById("pyqStagingCard"),
     pyqStagingStats: document.getElementById("pyqStagingStats"),
     pyqStagingBody: document.getElementById("pyqStagingBody"),
@@ -1389,8 +1392,26 @@
         data = await resp.json();
       }
       const ev = data.evidence || {};
-      const qs = data.questions || [];
-      if (el.pyqBankBadge) el.pyqBankBadge.textContent = String(ev.verifiedQuestionCount ?? qs.length);
+      const allQs = data.questions || [];
+      const sourceDocs = [...new Set([...(ev.sourceDocuments || []), ...allQs.map((q) => q.sourcePdf).filter(Boolean)])];
+      const prevSourceFilter = el.pyqSourceFilter?.value || "";
+      if (el.pyqSourceFilter) {
+        el.pyqSourceFilter.innerHTML = `<option value="">All Source Documents (${sourceDocs.length})</option>` + sourceDocs
+          .map((docName) => `<option value="${escapeHtml(docName)}">${escapeHtml(docName)}</option>`)
+          .join("");
+        el.pyqSourceFilter.value = sourceDocs.includes(prevSourceFilter) ? prevSourceFilter : "";
+      }
+      const selectedSource = el.pyqSourceFilter?.value || "";
+      const qs = selectedSource ? allQs.filter((q) => String(q.sourcePdf || "") === selectedSource) : allQs;
+      if (el.pyqBankBadge) el.pyqBankBadge.textContent = String(ev.verifiedQuestionCount ?? allQs.length);
+
+      const docsHtml = sourceDocs.length
+        ? `<div style="margin-top:0.75rem;"><strong>Traceable Source Documents (${sourceDocs.length}):</strong><div style="display:flex; flex-wrap:wrap; gap:0.45rem; margin-top:0.4rem;">${sourceDocs
+            .map(
+              (docName) => `<span class="pill" style="display:inline-flex; align-items:center; gap:0.4rem;">${escapeHtml(docName)} <button type="button" class="btn btn-danger-ghost pyq-del-source-btn" data-src="${escapeHtml(docName)}" style="padding:0.12rem 0.42rem; font-size:0.72rem;" title="Delete all stored questions and traceability for ${escapeHtml(docName)}">✕ Delete</button></span>`
+            )
+            .join("")}</div></div>`
+        : "";
 
       const freqsHtml = (ev.conceptFrequencies || []).length
         ? `<div style="margin-top:0.75rem;"><strong>Verified Concept Frequencies:</strong><div class="concept-list" style="margin-top:0.45rem;">${ev.conceptFrequencies
@@ -1410,8 +1431,13 @@
           <span class="pill">${ev.sufficientData ? "Evidence Ready" : "Insufficient Data"}</span>
         </div>
         <div class="info-box small"><strong>Calculation Method:</strong> ${escapeHtml(ev.calculationMethod || "Only verified appearances in uploaded historical papers are counted.")}</div>
+        ${docsHtml}
         ${freqsHtml}
       `;
+
+      el.pyqEvidenceSummary.querySelectorAll(".pyq-del-source-btn").forEach((btn) => {
+        btn.addEventListener("click", () => deletePyqByScope({ sourcePdf: btn.dataset.src || "" }));
+      });
 
       el.pyqQuestionList.innerHTML = qs.length
         ? qs
@@ -1432,10 +1458,11 @@
                 ${renderQuestionDiagramSvg(q)}
                 <div class="small muted">Source: ${escapeHtml(q.sourcePdf || "Upload")} (${escapeHtml(q.pageRef || "Ref N/A")}) · Kind: ${escapeHtml(q.repetitionKind || "Exact historical PYQ")} · Conf: ${escapeHtml(q.extractionConfidence ?? 1.0)} · Lang: ${escapeHtml(q.languageAudit || "english_only")} ${q.verifiedAnswer ? `· Ans: ${escapeHtml(q.verifiedAnswer)}` : ""}</div>
                 ${q.reviewReason ? `<div class="small" style="color:#f59e0b; margin-top:0.25rem;">Flag Reason: ${escapeHtml(q.reviewReason)}</div>` : ""}
-                <div class="no-print" style="display:flex; gap:0.4rem; margin-top:0.45rem;">
+                <div class="no-print" style="display:flex; flex-wrap:wrap; gap:0.4rem; margin-top:0.45rem;">
                   <button type="button" class="btn btn-secondary pyq-action-btn" data-qid="${escapeHtml(q.id)}" data-status="verified" style="padding:0.28rem 0.6rem; font-size:0.78rem;">Approve Verified</button>
                   <button type="button" class="btn btn-ghost pyq-action-btn" data-qid="${escapeHtml(q.id)}" data-status="flagged_uncertain" style="padding:0.28rem 0.6rem; font-size:0.78rem;">Flag Review</button>
                   <button type="button" class="btn btn-ghost pyq-action-btn" data-qid="${escapeHtml(q.id)}" data-status="rejected" style="padding:0.28rem 0.6rem; font-size:0.78rem;">Reject</button>
+                  <button type="button" class="btn btn-danger-ghost pyq-delete-btn" data-qid="${escapeHtml(q.id)}" style="padding:0.28rem 0.6rem; font-size:0.78rem; margin-left:auto;">Delete Q &amp; Traceability</button>
                 </div>
               </div>`;
             })
@@ -1445,8 +1472,82 @@
       el.pyqQuestionList.querySelectorAll(".pyq-action-btn").forEach((btn) => {
         btn.addEventListener("click", () => verifyPyqRecord(Number(btn.dataset.qid), btn.dataset.status));
       });
+      el.pyqQuestionList.querySelectorAll(".pyq-delete-btn").forEach((btn) => {
+        btn.addEventListener("click", () => deletePyqRecord(Number(btn.dataset.qid)));
+      });
     } catch (err) {
       el.pyqEvidenceSummary.innerHTML = `<p class="muted">Could not load PYQ bank: ${escapeHtml(err.message)}</p>`;
+    }
+  }
+
+  async function deletePyqRecord(qid) {
+    if (!qid) return;
+    try {
+      let data;
+      if (state.staticHostMode) {
+        data = window.EXAMPOINT_BROWSER_CLIENT.deletePyqRecordBrowser(qid);
+        if (!data) throw new Error(`PYQ Record #${qid} not found.`);
+      } else {
+        const resp = await fetch("./api/pyq/delete", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ questionId: qid, examName: getEffectiveExamName(), subject: getEffectiveSubjectName() }),
+        });
+        data = await resp.json();
+        if (!resp.ok) throw new Error(data.error || `HTTP ${resp.status}`);
+      }
+      await loadPyqBank();
+      showBanner(`Deleted PYQ Record #${qid}${data.deleted?.deletedJobs ? " and cleared its empty source document traceability" : ""}.`, "success");
+    } catch (err) {
+      showBanner(`Delete failed: ${err.message}`, "error");
+    }
+  }
+
+  async function deletePyqByScope({ sourcePdf = "", statusFilter = "", clearAllSubject = false } = {}) {
+    const examName = getEffectiveExamName();
+    const subject = getEffectiveSubjectName();
+    const effSource = clearAllSubject ? "" : (sourcePdf || el.pyqSourceFilter?.value || "");
+    const effStatus = clearAllSubject ? "" : (statusFilter || el.pyqStatusFilter?.value || "");
+    const scopeLabel = clearAllSubject
+      ? `ALL stored historical questions and source traceability for ${examName} (${subject})`
+      : effSource
+        ? `ALL stored questions and traceability from "${effSource}"${effStatus ? ` with status "${effStatus}"` : ""}`
+        : effStatus
+          ? `ALL "${effStatus}" questions (and empty traceability) in ${examName} (${subject})`
+          : `ALL stored historical questions and traceability for ${examName} (${subject})`;
+    if (typeof window.confirm === "function" && !window.confirm(`Delete ${scopeLabel}? This cannot be undone.`)) {
+      return;
+    }
+    try {
+      let data;
+      if (state.staticHostMode) {
+        data = window.EXAMPOINT_BROWSER_CLIENT.deletePyqBulkBrowser({
+          examName,
+          subject,
+          sourcePdf: effSource,
+          statusFilter: effStatus,
+          deleteAll: false,
+        });
+      } else {
+        const resp = await fetch("./api/pyq/delete", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            examName,
+            subject,
+            sourcePdf: effSource,
+            verificationStatus: effStatus,
+          }),
+        });
+        data = await resp.json();
+        if (!resp.ok) throw new Error(data.error || `HTTP ${resp.status}`);
+      }
+      if (el.pyqSourceFilter && (clearAllSubject || effSource)) el.pyqSourceFilter.value = "";
+      await loadPyqBank();
+      const d = data.deleted || {};
+      showBanner(`Deleted ${d.deletedQuestions || 0} stored PYQ(s) and ${d.deletedJobs || 0} source traceability record(s).`, "success");
+    } catch (err) {
+      showBanner(`Delete failed: ${err.message}`, "error");
     }
   }
 
@@ -2996,6 +3097,9 @@
     el.pyqCommitBtn?.addEventListener("click", commitStagedPyqs);
     el.pyqDiscardStagingBtn?.addEventListener("click", () => renderPyqStagingPreview(null));
     el.pyqStatusFilter?.addEventListener("change", loadPyqBank);
+    el.pyqSourceFilter?.addEventListener("change", loadPyqBank);
+    el.pyqDeleteFilteredBtn?.addEventListener("click", () => deletePyqByScope({}));
+    el.pyqClearSubjectBtn?.addEventListener("click", () => deletePyqByScope({ clearAllSubject: true }));
     el.pyqExportBtn?.addEventListener("click", () => {
       const ex = getEffectiveExamName();
       const sb = getEffectiveSubjectName();

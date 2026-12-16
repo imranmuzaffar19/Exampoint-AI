@@ -934,6 +934,60 @@ class ExampointRegressionSuite(unittest.TestCase):
             self.assertIn("rIdImg1", zf.read("word/_rels/document.xml.rels").decode("utf-8"))
             self.assertIn("rIdImg1", zf.read("word/document.xml").decode("utf-8"))
 
+    def test_15_pyq_bank_delete_questions_and_traceability(self) -> None:
+        import sqlite3
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmpd:
+            bank = pyq_engine.PyqBank(Path(tmpd) / "test_delete.db")
+            bank.commit_reviewed_questions(
+                questions=[
+                    {"originalQNo": "Q1", "questionText": "Evaluate determinant of [[2, 3], [1, 4]].", "chapter": "Determinants", "marks": 1, "examYear": 2024, "paperSetCode": "65/1/1"},
+                    {"originalQNo": "Q2", "questionText": "Find derivative of sin(x^2) with respect to x.", "chapter": "Continuity and Differentiability", "marks": 2, "examYear": 2024, "paperSetCode": "65/1/1"},
+                ],
+                filename="cbse_2024_set1.pdf",
+                board="CBSE",
+                exam_name="12th CBSE",
+                subject="Mathematics",
+                exam_year=2024,
+                paper_set_code="65/1/1",
+            )
+            bank.commit_reviewed_questions(
+                questions=[
+                    {"originalQNo": "Q5", "questionText": "Solve differential equation dy/dx = y/x.", "chapter": "Differential Equations", "marks": 3, "examYear": 2025, "paperSetCode": "65/2/1"},
+                ],
+                filename="cbse_2025_set2.pdf",
+                board="CBSE",
+                exam_name="12th CBSE",
+                subject="Mathematics",
+                exam_year=2025,
+                paper_set_code="65/2/1",
+            )
+
+            qs = bank.list_questions(exam_name="12th CBSE", subject="Mathematics")
+            self.assertEqual(len(qs), 3)
+            ev0 = bank.analyze_evidence(exam_name="12th CBSE", subject="Mathematics")
+            self.assertEqual(sorted(ev0["sourceDocuments"]), ["cbse_2024_set1.pdf", "cbse_2025_set2.pdf"])
+
+            # Delete the sole question from cbse_2025_set2.pdf -> should prune both question and its ingest_job traceability
+            q_2025 = next(q for q in qs if q["sourcePdf"] == "cbse_2025_set2.pdf")
+            removed = bank.delete_question(q_2025["id"])
+            self.assertIsNotNone(removed)
+            ev1 = bank.analyze_evidence(exam_name="12th CBSE", subject="Mathematics")
+            self.assertEqual(ev1["verifiedQuestionCount"], 2)
+            self.assertEqual(ev1["sourceDocuments"], ["cbse_2024_set1.pdf"])
+            with sqlite3.connect(bank.db_path) as conn:
+                jobs = [r[0] for r in conn.execute("SELECT source_pdf FROM ingest_jobs").fetchall()]
+            self.assertEqual(jobs, ["cbse_2024_set1.pdf"])
+
+            # Delete entire remaining source document + traceability
+            del_bulk = bank.delete_by_filter(exam_name="12th CBSE", subject="Mathematics", source_pdf="cbse_2024_set1.pdf")
+            self.assertEqual(del_bulk["deletedQuestions"], 2)
+            self.assertEqual(del_bulk["deletedJobs"], 1)
+            ev2 = bank.analyze_evidence(exam_name="12th CBSE", subject="Mathematics")
+            self.assertEqual(ev2["verifiedQuestionCount"], 0)
+            self.assertEqual(ev2["sourceDocuments"], [])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

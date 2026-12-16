@@ -655,6 +655,100 @@ class PyqBank:
             updated = conn.execute("SELECT * FROM questions WHERE id = ?", (int(question_id),)).fetchone()
         return self._row_to_dict(updated) if updated else None
 
+    def delete_question(self, question_id: int) -> dict[str, Any] | None:
+        """Delete one stored PYQ record and prune its ingest_jobs traceability if no questions remain for that source."""
+        with self._connect() as conn:
+            row = conn.execute("SELECT * FROM questions WHERE id = ?", (int(question_id),)).fetchone()
+            if not row:
+                return None
+            info = self._row_to_dict(row)
+            conn.execute("DELETE FROM questions WHERE id = ?", (int(question_id),))
+            src = str(row["source_pdf"] or "").strip()
+            ex = str(row["exam_name"] or "").strip()
+            sub = str(row["subject"] or "").strip()
+            if src:
+                rem = conn.execute(
+                    "SELECT COUNT(*) AS cnt FROM questions WHERE source_pdf = ? AND LOWER(exam_name) = ? AND LOWER(subject) = ?",
+                    (src, ex.lower(), sub.lower()),
+                ).fetchone()
+                if not rem or int(rem["cnt"]) == 0:
+                    conn.execute(
+                        "DELETE FROM ingest_jobs WHERE source_pdf = ? AND LOWER(exam_name) = ? AND LOWER(subject) = ?",
+                        (src, ex.lower(), sub.lower()),
+                    )
+        return info
+
+    def delete_by_filter(
+        self,
+        *,
+        exam_name: str = "",
+        subject: str = "",
+        source_pdf: str = "",
+        verification_status: str = "",
+        delete_all: bool = False,
+    ) -> dict[str, int]:
+        """Delete stored historical questions & ingest traceability matching filters (or entire bank when delete_all=True)."""
+        with self._connect() as conn:
+            if delete_all:
+                cur_q = conn.execute("DELETE FROM questions")
+                cur_j = conn.execute("DELETE FROM ingest_jobs")
+                return {"deletedQuestions": int(cur_q.rowcount or 0), "deletedJobs": int(cur_j.rowcount or 0)}
+
+            clauses: list[str] = []
+            params: list[Any] = []
+            if exam_name:
+                clauses.append("LOWER(exam_name) LIKE ?")
+                params.append(f"%{exam_name.lower()}%")
+            if subject:
+                clauses.append("LOWER(subject) LIKE ?")
+                params.append(f"%{subject.lower()}%")
+            if source_pdf:
+                clauses.append("source_pdf = ?")
+                params.append(source_pdf)
+            if verification_status:
+                clauses.append("verification_status = ?")
+                params.append(verification_status)
+            if not clauses:
+                return {"deletedQuestions": 0, "deletedJobs": 0}
+
+            where_sql = f"WHERE {' AND '.join(clauses)}"
+            cur_q = conn.execute(f"DELETE FROM questions {where_sql}", params)
+
+            deleted_jobs = 0
+            if not verification_status:
+                j_clauses: list[str] = []
+                j_params: list[Any] = []
+                if exam_name:
+                    j_clauses.append("LOWER(exam_name) LIKE ?")
+                    j_params.append(f"%{exam_name.lower()}%")
+                if subject:
+                    j_clauses.append("LOWER(subject) LIKE ?")
+                    j_params.append(f"%{subject.lower()}%")
+                if source_pdf:
+                    j_clauses.append("source_pdf = ?")
+                    j_params.append(source_pdf)
+                if j_clauses:
+                    cur_j = conn.execute(f"DELETE FROM ingest_jobs WHERE {' AND '.join(j_clauses)}", j_params)
+                    deleted_jobs = int(cur_j.rowcount or 0)
+            else:
+                # Prune any ingest_jobs whose source_pdf now has 0 remaining questions
+                orphans = conn.execute(
+                    """
+                    SELECT j.id FROM ingest_jobs j
+                    WHERE NOT EXISTS (
+                        SELECT 1 FROM questions q
+                        WHERE q.source_pdf = j.source_pdf
+                          AND LOWER(q.exam_name) = LOWER(j.exam_name)
+                          AND LOWER(q.subject) = LOWER(j.subject)
+                    )
+                    """
+                ).fetchall()
+                for orp in orphans:
+                    conn.execute("DELETE FROM ingest_jobs WHERE id = ?", (orp["id"],))
+                    deleted_jobs += 1
+
+        return {"deletedQuestions": int(cur_q.rowcount or 0), "deletedJobs": deleted_jobs}
+
     def add_questions(
         self,
         items: list[dict[str, Any]],

@@ -2699,6 +2699,86 @@ ${plainText ? `\nDocument Excerpt:\n${plainText.slice(0, 22000)}` : ""}`;
     return { question: rec, evidence: analyzeEvidenceBrowser({ examName: rec.examName, subject: rec.subject }) };
   }
 
+  function deletePyqRecordBrowser(qid) {
+    const db = loadBrowserPyqBank();
+    const idx = db.questions.findIndex((q) => Number(q.id) === Number(qid));
+    if (idx < 0) return null;
+    const removed = db.questions[idx];
+    db.questions.splice(idx, 1);
+    const src = String(removed.sourcePdf || "").trim();
+    const ex = String(removed.examName || "").toLowerCase();
+    const sub = String(removed.subject || "").toLowerCase();
+    let deletedJobs = 0;
+    if (src) {
+      const stillExists = db.questions.some(
+        (q) =>
+          String(q.sourcePdf || "").trim() === src &&
+          String(q.examName || "").toLowerCase() === ex &&
+          String(q.subject || "").toLowerCase() === sub
+      );
+      if (!stillExists) {
+        const beforeJ = db.ingestJobs.length;
+        db.ingestJobs = db.ingestJobs.filter(
+          (j) =>
+            !(
+              String(j.sourcePdf || "").trim() === src &&
+              String(j.examName || "").toLowerCase() === ex &&
+              String(j.subject || "").toLowerCase() === sub
+            )
+        );
+        deletedJobs = beforeJ - db.ingestJobs.length;
+      }
+    }
+    saveBrowserPyqBank(db);
+    return {
+      deleted: { deletedQuestions: 1, deletedJobs, questionId: Number(qid) },
+      evidence: analyzeEvidenceBrowser({ examName: removed.examName, subject: removed.subject }),
+      questions: listPyqBankBrowser({ examName: removed.examName, subject: removed.subject }),
+    };
+  }
+
+  function deletePyqBulkBrowser({ examName = "", subject = "", sourcePdf = "", statusFilter = "", deleteAll = false } = {}) {
+    const db = loadBrowserPyqBank();
+    const beforeQ = db.questions.length;
+    const beforeJ = db.ingestJobs.length;
+    if (deleteAll) {
+      db.questions = [];
+      db.ingestJobs = [];
+    } else {
+      const exLow = String(examName || "").toLowerCase();
+      const subLow = String(subject || "").toLowerCase();
+      const matchesScope = (item) => {
+        if (exLow && !String(item.examName || "").toLowerCase().includes(exLow)) return false;
+        if (subLow && !String(item.subject || "").toLowerCase().includes(subLow)) return false;
+        if (sourcePdf && String(item.sourcePdf || "") !== sourcePdf) return false;
+        return true;
+      };
+      db.questions = db.questions.filter((q) => {
+        if (!matchesScope(q)) return true;
+        if (statusFilter && String(q.verificationStatus || "") !== statusFilter) return true;
+        return false;
+      });
+      if (!statusFilter) {
+        db.ingestJobs = db.ingestJobs.filter((j) => !matchesScope(j));
+      } else {
+        db.ingestJobs = db.ingestJobs.filter((j) =>
+          db.questions.some(
+            (q) =>
+              String(q.sourcePdf || "") === String(j.sourcePdf || "") &&
+              String(q.examName || "").toLowerCase() === String(j.examName || "").toLowerCase() &&
+              String(q.subject || "").toLowerCase() === String(j.subject || "").toLowerCase()
+          )
+        );
+      }
+    }
+    saveBrowserPyqBank(db);
+    return {
+      deleted: { deletedQuestions: beforeQ - db.questions.length, deletedJobs: beforeJ - db.ingestJobs.length },
+      evidence: analyzeEvidenceBrowser({ examName, subject }),
+      questions: listPyqBankBrowser({ examName, subject, statusFilter }),
+    };
+  }
+
   function generateResearchReportBrowser({ exam = "12th CBSE", subject = "Mathematics", appearingYear = "2026-27 (Appearing 2027)", years = 15, papers = [] } = {}) {
     const ev = analyzeEvidenceBrowser({ examName: exam, subject });
     const paperSummaries = (papers || []).map((p, idx) => {
@@ -2884,6 +2964,8 @@ Return ONLY JSON: {"questions": [ ... ]}`;
     analyzeEvidenceBrowser,
     commitReviewedQuestionsBrowser,
     updatePyqRecordBrowser,
+    deletePyqRecordBrowser,
+    deletePyqBulkBrowser,
     generateResearchReportBrowser,
     regenerateSingleQuestionBrowser,
     verifySingleQuestionBrowser,

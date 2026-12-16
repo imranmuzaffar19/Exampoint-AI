@@ -2412,6 +2412,25 @@ code {
   gap: 0.5rem;
 }
 
+.btn-danger-ghost {
+  background: rgba(239, 68, 68, 0.1);
+  border: 1px solid rgba(239, 68, 68, 0.35);
+  color: #f87171;
+  font-weight: 600;
+}
+
+.btn-danger-ghost:hover:not(:disabled) {
+  background: rgba(239, 68, 68, 0.22);
+  border-color: rgba(239, 68, 68, 0.65);
+  color: #fecaca;
+}
+
+[data-theme="light"] .btn-danger-ghost {
+  color: #dc2626;
+  background: rgba(220, 38, 38, 0.08);
+  border-color: rgba(220, 38, 38, 0.3);
+}
+
 .diagram-lightbox-inner img {
   max-width: 90vw;
   max-height: 82vh;

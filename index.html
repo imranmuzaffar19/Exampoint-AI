@@ -10,7 +10,7 @@
   <link
     href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap"
     rel="stylesheet" />
-  <link rel="stylesheet" href="./styles.css?v=20261216v12" />
+  <link rel="stylesheet" href="./styles.css?v=20261216v13" />
 </head>
 
 <body>
@@ -531,16 +531,25 @@
           <div class="card-head">
             <div>
               <h2>Stored Historical Questions &amp; Traceability</h2>
-              <p class="muted">Filter, inspect source traceability, or manually verify/flag extracted questions</p>
+              <p class="muted">Filter, inspect source traceability, verify, or delete stored PYQs &amp; document history</p>
             </div>
-            <div class="field" style="min-width:190px;">
-              <select id="pyqStatusFilter" aria-label="Filter PYQ verification status">
-                <option value="">All Statuses</option>
-                <option value="verified">Verified Only</option>
-                <option value="pending_review">Pending Review</option>
-                <option value="flagged_uncertain">Flagged for Review</option>
-                <option value="rejected">Rejected</option>
-              </select>
+            <div style="display:flex; flex-wrap:wrap; gap:0.5rem; align-items:center;">
+              <div class="field" style="min-width:190px;">
+                <select id="pyqSourceFilter" aria-label="Filter PYQ source document">
+                  <option value="">All Source Documents</option>
+                </select>
+              </div>
+              <div class="field" style="min-width:170px;">
+                <select id="pyqStatusFilter" aria-label="Filter PYQ verification status">
+                  <option value="">All Statuses</option>
+                  <option value="verified">Verified Only</option>
+                  <option value="pending_review">Pending Review</option>
+                  <option value="flagged_uncertain">Flagged for Review</option>
+                  <option value="rejected">Rejected</option>
+                </select>
+              </div>
+              <button id="pyqDeleteFilteredBtn" class="btn btn-danger-ghost" type="button" title="Delete only questions (and traceability) matching current Source/Status filter">Delete Filtered</button>
+              <button id="pyqClearSubjectBtn" class="btn btn-danger-ghost" type="button" title="Delete ALL stored historical questions &amp; traceability for this Exam + Subject">Clear Subject Bank</button>
             </div>
           </div>
           <div id="pyqQuestionList" class="concept-list"></div>
@@ -744,9 +753,9 @@
   </div>
 
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
-  <script src="./demo_data.js?v=20261216v12"></script>
-  <script src="./gemini_client.js?v=20261216v12"></script>
-  <script src="./app.js?v=20261216v12"></script>
+  <script src="./demo_data.js?v=20261216v13"></script>
+  <script src="./gemini_client.js?v=20261216v13"></script>
+  <script src="./app.js?v=20261216v13"></script>
 </body>
 
 </html>

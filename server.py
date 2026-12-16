@@ -1953,6 +1953,7 @@ class ExampointHandler(BaseHTTPRequestHandler):
             "/api/pyq/preview-extract",
             "/api/pyq/commit-batch",
             "/api/pyq/verify-record",
+            "/api/pyq/delete",
             "/api/pyq/ingest",
             "/api/research-report",
             "/api/paper/validate",
@@ -2015,6 +2016,42 @@ class ExampointHandler(BaseHTTPRequestHandler):
                 return
             evidence = PYQ_BANK.analyze_evidence(exam_name=updated["examName"], subject=updated["subject"])
             self._send_json(200, {"question": updated, "evidence": evidence})
+            return
+
+        if path == "/api/pyq/delete":
+            qid = int(payload.get("questionId") or 0)
+            exam_name = str(payload.get("examName") or "").strip()
+            subject = str(payload.get("subject") or "").strip()
+            source_pdf = str(payload.get("sourcePdf") or "").strip()
+            vstatus = str(payload.get("verificationStatus") or payload.get("statusFilter") or "").strip()
+            delete_all = bool(payload.get("deleteAll"))
+
+            if qid > 0:
+                removed = PYQ_BANK.delete_question(qid)
+                if not removed:
+                    self._send_json(404, {"error": f"PYQ record #{qid} not found."})
+                    return
+                ev_exam = exam_name or removed["examName"]
+                ev_subj = subject or removed["subject"]
+                evidence = PYQ_BANK.analyze_evidence(exam_name=ev_exam, subject=ev_subj)
+                remaining = PYQ_BANK.list_questions(exam_name=ev_exam, subject=ev_subj, limit=500)
+                self._send_json(200, {"deleted": {"deletedQuestions": 1, "deletedJobs": 0, "questionId": qid}, "evidence": evidence, "questions": remaining})
+                return
+
+            if not (delete_all or source_pdf or (exam_name and subject)):
+                self._send_json(400, {"error": "Provide questionId, sourcePdf, (examName and subject), or deleteAll=true."})
+                return
+
+            del_res = PYQ_BANK.delete_by_filter(
+                exam_name=exam_name,
+                subject=subject,
+                source_pdf=source_pdf,
+                verification_status=vstatus,
+                delete_all=delete_all,
+            )
+            evidence = PYQ_BANK.analyze_evidence(exam_name=exam_name, subject=subject)
+            remaining = PYQ_BANK.list_questions(exam_name=exam_name, subject=subject, verification_status=vstatus, limit=500)
+            self._send_json(200, {"deleted": del_res, "evidence": evidence, "questions": remaining})
             return
 
         if path == "/api/pyq/commit-batch":

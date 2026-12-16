@@ -111,6 +111,16 @@
     paperSheet: document.getElementById("paperSheet"),
     allPapersPrintSheet: document.getElementById("allPapersPrintSheet"),
 
+    pdfCompileOverlay: document.getElementById("pdfCompileOverlay"),
+    pdfForgeTitle: document.getElementById("pdfForgeTitle"),
+    pdfForgeSubtitle: document.getElementById("pdfForgeSubtitle"),
+    pdfForgeProgressBar: document.getElementById("pdfForgeProgressBar"),
+    pdfForgePercent: document.getElementById("pdfForgePercent"),
+    pdfForgeStep1: document.getElementById("pdfForgeStep1"),
+    pdfForgeStep2: document.getElementById("pdfForgeStep2"),
+    pdfForgeStep3: document.getElementById("pdfForgeStep3"),
+    pdfForgeSkipBtn: document.getElementById("pdfForgeSkipBtn"),
+
     historyList: document.getElementById("historyList"),
     clearHistoryBtn: document.getElementById("clearHistoryBtn"),
 
@@ -1635,6 +1645,48 @@
     }
   }
 
+  function runPdfForgeAnimation({ title, subtitle }) {
+    if (!el.pdfCompileOverlay) return Promise.resolve();
+    const steps = [el.pdfForgeStep1, el.pdfForgeStep2, el.pdfForgeStep3].filter(Boolean);
+    const setStage = (pct, activeIdx) => {
+      if (el.pdfForgeProgressBar) el.pdfForgeProgressBar.style.width = `${pct}%`;
+      if (el.pdfForgePercent) el.pdfForgePercent.textContent = `${pct}%`;
+      steps.forEach((stepEl, i) => {
+        stepEl.classList.toggle("done", i < activeIdx);
+        stepEl.classList.toggle("active", i === activeIdx);
+      });
+    };
+
+    if (el.pdfForgeTitle) el.pdfForgeTitle.textContent = title;
+    if (el.pdfForgeSubtitle) el.pdfForgeSubtitle.textContent = subtitle;
+    setStage(12, 0);
+    el.pdfCompileOverlay.classList.remove("hidden");
+
+    return new Promise((resolve) => {
+      const timers = [];
+      let finished = false;
+      const finish = () => {
+        if (finished) return;
+        finished = true;
+        timers.forEach((t) => clearTimeout(t));
+        if (el.pdfForgeSkipBtn) {
+          el.pdfForgeSkipBtn.removeEventListener("click", finish);
+        }
+        el.pdfCompileOverlay.classList.add("hidden");
+        resolve();
+      };
+
+      if (el.pdfForgeSkipBtn) {
+        el.pdfForgeSkipBtn.addEventListener("click", finish, { once: true });
+      }
+
+      timers.push(setTimeout(() => setStage(46, 1), 450));
+      timers.push(setTimeout(() => setStage(82, 2), 1050));
+      timers.push(setTimeout(() => setStage(100, 3), 1550));
+      timers.push(setTimeout(finish, 1850));
+    });
+  }
+
   async function printPapersPdf(printAll = false) {
     if (!state.papers.length) return;
     let targetPapers = printAll ? getSelectedBundlePapers() : [getActivePaper()].filter(Boolean);
@@ -1645,6 +1697,12 @@
       showBanner("Selected sample paper(s) are now 100% verified! Click the PDF button once more to open Print / Save as PDF.", "success");
       return;
     }
+
+    const first = targetPapers[0];
+    const forgeTitle = printAll
+      ? `Forging ${targetPapers.length}-Set ${first?.exam || "Board"} PDF Bundle...`
+      : `Forging ${first?.setLabel || "Active"} ${first?.subject || "Sample Paper"} PDF...`;
+    const forgeSubtitle = `${first?.exam || ""} · ${first?.subject || ""} (${targetPapers.length} verified paper${targetPapers.length > 1 ? "s" : ""} + clean A4 formatting)`;
 
     if (printAll) {
       if (window._printCleanupTimer) clearTimeout(window._printCleanupTimer);
@@ -1669,10 +1727,12 @@
       };
       window.addEventListener("afterprint", cleanup);
       window._printCleanupTimer = setTimeout(cleanup, 180000);
+      await runPdfForgeAnimation({ title: forgeTitle, subtitle: forgeSubtitle });
       window.print();
     } else {
       document.body.classList.remove("printing-all");
       el.allPapersPrintSheet.innerHTML = "";
+      await runPdfForgeAnimation({ title: forgeTitle, subtitle: forgeSubtitle });
       window.print();
     }
   }
@@ -1826,8 +1886,8 @@
           count === 1
             ? `Choose which 1 sample paper type to generate (${SET_TYPE_NAMES[state.selectedSetIndices[0]]}):`
             : count === 5
-            ? "All 5 sample paper types selected (Sets A–E):"
-            : `Choose which ${count} sample paper types to generate (${count} selected):`;
+              ? "All 5 sample paper types selected (Sets A–E):"
+              : `Choose which ${count} sample paper types to generate (${count} selected):`;
       }
       const btnText =
         count === 1

@@ -10,7 +10,7 @@
   <link
     href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap"
     rel="stylesheet" />
-  <link rel="stylesheet" href="./styles.css?v=20261216v3" />
+  <link rel="stylesheet" href="./styles.css?v=20261216v4" />
 </head>
 
 <body>
@@ -51,6 +51,17 @@
 
     <!-- Exam Selector & Control Bar -->
     <section class="control-panel no-print" aria-label="Exam configuration">
+      <div class="studio-hero-ribbon">
+        <div class="hero-pill hero-pill-ai">
+          <span class="hero-sparkle" aria-hidden="true">✦</span>
+          <span>Exampoint Neural Engine</span>
+        </div>
+        <div class="hero-badges">
+          <span class="mini-glow-badge badge-cyan">15-Yr PYQ Grounding</span>
+          <span class="mini-glow-badge badge-violet">Year-Specific Syllabus</span>
+          <span class="mini-glow-badge badge-emerald">100% Solvability Audit</span>
+        </div>
+      </div>
       <div class="control-grid">
         <div class="field">
           <label for="examSelect">Target Exam</label>
@@ -180,10 +191,14 @@
       <!-- TAB 1: 10-YEAR ANALYSIS -->
       <section id="tab-analysis" class="tab-panel active">
         <div id="analysisLoading" class="loading-card hidden">
-          <div class="spinner"></div>
+          <div class="ai-reactor-spinner" aria-hidden="true">
+            <span class="reactor-ring r1"></span>
+            <span class="reactor-ring r2"></span>
+            <span class="reactor-core"></span>
+          </div>
           <div>
             <h3 id="loadingTitle">Querying Google Search via Gemini API...</h3>
-            <p id="loadingSubtitle">Analyzing 10 years of PYQ weightage, blueprint shifts, and recurring concepts.</p>
+            <p id="loadingSubtitle">Analyzing 15 years of PYQ weightage, blueprint shifts, and recurring concepts.</p>
           </div>
         </div>
 
@@ -385,11 +400,14 @@
         </div>
 
         <div id="paperLoading" class="loading-card hidden no-print">
-          <div class="spinner"></div>
+          <div class="ai-reactor-spinner" aria-hidden="true">
+            <span class="reactor-ring r1"></span>
+            <span class="reactor-ring r2"></span>
+            <span class="reactor-core"></span>
+          </div>
           <div>
-            <h3 id="paperLoadingTitle">Generating 5 AI Sample Papers from 10-Year Trends...</h3>
-            <p id="paperLoadingSubtitle">Building Sets A–E in parallel using official blueprint, marking scheme, and
-              high-yield chapters.</p>
+            <h3 id="paperLoadingTitle">Generating 5 AI Sample Papers from 15-Year Trends...</h3>
+            <p id="paperLoadingSubtitle">Building selected sets one-by-one using official blueprint, marking scheme, and high-yield chapters.</p>
           </div>
         </div>
 
@@ -455,9 +473,78 @@
     </div>
   </div>
 
-  <script src="./demo_data.js?v=20261216v3"></script>
-  <script src="./gemini_client.js?v=20261216v3"></script>
-  <script src="./app.js?v=20261216v3"></script>
+  <!-- Exampoint AI Neural PDF Compiler Animation Overlay -->
+  <div id="pdfCompileOverlay" class="pdf-forge-backdrop hidden no-print" role="dialog" aria-modal="true"
+    aria-labelledby="pdfForgeTitle">
+    <div class="pdf-forge-card">
+      <div class="pdf-forge-header">
+        <div class="pdf-forge-brand-chip">
+          <span class="hero-sparkle" aria-hidden="true">✦</span>
+          <span>EXAMPOINT AI · NEURAL PDF STUDIO</span>
+        </div>
+        <span id="pdfForgePercent" class="pdf-forge-percent">0%</span>
+      </div>
+
+      <div class="pdf-forge-stage">
+        <!-- Orbital AI Core + Scanning Booklet Visual -->
+        <div class="forge-visual-box" aria-hidden="true">
+          <div class="forge-orbit orbit-a"></div>
+          <div class="forge-orbit orbit-b"></div>
+          <div class="forge-doc-sheet">
+            <div class="forge-scan-laser"></div>
+            <div class="forge-doc-top">
+              <span class="forge-hex-icon">EP</span>
+              <span class="forge-doc-bar w60"></span>
+            </div>
+            <div class="forge-doc-line w90"></div>
+            <div class="forge-doc-line w75"></div>
+            <div class="forge-doc-mcq-row">
+              <span class="forge-mcq-dot d1">A</span>
+              <span class="forge-mcq-dot d2">B</span>
+              <span class="forge-mcq-dot d3">C</span>
+              <span class="forge-mcq-dot d4">D</span>
+            </div>
+            <div class="forge-doc-line w85"></div>
+            <div class="forge-doc-line w55"></div>
+            <div class="forge-verified-stamp">100% VERIFIED</div>
+          </div>
+        </div>
+
+        <div class="forge-info-col">
+          <h2 id="pdfForgeTitle" class="pdf-forge-title">Forging Board-Standard PDF Booklet...</h2>
+          <p id="pdfForgeSubtitle" class="pdf-forge-sub">Preparing clean A4 layout, typography, and verified marking scheme.</p>
+
+          <ul class="pdf-forge-steps">
+            <li id="pdfForgeStep1" class="forge-step active">
+              <span class="forge-step-dot"></span>
+              <span>Syncing official board blueprint &amp; chapter weightage</span>
+            </li>
+            <li id="pdfForgeStep2" class="forge-step">
+              <span class="forge-step-dot"></span>
+              <span>Locking 100% audited equations, MCQs &amp; solutions</span>
+            </li>
+            <li id="pdfForgeStep3" class="forge-step">
+              <span class="forge-step-dot"></span>
+              <span>Rendering crisp A4 print booklet &amp; answer key</span>
+            </li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="pdf-forge-progress-track">
+        <div id="pdfForgeProgressBar" class="pdf-forge-progress-fill"></div>
+      </div>
+
+      <div class="pdf-forge-foot">
+        <span class="muted small">Exampoint AI strips dark studio UI chrome automatically for clean black-on-white A4 printing.</span>
+        <button id="pdfForgeSkipBtn" class="btn btn-secondary" type="button">Open Print Now</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="./demo_data.js?v=20261216v4"></script>
+  <script src="./gemini_client.js?v=20261216v4"></script>
+  <script src="./app.js?v=20261216v4"></script>
 </body>
 
 </html>

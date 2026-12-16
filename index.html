@@ -10,7 +10,7 @@
   <link
     href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap"
     rel="stylesheet" />
-  <link rel="stylesheet" href="./styles.css?v=20261216v9" />
+  <link rel="stylesheet" href="./styles.css?v=20261216v10" />
 </head>
 
 <body>
@@ -59,12 +59,19 @@
         <div class="hero-badges">
           <span class="mini-glow-badge badge-cyan">15-Yr PYQ Grounding</span>
           <span class="mini-glow-badge badge-violet">Year-Specific Syllabus</span>
-          <span class="mini-glow-badge badge-emerald">100% Solvability Audit</span>
+          <span class="mini-glow-badge badge-emerald">English-Only Verified</span>
         </div>
       </div>
+
+      <div class="quick-guide-strip" aria-label="3-Step Quick Guide">
+        <div class="guide-step"><span class="guide-num">1</span><span>Pick <strong>Exam, Subject &amp; Year</strong> below</span></div>
+        <div class="guide-step"><span class="guide-num">2</span><span>Click <strong>Analyze 15-Yr Trends</strong> (or upload PDFs in <strong>Verified PYQ Bank</strong>)</span></div>
+        <div class="guide-step"><span class="guide-num">3</span><span>Click <strong>Generate Sample Papers</strong> &amp; download verified PDF/DOCX</span></div>
+      </div>
+
       <div class="control-grid">
         <div class="field">
-          <label for="examSelect">Target Exam</label>
+          <label for="examSelect">1. Target Exam</label>
           <select id="examSelect"></select>
         </div>
 
@@ -74,7 +81,7 @@
         </div>
 
         <div class="field">
-          <label for="subjectSelect">Subject / Paper</label>
+          <label for="subjectSelect">2. Subject / Paper</label>
           <select id="subjectSelect"></select>
         </div>
 
@@ -84,7 +91,7 @@
         </div>
 
         <div class="field">
-          <label for="appearingYearSelect">Appearing Academic Year</label>
+          <label for="appearingYearSelect">3. Academic Session</label>
           <select id="appearingYearSelect">
             <option value="2026-27 (Appearing 2027)" selected>2026–27 (Appearing 2027)</option>
             <option value="2025-26 (Appearing 2026)">2025–26 (Appearing 2026)</option>
@@ -93,57 +100,68 @@
             <option value="2023-24 (Appearing 2024)">2023–24 (Appearing 2024)</option>
           </select>
         </div>
-
-        <div class="field">
-          <label for="yearsSelect">Authentic PYQ Archive Window</label>
-          <select id="yearsSelect">
-            <option value="15" selected>Last 15 Years (2012–2026)</option>
-            <option value="10">Last 10 Years (2017–2026)</option>
-            <option value="5">Last 5 Years (2022–2026)</option>
-          </select>
-        </div>
-
-        <div class="field">
-          <label for="modelSelect">Gemini Model</label>
-          <select id="modelSelect"></select>
-        </div>
       </div>
 
-      <div class="control-footer">
-        <div class="focus-input-wrap">
-          <input id="customFocusInput" type="text"
-            placeholder="Optional focus (e.g. Focus on numericals, NCERT rationalized syllabus, Electrostatics & Optics)" />
+      <details class="advanced-drawer">
+        <summary>Advanced AI Model, PYQ Window &amp; Topic Focus Options</summary>
+        <div class="advanced-drawer-body">
+          <div class="control-grid">
+            <div class="field">
+              <label for="yearsSelect">Authentic PYQ Archive Window</label>
+              <select id="yearsSelect">
+                <option value="15" selected>Last 15 Years (2012–2026)</option>
+                <option value="10">Last 10 Years (2017–2026)</option>
+                <option value="5">Last 5 Years (2022–2026)</option>
+              </select>
+            </div>
+
+            <div class="field">
+              <label for="modelSelect">Gemini AI Model</label>
+              <select id="modelSelect"></select>
+            </div>
+
+            <div class="field" style="grid-column: span 2;">
+              <label for="customFocusInput">Optional Topic Focus</label>
+              <input id="customFocusInput" type="text"
+                placeholder="e.g. Focus on numericals, NCERT rationalized syllabus, Electrostatics & Optics" />
+            </div>
+          </div>
+          <div style="margin-top:0.65rem;">
+            <button id="fetchSyllabusBtn" class="btn btn-secondary" type="button">
+              <span>Sync Official Session Syllabus Only</span>
+            </button>
+          </div>
         </div>
+      </details>
 
-        <div class="primary-actions">
-          <button id="fetchSyllabusBtn" class="btn btn-secondary" type="button">
-            <span>Fetch Year Syllabus</span>
-          </button>
-
+      <div class="control-footer">
+        <div class="primary-actions" style="width:100%; justify-content:space-between;">
           <button id="analyzeBtn" class="btn btn-primary" type="button">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
               <circle cx="11" cy="11" r="8" />
               <path d="M21 21l-4.35-4.35" />
             </svg>
-            <span>Fetch &amp; Analyze 15-Yr Papers</span>
+            <span>Analyze 15-Yr Trends</span>
           </button>
 
-          <select id="quickPaperCountSelect" class="compact-select" aria-label="Choose 1 to 5 sample papers to generate"
-            title="Choose 1, 2, 3, 4, or 5 sample papers to generate">
-            <option value="1">1 Sample Paper</option>
-            <option value="2">2 Sample Papers</option>
-            <option value="3">3 Sample Papers</option>
-            <option value="4">4 Sample Papers</option>
-            <option value="5" selected>5 Sample Papers</option>
-          </select>
+          <div style="display:flex; flex-wrap:wrap; gap:0.65rem; align-items:center;">
+            <select id="quickPaperCountSelect" class="compact-select" aria-label="Choose 1 to 5 sample papers to generate"
+              title="Choose 1, 2, 3, 4, or 5 sample papers to generate">
+              <option value="1">1 Paper</option>
+              <option value="2">2 Papers</option>
+              <option value="3">3 Papers</option>
+              <option value="4">4 Papers</option>
+              <option value="5" selected>All 5 Papers</option>
+            </select>
 
-          <button id="quickGenerateBtn" class="btn btn-accent" type="button">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
-              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-              <path d="M14 2v6h6M9 15h6M9 11h6" />
-            </svg>
-            <span id="quickGenerateLabel">Generate 5 Sample Papers</span>
-          </button>
+            <button id="quickGenerateBtn" class="btn btn-accent" type="button">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                <path d="M14 2v6h6M9 15h6M9 11h6" />
+              </svg>
+              <span id="quickGenerateLabel">Generate 5 Sample Papers</span>
+            </button>
+          </div>
         </div>
       </div>
 
@@ -306,113 +324,117 @@
       <!-- TAB 2: SAMPLE PAPER STUDIO -->
       <section id="tab-paper" class="tab-panel">
         <div class="paper-toolbar card no-print">
-          <div class="paper-controls">
-            <div class="field">
-              <label for="paperModeSelect">Paper Blueprint Mode</label>
-              <select id="paperModeSelect">
-                <option value="HIGH MOCK">HIGH MOCK (Official Full Blueprint)</option>
-                <option value="MOST REPEATED QUESTIONS">MOST REPEATED QUESTIONS (Evidence-Ranked PYQs)</option>
-                <option value="COMPETENCY-BASED">COMPETENCY-BASED (Case Study &amp; Assertion-Reason)</option>
-                <option value="NUMERICAL AND MULTI-STEP">NUMERICAL AND MULTI-STEP (Calculation Drill)</option>
-                <option value="RANK BOOSTER CHALLENGE">RANK BOOSTER CHALLENGE (Higher-Order Synthesis)</option>
-              </select>
-            </div>
-
-            <div class="field">
-              <label for="difficultySelect">Difficulty Target</label>
-              <select id="difficultySelect">
-                <option value="Balanced PYQ Match">Balanced PYQ Match</option>
-                <option value="Moderate / Score-Builder">Moderate / Score-Builder</option>
-                <option value="Tough / Rank-Booster">Tough / Rank-Booster</option>
-              </select>
-            </div>
-
-            <div class="field">
-              <label for="paperCountSelect">Papers to Generate (1-by-1)</label>
-              <select id="paperCountSelect">
-                <option value="5" selected>5 Sample Papers (Sets A–E)</option>
-                <option value="4">4 Sample Papers (Sets A–D)</option>
-                <option value="3">3 Sample Papers (Sets A–C)</option>
-                <option value="2">2 Sample Papers (Sets A–B)</option>
-                <option value="1">1 Sample Paper (Set A Only)</option>
-              </select>
-            </div>
-
-            <div class="field">
-              <label for="questionsPerPaperSelect">Questions Per Paper</label>
-              <select id="questionsPerPaperSelect">
-                <option value="board-standard" selected>Official Board Standard (Auto Qs &amp; Sections)</option>
-                <option value="33">33 Questions (CBSE 70M Science)</option>
-                <option value="38">38 Questions (CBSE 80M Maths)</option>
-                <option value="31">31 Questions (JKBOSE 70M Science)</option>
-                <option value="20">20 Questions (Focused Mock)</option>
-                <option value="15">15 Questions (Quick Drill)</option>
-              </select>
-            </div>
-
-            <div class="field">
-              <label for="maxMcqSelect">Question Type Mix</label>
-              <select id="maxMcqSelect">
-                <option value="board-standard" selected>Official Board Standard Mix</option>
-                <option value="3">At most 3 MCQs (Rest Subjective)</option>
-                <option value="0">0 MCQs (100% Subjective)</option>
-                <option value="5">At most 5 MCQs</option>
-              </select>
-            </div>
-
-            <div class="field btn-field">
-              <label>&nbsp;</label>
+          <div class="paper-util-bar" style="border-top:none; padding-top:0; padding-bottom:0.8rem;">
+            <div class="toggle-group">
               <button id="generatePaperBtn" class="btn btn-primary" type="button">
                 Generate 5 Sample Papers
               </button>
-            </div>
-          </div>
-
-          <div class="paper-util-bar">
-            <div class="toggle-group">
               <label class="switch-label">
                 <input type="checkbox" id="practiceModeToggle" checked />
-                <span>Interactive Quiz Mode</span>
+                <span>Interactive Quiz</span>
               </label>
               <label class="switch-label">
                 <input type="checkbox" id="showAllSolutionsToggle" />
-                <span>Reveal All Solutions</span>
+                <span>Show Answers</span>
               </label>
               <label class="switch-label">
                 <input type="checkbox" id="includeMarkingSchemeToggle" checked />
-                <span>Include Suggested Answer Key &amp; Solutions</span>
+                <span>Include Answer Key</span>
               </label>
             </div>
 
             <div class="export-group">
               <span id="quizScorePill" class="pill hidden">Score: 0 / 0</span>
               <button id="verifyAllBtn" class="btn btn-secondary" type="button"
-                title="Run independent math &amp; solvability audit across all sets">Verify All Sets</button>
-              <select id="downloadCountSelect" class="compact-select"
-                aria-label="How many papers to include in bundle download"
-                title="Choose 1, 2, 3, 4, or all 5 sets for combined PDF / DOCX">
-                <option value="all" selected>All Generated</option>
-                <option value="1">1 Sample Paper</option>
-                <option value="2">2 Sample Papers</option>
-                <option value="3">3 Sample Papers</option>
-                <option value="4">4 Sample Papers</option>
-                <option value="5">All 5 Sample Papers</option>
-              </select>
-              <select id="pdfLayoutMode" class="compact-select" aria-label="PDF print layout" title="Choose full booklet, questions only, concise answer key, or detailed solutions">
-                <option value="full" selected>PDF: Full Booklet</option>
-                <option value="questions">PDF: Question Paper Only</option>
-                <option value="key">PDF: Answer Key Only</option>
-                <option value="solutions">PDF: Detailed Solutions</option>
-              </select>
+                title="Run independent math &amp; solvability audit across all sets">Verify Sets</button>
               <button id="printAllBtn" class="btn btn-primary" type="button">Download Bundle (PDF)</button>
-              <button id="printSingleBtn" class="btn btn-secondary" type="button">Download Active (PDF)</button>
+              <button id="printSingleBtn" class="btn btn-secondary" type="button">Active (PDF)</button>
               <button id="exportDocxBtn" class="btn btn-accent" type="button">Bundle (.DOCX)</button>
               <button id="exportSingleDocxBtn" class="btn btn-secondary" type="button">Active (.DOCX)</button>
-              <button id="exportMdBtn" class="btn btn-ghost" type="button">.MD</button>
-              <button id="exportJsonBtn" class="btn btn-ghost" type="button">.JSON</button>
             </div>
           </div>
-          <div id="downloadSetChecklist" class="download-set-checklist hidden"></div>
+
+          <details class="advanced-drawer" style="margin-top:0.35rem;">
+            <summary>Customize Difficulty, Question Mix, PDF Layout &amp; Other Formats</summary>
+            <div class="advanced-drawer-body">
+              <div class="paper-controls" style="margin-bottom:0.65rem;">
+                <div class="field">
+                  <label for="paperModeSelect">Paper Blueprint Mode</label>
+                  <select id="paperModeSelect">
+                    <option value="HIGH MOCK">HIGH MOCK (Official Full Blueprint)</option>
+                    <option value="MOST REPEATED QUESTIONS">MOST REPEATED QUESTIONS (Evidence-Ranked PYQs)</option>
+                    <option value="COMPETENCY-BASED">COMPETENCY-BASED (Case Study &amp; Assertion-Reason)</option>
+                    <option value="NUMERICAL AND MULTI-STEP">NUMERICAL AND MULTI-STEP (Calculation Drill)</option>
+                    <option value="RANK BOOSTER CHALLENGE">RANK BOOSTER CHALLENGE (Higher-Order Synthesis)</option>
+                  </select>
+                </div>
+
+                <div class="field">
+                  <label for="difficultySelect">Difficulty Target</label>
+                  <select id="difficultySelect">
+                    <option value="Balanced PYQ Match">Balanced PYQ Match</option>
+                    <option value="Moderate / Score-Builder">Moderate / Score-Builder</option>
+                    <option value="Tough / Rank-Booster">Tough / Rank-Booster</option>
+                  </select>
+                </div>
+
+                <div class="field">
+                  <label for="paperCountSelect">Papers to Generate</label>
+                  <select id="paperCountSelect">
+                    <option value="5" selected>5 Sample Papers (Sets A–E)</option>
+                    <option value="4">4 Sample Papers (Sets A–D)</option>
+                    <option value="3">3 Sample Papers (Sets A–C)</option>
+                    <option value="2">2 Sample Papers (Sets A–B)</option>
+                    <option value="1">1 Sample Paper (Set A Only)</option>
+                  </select>
+                </div>
+
+                <div class="field">
+                  <label for="questionsPerPaperSelect">Questions Per Paper</label>
+                  <select id="questionsPerPaperSelect">
+                    <option value="board-standard" selected>Official Board Standard (Auto)</option>
+                    <option value="33">33 Questions (CBSE 70M Science)</option>
+                    <option value="38">38 Questions (CBSE 80M Maths)</option>
+                    <option value="31">31 Questions (JKBOSE 70M Science)</option>
+                    <option value="20">20 Questions (Focused Mock)</option>
+                    <option value="15">15 Questions (Quick Drill)</option>
+                  </select>
+                </div>
+
+                <div class="field">
+                  <label for="maxMcqSelect">Question Type Mix</label>
+                  <select id="maxMcqSelect">
+                    <option value="board-standard" selected>Official Board Standard Mix</option>
+                    <option value="3">At most 3 MCQs (Rest Subjective)</option>
+                    <option value="0">0 MCQs (100% Subjective)</option>
+                    <option value="5">At most 5 MCQs</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="export-group">
+                <select id="downloadCountSelect" class="compact-select"
+                  aria-label="How many papers to include in bundle download"
+                  title="Choose 1, 2, 3, 4, or all 5 sets for combined PDF / DOCX">
+                  <option value="all" selected>Bundle: All Generated</option>
+                  <option value="1">Bundle: 1 Sample Paper</option>
+                  <option value="2">Bundle: 2 Sample Papers</option>
+                  <option value="3">Bundle: 3 Sample Papers</option>
+                  <option value="4">Bundle: 4 Sample Papers</option>
+                  <option value="5">Bundle: All 5 Sample Papers</option>
+                </select>
+                <select id="pdfLayoutMode" class="compact-select" aria-label="PDF print layout" title="Choose full booklet, questions only, concise answer key, or detailed solutions">
+                  <option value="full" selected>PDF Layout: Full Booklet</option>
+                  <option value="questions">PDF Layout: Questions Only</option>
+                  <option value="key">PDF Layout: Answer Key Only</option>
+                  <option value="solutions">PDF Layout: Detailed Solutions</option>
+                </select>
+                <button id="exportMdBtn" class="btn btn-ghost" type="button">Export .MD</button>
+                <button id="exportJsonBtn" class="btn btn-ghost" type="button">Export .JSON</button>
+              </div>
+              <div id="downloadSetChecklist" class="download-set-checklist hidden"></div>
+            </div>
+          </details>
         </div>
 
         <div id="paperLoading" class="loading-card hidden no-print">
@@ -531,7 +553,7 @@
           <div class="card-head">
             <div>
               <h2>Academic Research Report (17 Sections) &amp; QA Deliverables</h2>
-              <p class="muted">Sudhir Tutorials Research Documentation — computed strictly from verified PYQ records &amp; deterministic QA results (never fabricated)</p>
+              <p class="muted">Exampoint AI Research Documentation — computed strictly from verified PYQ records &amp; deterministic QA results (never fabricated)</p>
             </div>
             <div style="display:flex; flex-wrap:wrap; gap:0.5rem;">
               <button id="refreshResearchBtn" class="btn btn-primary" type="button">Refresh Research &amp; QA Report</button>
@@ -713,9 +735,9 @@
     </div>
   </div>
 
-  <script src="./demo_data.js?v=20261216v9"></script>
-  <script src="./gemini_client.js?v=20261216v9"></script>
-  <script src="./app.js?v=20261216v9"></script>
+  <script src="./demo_data.js?v=20261216v10"></script>
+  <script src="./gemini_client.js?v=20261216v10"></script>
+  <script src="./app.js?v=20261216v10"></script>
 </body>
 
 </html>

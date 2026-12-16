@@ -1144,6 +1144,11 @@ Return ONLY valid JSON:
       .map((c) => `${c.chapter} (${c.weightagePercent ?? "?"}%)`);
 
     const syllabusBlock = formatSyllabusConstraints(syllabusCtx, appearingYear);
+    const bankCandidates = listPyqBankBrowser({ examName: exam, subject })
+      .filter((r) => r.verificationStatus !== "rejected" && !r.needsManualReview && !DEVANAGARI_RE.test(r.questionText || ""));
+    const pyqBankLine = bankCandidates.length
+      ? `- VERIFIED BROWSER PYQ BANK CANDIDATES (prioritize authentic verified archetypes cleanly):\n  * ${bankCandidates.slice(0, 12).map((q) => `[Year: ${q.examYear || "N/A"} | Set: ${q.paperSetCode || "N/A"} | ${q.chapter || "Gen"} | ${q.marks || 1}M] ${String(q.questionText || "").slice(0, 150)}`).join("\n  * ")}`
+      : "";
     const contextLine = highYield.length
       ? `- Ground in these top ${years}-year (${startYear}–2026) high-weightage chapters: ${highYield.join(", ")}`
       : `- Ground in the highest-weightage chapters from authentic ${exam} papers of the last ${years} years (${startYear}–2026).`;
@@ -1195,6 +1200,7 @@ Return ONLY valid JSON:
 ${weightageBlock}
 ${deletedTopicsBlock}
 ${syllabusBlock}
+${pyqBankLine}
 ${contextLine}
 ${avoidBlock}
 ${correction ? `CRITICAL CORRECTION FROM PREVIOUS ATTEMPT: ${correction}` : ""}
@@ -2572,7 +2578,7 @@ ${plainText ? `\nDocument Excerpt:\n${plainText.slice(0, 22000)}` : ""}`;
       ? Number((paperSummaries.reduce((a, b) => a + Number(b.score || 0), 0) / paperSummaries.length).toFixed(1))
       : 0;
     const sections = [
-      { number: 1, title: "Research Objective", content: `Sudhir Tutorials Academic Research: analyze ${years}-year historical ${exam} ${subject} papers in strict English-only format and synthesize 5 distinct sample papers.` },
+      { number: 1, title: "Research Objective", content: `Exampoint AI Academic Research: analyze ${years}-year historical ${exam} ${subject} papers in strict English-only format and synthesize 5 distinct sample papers.` },
       { number: 2, title: "Examination and Subject", content: `${exam} — ${subject} (Session: ${appearingYear})` },
       { number: 3, title: "Historical Period Covered", content: ev.distinctYears.length ? `${ev.distinctYears[0]}–${ev.distinctYears[ev.distinctYears.length - 1]}` : "0 historical papers ingested in browser archive yet." },
       { number: 4, title: "Number of Authentic Papers Analysed", content: `${ev.verifiedPaperCount} paper(s), ${ev.verifiedQuestionCount} question(s) (${ev.approvedVerifiedCount} verified, ${ev.flaggedReviewCount} flagged).` },
@@ -2592,7 +2598,7 @@ ${plainText ? `\nDocument Excerpt:\n${plainText.slice(0, 22000)}` : ""}`;
     ];
     const report = {
       reportTitle: `Academic Research Report — ${exam} ${subject} (${appearingYear})`,
-      institution: "Sudhir Tutorials — Exampoint AI Research Studio",
+      institution: "Exampoint AI Research Studio",
       exam,
       subject,
       appearingYear,
@@ -2608,6 +2614,118 @@ ${plainText ? `\nDocument Excerpt:\n${plainText.slice(0, 22000)}` : ""}`;
       mdLines.push("");
     }
     return { report, markdown: mdLines.join("\n") };
+  }
+
+  async function regenerateSingleQuestionBrowser({ paper, questionNumber, instruction = "", model, apiKey }) {
+    if (!apiKey) throw new Error("Add your Google Gemini API key in API Settings first.");
+    const qNum = Number(questionNumber);
+    let targetQ = null;
+    const otherQs = [];
+    for (const sec of paper?.sections || []) {
+      for (const q of sec?.questions || []) {
+        if (Number(q.number) === qNum) targetQ = q;
+        else otherQs.push(`Q${q.number}: ${String(q.questionText || "").slice(0, 90)}`);
+      }
+    }
+    if (!targetQ) throw new Error(`Question Q${qNum} not found in paper.`);
+    const exam = paper.exam || "12th CBSE";
+    const subject = paper.subject || "Mathematics";
+    const appearingYear = paper.appearingYear || "2026-27 (Appearing 2027)";
+    const deletedBlock = formatDeletedTopicsConstraint(exam, subject, appearingYear);
+    const sysInst = "You are Exampoint AI. Replace a single question cleanly keeping exact marks, unit, questionType, strict English-only text, zero ambiguity, and a verified step-by-step solution. Respond ONLY with JSON.";
+    const prompt = `Replace ONLY Q${qNum} in this ${exam} ${subject} (${appearingYear}) paper.
+${deletedBlock}
+Current slot: unit="${targetQ.unit || ""}", chapter="${targetQ.chapter || ""}", type="${targetQ.type || "Subjective"}", marks=${targetQ.marks || 1}, hasOptions=${Boolean((targetQ.options || []).length)}, hasOrChoice=${Boolean(targetQ.orQuestion?.questionText)}.
+Guidance: ${instruction || "Generate a fresh, unambiguous, syllabus-compliant replacement question distinct from other questions."}
+Do NOT duplicate:\n${otherQs.slice(0, 22).join("\n")}
+Return ONLY JSON:
+{"question": {"number": ${qNum}, "type": "${targetQ.type || "Subjective"}", "marks": ${Number(targetQ.marks || 1)}, "chapter": "${targetQ.chapter || ""}", "unit": "${targetQ.unit || ""}", "difficulty": "${targetQ.difficulty || "Medium"}", "probabilityTag": "AI Regenerated", "pyqReference": "Regenerated Slot", "questionText": "...", "options": ${JSON.stringify(targetQ.options || [])}, "stepByStepSolution": "...", "correctAnswer": "...", "orQuestion": null}}`;
+    const { parsed } = await callGeminiWithSearch({ apiKey, model: model || DEFAULT_MODEL, prompt, systemInstruction: sysInst, temperature: 0.25, timeoutMs: 90000, useSearch: false });
+    const newQ = parsed?.question;
+    if (!newQ || !newQ.questionText) throw new Error("Model failed to return replacement question.");
+    newQ.number = qNum;
+    const audited = await auditQuestionBatchBrowser({ apiKey, model: model || DEFAULT_MODEL, exam, subject, appearingYear, batch: [newQ] });
+    const cloned = structuredClone(paper);
+    for (const sec of cloned.sections || []) {
+      for (let i = 0; i < (sec.questions || []).length; i += 1) {
+        if (Number(sec.questions[i].number) === qNum) sec.questions[i] = newQ;
+      }
+    }
+    if (audited?.[0]) applyAuditItemsBrowser(cloned, new Map([[qNum, audited[0]]]));
+    enforceMcqConsistencyBrowser(cloned);
+    cloned.qualityReport = computeQualityReportBrowser(cloned);
+    cloned.auditMeta = { ...(cloned.auditMeta || {}), verified: cloned.qualityReport.ready, qualityScore: cloned.qualityReport.score };
+    return { paper: cloned, qualityReport: cloned.qualityReport };
+  }
+
+  async function verifySingleQuestionBrowser({ paper, questionNumber, model, apiKey }) {
+    if (!apiKey) throw new Error("Add your Google Gemini API key in API Settings to re-verify answer keys in browser mode.");
+    const qNum = Number(questionNumber);
+    let targetQ = null;
+    for (const sec of paper?.sections || []) {
+      for (const q of sec?.questions || []) {
+        if (Number(q.number) === qNum) targetQ = q;
+      }
+    }
+    if (!targetQ) throw new Error(`Question Q${qNum} not found.`);
+    const cloned = structuredClone(paper);
+    const audited = await auditQuestionBatchBrowser({
+      apiKey,
+      model: model || DEFAULT_MODEL,
+      exam: cloned.exam || "12th CBSE",
+      subject: cloned.subject || "Mathematics",
+      appearingYear: cloned.appearingYear || "2026-27 (Appearing 2027)",
+      batch: [targetQ],
+    });
+    if (audited?.[0]) applyAuditItemsBrowser(cloned, new Map([[qNum, audited[0]]]));
+    enforceMcqConsistencyBrowser(cloned);
+    cloned.qualityReport = computeQualityReportBrowser(cloned);
+    cloned.auditMeta = { ...(cloned.auditMeta || {}), verified: cloned.qualityReport.ready, qualityScore: cloned.qualityReport.score };
+    return { paper: cloned, qualityReport: cloned.qualityReport, recomputeInfo: { verified: false, method: "T=0 Browser AI Audit" } };
+  }
+
+  async function regenerateSectionBrowser({ paper, sectionIndex, instruction = "", model, apiKey }) {
+    if (!apiKey) throw new Error("Add your Google Gemini API key in API Settings first.");
+    const cloned = structuredClone(paper);
+    const secIdx = Number(sectionIndex);
+    const targetSec = (cloned.sections || [])[secIdx];
+    if (!targetSec) throw new Error("Invalid section index.");
+    const slotSpecs = (targetSec.questions || []).map((q) => ({
+      number: q.number,
+      type: q.type,
+      marks: q.marks,
+      unit: q.unit,
+      chapter: q.chapter,
+      hasOrChoice: Boolean(q.orQuestion?.questionText),
+    }));
+    const otherQs = (cloned.sections || [])
+      .filter((_, i) => i !== secIdx)
+      .flatMap((s) => (s.questions || []).map((q) => `Q${q.number}: ${String(q.questionText || "").slice(0, 80)}`));
+    const deletedBlock = formatDeletedTopicsConstraint(cloned.exam, cloned.subject, cloned.appearingYear);
+    const sysInst = "You are Exampoint AI. Regenerate all questions in this single section keeping exact question numbers, marks, units, Assertion-Reason structure, English-only wording, and internal OR slots. Respond ONLY with JSON.";
+    const prompt = `Regenerate ONLY ${targetSec.sectionName} for ${cloned.exam} ${cloned.subject} (${cloned.appearingYear}).
+${deletedBlock}
+Guidance: ${instruction || "Regenerate this section with fresh, distinct, high-yield board-standard questions."}
+Required question slots:\n${JSON.stringify(slotSpecs)}
+Do NOT duplicate questions from other sections:\n${otherQs.slice(0, 25).join("\n")}
+Return ONLY JSON: {"questions": [ ... ]}`;
+    const { parsed } = await callGeminiWithSearch({ apiKey, model: model || DEFAULT_MODEL, prompt, systemInstruction: sysInst, temperature: 0.28, timeoutMs: 120000, useSearch: false });
+    const newQs = (parsed?.questions || []).filter((q) => q && typeof q === "object");
+    if (newQs.length !== slotSpecs.length) throw new Error(`Expected ${slotSpecs.length} questions for section, got ${newQs.length}.`);
+    newQs.forEach((nq, i) => {
+      nq.number = slotSpecs[i].number;
+      nq.marks = slotSpecs[i].marks;
+      nq.unit = nq.unit || slotSpecs[i].unit;
+      nq.type = nq.type || slotSpecs[i].type;
+    });
+    const audited = await auditQuestionBatchBrowser({ apiKey, model: model || DEFAULT_MODEL, exam: cloned.exam, subject: cloned.subject, appearingYear: cloned.appearingYear, batch: newQs });
+    targetSec.questions = newQs;
+    const byNum = new Map((audited || []).filter((x) => x?.number != null).map((x) => [x.number, x]));
+    applyAuditItemsBrowser(cloned, byNum);
+    enforceMcqConsistencyBrowser(cloned);
+    cloned.qualityReport = computeQualityReportBrowser(cloned);
+    cloned.auditMeta = { ...(cloned.auditMeta || {}), verified: cloned.qualityReport.ready, qualityScore: cloned.qualityReport.score };
+    return { paper: cloned, qualityReport: cloned.qualityReport };
   }
 
   window.EXAMPOINT_BROWSER_CLIENT = {
@@ -2626,5 +2744,8 @@ ${plainText ? `\nDocument Excerpt:\n${plainText.slice(0, 22000)}` : ""}`;
     commitReviewedQuestionsBrowser,
     updatePyqRecordBrowser,
     generateResearchReportBrowser,
+    regenerateSingleQuestionBrowser,
+    verifySingleQuestionBrowser,
+    regenerateSectionBrowser,
   };
 })();

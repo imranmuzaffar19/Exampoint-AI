@@ -321,6 +321,7 @@
     if (demo && state.currentMode === "preview") {
       loadDemoForExam(meta.id);
     }
+    loadPyqBank();
   }
 
   function onSubjectChanged() {
@@ -328,6 +329,7 @@
     el.customSubjectField.classList.toggle("hidden", !isCustomSubject);
     state.currentSyllabus = null;
     renderSyllabus();
+    loadPyqBank();
   }
 
   function onAppearingYearChanged() {
@@ -1255,10 +1257,6 @@
   async function regenerateSingleQuestion(qNum) {
     const paper = getActivePaper();
     if (!paper) return;
-    if (state.staticHostMode) {
-      showBanner("Single-question live regeneration requires the local Python server (or open Edit / Key to adjust manually).", "info");
-      return;
-    }
     if (!hasLiveKey()) {
       openApiModal();
       return;
@@ -1268,21 +1266,32 @@
       "Generate a fresh, unambiguous, syllabus-compliant replacement question distinct from other questions."
     );
     if (instruction === null) return;
-    showBanner(`Regenerating & verifying Q${qNum} with SymPy/Physics audit...`, "info");
+    showBanner(`Regenerating & verifying Q${qNum} with math/physics audit...`, "info");
     try {
-      const resp = await fetch("./api/paper/regenerate-question", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
+      let data;
+      if (state.staticHostMode) {
+        data = await window.EXAMPOINT_BROWSER_CLIENT.regenerateSingleQuestionBrowser({
           paper,
           questionNumber: qNum,
           instruction,
           model: el.modelSelect.value,
           apiKey: getSavedApiKey(),
-        }),
-      });
-      const data = await resp.json();
-      if (!resp.ok) throw new Error(data.error || `HTTP ${resp.status}`);
+        });
+      } else {
+        const resp = await fetch("./api/paper/regenerate-question", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            paper,
+            questionNumber: qNum,
+            instruction,
+            model: el.modelSelect.value,
+            apiKey: getSavedApiKey(),
+          }),
+        });
+        data = await resp.json();
+        if (!resp.ok) throw new Error(data.error || `HTTP ${resp.status}`);
+      }
       state.papers[state.activePaperIndex] = data.paper;
       closeQuestionEditModal();
       renderPaper();
@@ -1619,7 +1628,7 @@
 
       el.researchReportBody.innerHTML = `
         <div class="paper-header">
-          <div class="practice-disclaimer-bar">${escapeHtml(rep.institution || "Sudhir Tutorials — Exampoint AI Research Studio")}</div>
+          <div class="practice-disclaimer-bar">${escapeHtml(rep.institution || "Exampoint AI Research Studio")}</div>
           <h1>${escapeHtml(rep.reportTitle)}</h1>
           <div class="paper-meta-row">
             <span><strong>Documented Historical Papers:</strong> ${escapeHtml(rep.evidenceSummary?.verifiedPaperCount ?? 0)}</span>
@@ -1696,8 +1705,9 @@
     const paper = getActivePaper();
     const q = findQuestionInPaper(paper, _editingQNum);
     if (!paper || !q) return;
-    if (state.staticHostMode) {
-      showBanner("SymPy answer recalculation requires the local Python server.", "error");
+    if (state.staticHostMode && !hasLiveKey()) {
+      openApiModal();
+      showBanner("Add your Gemini API key in API Settings to recalculate & verify answers in browser mode.", "error");
       return;
     }
     q.questionText = el.editQText.value.trim();
@@ -1706,18 +1716,28 @@
     q.stepByStepSolution = el.editQSolution.value.trim();
     el.recalcEditQBtn.disabled = true;
     try {
-      const resp = await fetch("./api/paper/verify-question", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
+      let data;
+      if (state.staticHostMode) {
+        data = await window.EXAMPOINT_BROWSER_CLIENT.verifySingleQuestionBrowser({
           paper,
           questionNumber: _editingQNum,
           model: el.modelSelect.value,
           apiKey: getSavedApiKey(),
-        }),
-      });
-      const data = await resp.json();
-      if (!resp.ok) throw new Error(data.error || `HTTP ${resp.status}`);
+        });
+      } else {
+        const resp = await fetch("./api/paper/verify-question", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            paper,
+            questionNumber: _editingQNum,
+            model: el.modelSelect.value,
+            apiKey: getSavedApiKey(),
+          }),
+        });
+        data = await resp.json();
+        if (!resp.ok) throw new Error(data.error || `HTTP ${resp.status}`);
+      }
       state.papers[state.activePaperIndex] = data.paper;
       const updatedQ = findQuestionInPaper(data.paper, _editingQNum);
       if (updatedQ) {
@@ -1725,7 +1745,7 @@
         el.editQSolution.value = updatedQ.stepByStepSolution || "";
       }
       renderPaper();
-      const method = data.recomputeInfo?.verified ? data.recomputeInfo.method : "T=0 Audit";
+      const method = data.recomputeInfo?.verified ? data.recomputeInfo.method : (data.recomputeInfo?.method || "T=0 Audit");
       showBanner(`Q${_editingQNum} answer key recalculated & verified (${method}; score ${data.qualityReport?.score ?? "?"}/100).`, "success");
     } catch (err) {
       showBanner(`Answer recalculation failed: ${err.message}`, "error");
@@ -1738,10 +1758,6 @@
     const paper = getActivePaper();
     const sec = (paper?.sections || [])[secIdx];
     if (!paper || !sec) return;
-    if (state.staticHostMode) {
-      showBanner("Section regeneration requires the local Python server.", "info");
-      return;
-    }
     if (!hasLiveKey()) {
       openApiModal();
       return;
@@ -1753,19 +1769,30 @@
     if (instruction === null) return;
     showBanner(`Regenerating ${sec.sectionName} (${(sec.questions || []).length} questions) + QA audit...`, "info");
     try {
-      const resp = await fetch("./api/paper/regenerate-section", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
+      let data;
+      if (state.staticHostMode) {
+        data = await window.EXAMPOINT_BROWSER_CLIENT.regenerateSectionBrowser({
           paper,
           sectionIndex: secIdx,
           instruction,
           model: el.modelSelect.value,
           apiKey: getSavedApiKey(),
-        }),
-      });
-      const data = await resp.json();
-      if (!resp.ok) throw new Error(data.error || `HTTP ${resp.status}`);
+        });
+      } else {
+        const resp = await fetch("./api/paper/regenerate-section", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            paper,
+            sectionIndex: secIdx,
+            instruction,
+            model: el.modelSelect.value,
+            apiKey: getSavedApiKey(),
+          }),
+        });
+        data = await resp.json();
+        if (!resp.ok) throw new Error(data.error || `HTTP ${resp.status}`);
+      }
       state.papers[state.activePaperIndex] = data.paper;
       renderPaper();
       showBanner(`${sec.sectionName} regenerated & QA updated (${data.qualityReport?.score ?? "?"}/100).`, "success");
@@ -2485,8 +2512,11 @@
     if (state.currentMode === "live" && !allPapersAlreadyVerified(targetPapers)) {
       const ok = await verifyPapersBundle(false);
       if (!ok) return;
-      showBanner("Selected sample paper(s) are now 100% verified! Click the PDF button once more to open Print / Save as PDF.", "success");
-      return;
+      targetPapers = printAll ? getSelectedBundlePapers() : [getActivePaper()].filter(Boolean);
+      if (!allPapersAlreadyVerified(targetPapers)) {
+        showBanner("Audit finished with flagged blockers shown above. Review or fix flagged items before exporting PDF.", "error");
+        return;
+      }
     }
 
     const first = targetPapers[0];
@@ -2687,6 +2717,7 @@
     populateExamSelect();
     updateApiStatusUI();
     loadDemoForExam(el.examSelect.value);
+    loadPyqBank();
 
     // Event bindings
     el.examSelect.addEventListener("change", onExamChanged);

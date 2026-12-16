@@ -157,7 +157,7 @@ def generate_academic_research_report(
             "number": 1,
             "title": "Research Objective",
             "content": (
-                f"Prepared for Sudhir Tutorials Academic Research: conduct an evidence-backed analysis of documented historical {exam_name} {subject} "
+                f"Prepared with Exampoint AI Research Studio: conduct an evidence-backed analysis of documented historical {exam_name} {subject} "
                 f"question papers (up to a {years_window}-year target archive), extract strictly English-only canonical questions with source traceability, "
                 "and synthesize five methodologically distinct, blueprint-compliant sample papers with independent SymPy/Physics verification."
             ),
@@ -330,7 +330,7 @@ def generate_academic_research_report(
 
     return {
         "reportTitle": f"Academic Research Report — {exam_name} {subject} ({appearing_year})",
-        "institution": "Sudhir Tutorials — Exampoint AI Research Studio",
+        "institution": "Exampoint AI Research Studio",
         "generatedAtUtc": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
         "exam": exam_name,
         "subject": subject,

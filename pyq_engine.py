@@ -20,9 +20,12 @@ from difflib import SequenceMatcher
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
 import re
 import sqlite3
+import subprocess
+import tempfile
 import time
 from typing import Any, Callable
 
@@ -449,6 +452,10 @@ class PyqBank:
                     needs_manual_review INTEGER DEFAULT 0,
                     review_reason TEXT DEFAULT '',
                     has_diagram_or_table INTEGER DEFAULT 0,
+                    diagram_image TEXT DEFAULT '',
+                    svg_diagram TEXT DEFAULT '',
+                    diagram_spec_json TEXT DEFAULT '',
+                    diagram_description TEXT DEFAULT '',
                     language_audit TEXT DEFAULT 'english_only',
                     fingerprint TEXT NOT NULL,
                     archetype_sig TEXT NOT NULL,
@@ -489,6 +496,10 @@ class PyqBank:
                 ("needs_manual_review", "INTEGER DEFAULT 0"),
                 ("review_reason", "TEXT DEFAULT ''"),
                 ("has_diagram_or_table", "INTEGER DEFAULT 0"),
+                ("diagram_image", "TEXT DEFAULT ''"),
+                ("svg_diagram", "TEXT DEFAULT ''"),
+                ("diagram_spec_json", "TEXT DEFAULT ''"),
+                ("diagram_description", "TEXT DEFAULT ''"),
                 ("language_audit", "TEXT DEFAULT 'english_only'"),
             ]
             for col_name, col_def in migrations:
@@ -526,6 +537,10 @@ class PyqBank:
             "needsManualReview": bool(row["needs_manual_review"]),
             "reviewReason": row["review_reason"] or "",
             "hasDiagramOrTable": bool(row["has_diagram_or_table"]),
+            "diagramImage": row["diagram_image"] or "",
+            "svgDiagram": row["svg_diagram"] or "",
+            "diagramSpec": json.loads(row["diagram_spec_json"]) if row["diagram_spec_json"] else None,
+            "diagramDescription": row["diagram_description"] or "",
             "languageAudit": row["language_audit"] or "english_only",
             "fingerprint": row["fingerprint"],
             "archetypeSig": row["archetype_sig"],
@@ -724,9 +739,9 @@ class PyqBank:
                         question_text, marks, question_type, difficulty,
                         source_pdf, page_ref, verified_answer, solution_text, options_json,
                         extraction_confidence, verification_status, needs_manual_review,
-                        review_reason, has_diagram_or_table, language_audit,
+                        review_reason, has_diagram_or_table, diagram_image, svg_diagram, diagram_spec_json, diagram_description, language_audit,
                         fingerprint, archetype_sig, cluster_id, repetition_kind, source_kind, created_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         str(item.get("board") or default_board).strip() or default_exam,
@@ -753,7 +768,11 @@ class PyqBank:
                         ver_status,
                         1 if item["needsManualReview"] else 0,
                         item["reviewReason"],
-                        1 if item.get("hasDiagramOrTable") else 0,
+                        1 if (item.get("hasDiagramOrTable") or item.get("diagramImage") or item.get("svgDiagram") or item.get("diagramSpec")) else 0,
+                        str(item.get("diagramImage") or "")[:450000],
+                        str(item.get("svgDiagram") or "")[:30000],
+                        json.dumps(item["diagramSpec"], ensure_ascii=False) if isinstance(item.get("diagramSpec"), dict) else "",
+                        str(item.get("diagramDescription") or "")[:600],
                         lang_audit,
                         fp,
                         sig,
@@ -1057,18 +1076,33 @@ class PyqBank:
         academic_session: str = "",
         paper_set_code: str = "",
         page_numbers: list[int] | None = None,
+        rendered_pages: dict[int, bytes] | None = None,
         llm_extract_text_fn: Callable[[str, str], list[dict[str, Any]]] | None = None,
         llm_ocr_fn: Callable[[bytes, str, str], list[dict[str, Any]]] | None = None,
+        llm_page_fn: Callable[[str, bytes | None, str, str], list[dict[str, Any]]] | None = None,
     ) -> dict[str, Any]:
         """
-        Stage 1 (Non-destructive Preview): Extract English-Only questions from representative pages
-        of a bilingual Hindi+English PDF/image/text WITHOUT committing to SQLite yet.
-        Returns side-by-side original page excerpts + extracted English-only items + audit flags.
+        Stage 1 (Non-destructive Preview): Extract English-Only questions AND high-DPI diagram crops
+        from bilingual Hindi+English PDF/image/text WITHOUT committing to SQLite yet.
+        Returns side-by-side high-resolution page previews + cropped diagram PNGs + audit flags.
         """
         fname_low = str(filename or "").lower()
         preview_pages: list[dict[str, Any]] = []
         total_pages = 1
         ocr_used = False
+        rendered_pages = dict(rendered_pages or {})
+
+        def _attach_page_crops(items_list: list[dict[str, Any]], page_img_bytes: bytes | None) -> list[dict[str, Any]]:
+            if not page_img_bytes:
+                return items_list
+            for it in items_list:
+                bbox = it.get("diagramBBox")
+                if bbox and not it.get("diagramImage"):
+                    cropped = crop_png_normalized(page_img_bytes, bbox)
+                    if cropped:
+                        it["diagramImage"] = f"data:image/png;base64,{base64.b64encode(cropped).decode('ascii')}"
+                        it["hasDiagramOrTable"] = True
+            return items_list
 
         if plain_text.strip():
             raw_items = (
@@ -1082,13 +1116,14 @@ class PyqBank:
                     "pageNumber": 1,
                     "pageRef": "Text Input",
                     "originalExcerpt": plain_text.strip()[:3500],
+                    "pageImagePreview": "",
                     "hasDevanagariOnOriginalPage": contains_hindi_text(plain_text),
                     "extractedQuestions": audited,
                 }
             )
-        elif raw_bytes:
+        elif raw_bytes or rendered_pages:
             is_pdf = fname_low.endswith(".pdf") or mime_type == "application/pdf"
-            if is_pdf and PdfReader is not None:
+            if is_pdf and PdfReader is not None and raw_bytes:
                 reader = PdfReader(io.BytesIO(raw_bytes))
                 total_pages = len(reader.pages)
                 target_pages = (
@@ -1100,15 +1135,38 @@ class PyqBank:
                 for p_num in target_pages:
                     p_txt = (reader.pages[p_num - 1].extract_text() or "").strip()
                     p_ref = f"Page {p_num}"
-                    if len(p_txt) < 60:
+                    page_png = rendered_pages.get(p_num) or render_pdf_page_png(raw_bytes, p_num, dpi=240)
+                    page_preview_url = (
+                        f"data:image/png;base64,{base64.b64encode(page_png).decode('ascii')}"
+                        if page_png
+                        else ""
+                    )
+
+                    if llm_page_fn and page_png:
+                        ocr_used = ocr_used or len(p_txt) < 60
+                        raw_items = llm_page_fn(p_txt, page_png, "image/png", p_ref)
+                        _attach_page_crops(raw_items, page_png)
+                        audited = [audit_bilingual_english_only({**it, "pageRef": it.get("pageRef") or p_ref}) for it in raw_items]
+                        preview_pages.append(
+                            {
+                                "pageNumber": p_num,
+                                "pageRef": p_ref,
+                                "originalExcerpt": p_txt[:3500] or f"[High-DPI rendered {p_ref}]",
+                                "pageImagePreview": page_preview_url,
+                                "hasDevanagariOnOriginalPage": contains_hindi_text(p_txt) or len(p_txt) < 60,
+                                "extractedQuestions": audited,
+                            }
+                        )
+                    elif len(p_txt) < 60:
                         sparse_pages.append(p_num)
-                        if llm_ocr_fn:
-                            continue  # handled by OCR below
+                        if llm_ocr_fn and not page_png:
+                            continue  # handled by full-PDF OCR below
                         preview_pages.append(
                             {
                                 "pageNumber": p_num,
                                 "pageRef": p_ref,
                                 "originalExcerpt": p_txt or "[Scanned / image-based page with minimal embedded text]",
+                                "pageImagePreview": page_preview_url,
                                 "hasDevanagariOnOriginalPage": contains_hindi_text(p_txt),
                                 "extractedQuestions": [
                                     audit_bilingual_english_only(
@@ -1129,12 +1187,14 @@ class PyqBank:
                             if llm_extract_text_fn
                             else fallback_extract_bilingual_page_text(p_txt, p_ref)
                         )
+                        _attach_page_crops(raw_items, page_png)
                         audited = [audit_bilingual_english_only({**it, "pageRef": it.get("pageRef") or p_ref}) for it in raw_items]
                         preview_pages.append(
                             {
                                 "pageNumber": p_num,
                                 "pageRef": p_ref,
                                 "originalExcerpt": p_txt[:3500],
+                                "pageImagePreview": page_preview_url,
                                 "hasDevanagariOnOriginalPage": contains_hindi_text(p_txt),
                                 "extractedQuestions": audited,
                             }
@@ -1150,20 +1210,47 @@ class PyqBank:
                             "pageNumber": sparse_pages[0],
                             "pageRef": p_label,
                             "originalExcerpt": f"[Multimodal OCR processed scanned {p_label} of {filename}]",
+                            "pageImagePreview": "",
                             "hasDevanagariOnOriginalPage": True,
                             "extractedQuestions": audited,
                         }
                     )
-            elif llm_ocr_fn:
+            elif rendered_pages and llm_page_fn:
+                ocr_used = True
+                total_pages = max(rendered_pages.keys())
+                for p_num in sorted(rendered_pages.keys()):
+                    p_ref = f"Page {p_num}"
+                    page_png = rendered_pages[p_num]
+                    raw_items = llm_page_fn("", page_png, "image/png", p_ref)
+                    _attach_page_crops(raw_items, page_png)
+                    audited = [audit_bilingual_english_only({**it, "pageRef": it.get("pageRef") or p_ref}) for it in raw_items]
+                    preview_pages.append(
+                        {
+                            "pageNumber": p_num,
+                            "pageRef": p_ref,
+                            "originalExcerpt": f"[High-DPI rendered {p_ref} of {filename}]",
+                            "pageImagePreview": f"data:image/png;base64,{base64.b64encode(page_png).decode('ascii')}",
+                            "hasDevanagariOnOriginalPage": True,
+                            "extractedQuestions": audited,
+                        }
+                    )
+            elif raw_bytes and llm_ocr_fn:
                 ocr_used = True
                 mtype = mime_type or ("application/pdf" if is_pdf else "image/png" if fname_low.endswith(".png") else "image/jpeg")
                 ocr_items = llm_ocr_fn(raw_bytes, mtype, "Scanned Document")
+                _attach_page_crops(ocr_items, raw_bytes if mtype.startswith("image/") else None)
                 audited = [audit_bilingual_english_only(it) for it in ocr_items]
+                img_prev = (
+                    f"data:{mtype};base64,{base64.b64encode(raw_bytes).decode('ascii')}"
+                    if mtype.startswith("image/")
+                    else ""
+                )
                 preview_pages.append(
                     {
                         "pageNumber": 1,
                         "pageRef": "Scanned Document",
                         "originalExcerpt": f"[Multimodal OCR processed {filename}]",
+                        "pageImagePreview": img_prev,
                         "hasDevanagariOnOriginalPage": True,
                         "extractedQuestions": audited,
                     }
@@ -1270,8 +1357,10 @@ class PyqBank:
         exam_year: int | None = None,
         academic_session: str = "",
         paper_set_code: str = "",
+        rendered_pages: dict[int, bytes] | None = None,
         llm_extract_text_fn: Callable[[str, str], list[dict[str, Any]]] | None = None,
         llm_ocr_fn: Callable[[bytes, str, str], list[dict[str, Any]]] | None = None,
+        llm_page_fn: Callable[[str, bytes | None, str, str], list[dict[str, Any]]] | None = None,
     ) -> dict[str, Any]:
         """Direct extraction + bilingual validation + storage (preserves legacy ingest API)."""
         preview = self.preview_document_extraction(
@@ -1284,8 +1373,10 @@ class PyqBank:
             exam_year=exam_year,
             academic_session=academic_session,
             paper_set_code=paper_set_code,
+            rendered_pages=rendered_pages,
             llm_extract_text_fn=llm_extract_text_fn,
             llm_ocr_fn=llm_ocr_fn,
+            llm_page_fn=llm_page_fn,
         )
         commit_res = self.commit_reviewed_questions(
             questions=preview["questions"],
@@ -1307,6 +1398,193 @@ class PyqBank:
             "hindiSegmentsExcluded": preview["hindiSegmentsExcluded"],
             "devanagariRemainingCount": preview["devanagariRemainingCount"],
         }
+
+
+_PDF_TOOL_BIN: str | None = None
+_PDF_TOOL_TRIED = False
+
+_OBJC_PDF_TOOL_SRC = r'''#import <Foundation/Foundation.h>
+#import <PDFKit/PDFKit.h>
+#import <AppKit/AppKit.h>
+
+static NSData *pngDataFromBitmap(NSBitmapImageRep *rep) {
+    return [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+}
+
+int main(int argc, const char * argv[]) {
+    @autoreleasepool {
+        if (argc < 2) return 2;
+        NSString *cmd = [NSString stringWithUTF8String:argv[1]];
+        if ([cmd isEqualToString:@"render"] && argc >= 5) {
+            NSString *pdfPath = [NSString stringWithUTF8String:argv[2]];
+            int pageIdx = atoi(argv[3]) - 1;
+            NSString *outPath = [NSString stringWithUTF8String:argv[4]];
+            double dpi = (argc >= 6) ? atof(argv[5]) : 240.0;
+            if (dpi < 72.0) dpi = 240.0;
+            NSURL *url = [NSURL fileURLWithPath:pdfPath];
+            PDFDocument *doc = [[PDFDocument alloc] initWithURL:url];
+            if (!doc || pageIdx < 0 || pageIdx >= (int)[doc pageCount]) return 3;
+            PDFPage *page = [doc pageAtIndex:(NSUInteger)pageIdx];
+            NSRect box = [page boundsForBox:kPDFDisplayBoxCropBox];
+            if (NSIsEmptyRect(box)) box = [page boundsForBox:kPDFDisplayBoxMediaBox];
+            double scale = dpi / 72.0;
+            NSInteger pxW = MAX(100, (NSInteger)llround(box.size.width * scale));
+            NSInteger pxH = MAX(100, (NSInteger)llround(box.size.height * scale));
+            NSBitmapImageRep *rep = [[NSBitmapImageRep alloc]
+                initWithBitmapDataPlanes:NULL
+                              pixelsWide:pxW
+                              pixelsHigh:pxH
+                           bitsPerSample:8
+                         samplesPerPixel:4
+                                hasAlpha:YES
+                                isPlanar:NO
+                          colorSpaceName:NSCalibratedRGBColorSpace
+                             bytesPerRow:0
+                            bitsPerPixel:0];
+            if (!rep) return 4;
+            NSGraphicsContext *ctx = [NSGraphicsContext graphicsContextWithBitmapImageRep:rep];
+            [NSGraphicsContext saveGraphicsState];
+            [NSGraphicsContext setCurrentContext:ctx];
+            CGContextRef cg = [ctx CGContext];
+            CGContextSetRGBFillColor(cg, 1.0, 1.0, 1.0, 1.0);
+            CGContextFillRect(cg, CGRectMake(0, 0, pxW, pxH));
+            CGContextSetInterpolationQuality(cg, kCGInterpolationHigh);
+            CGContextScaleCTM(cg, scale, scale);
+            [page drawWithBox:kPDFDisplayBoxCropBox toContext:cg];
+            [NSGraphicsContext restoreGraphicsState];
+            NSData *png = pngDataFromBitmap(rep);
+            return [png writeToFile:outPath atomically:YES] ? 0 : 5;
+        } else if ([cmd isEqualToString:@"crop"] && argc >= 8) {
+            NSString *srcPath = [NSString stringWithUTF8String:argv[2]];
+            double ymin = atof(argv[3]) / 1000.0;
+            double xmin = atof(argv[4]) / 1000.0;
+            double ymax = atof(argv[5]) / 1000.0;
+            double xmax = atof(argv[6]) / 1000.0;
+            NSString *outPath = [NSString stringWithUTF8String:argv[7]];
+            NSImage *img = [[NSImage alloc] initWithContentsOfFile:srcPath];
+            if (!img) return 6;
+            NSBitmapImageRep *srcRep = nil;
+            for (NSImageRep *r in [img representations]) {
+                if ([r isKindOfClass:[NSBitmapImageRep class]]) { srcRep = (NSBitmapImageRep *)r; break; }
+            }
+            if (!srcRep) {
+                NSData *tiff = [img TIFFRepresentation];
+                srcRep = [NSBitmapImageRep imageRepWithData:tiff];
+            }
+            if (!srcRep) return 7;
+            NSInteger W = [srcRep pixelsWide];
+            NSInteger H = [srcRep pixelsHigh];
+            double pad = 0.015;
+            xmin = MAX(0.0, xmin - pad); ymin = MAX(0.0, ymin - pad);
+            xmax = MIN(1.0, xmax + pad); ymax = MIN(1.0, ymax + pad);
+            if (xmax <= xmin + 0.01 || ymax <= ymin + 0.01) return 8;
+            NSInteger cx = (NSInteger)llround(xmin * W);
+            NSInteger cy = (NSInteger)llround(ymin * H);
+            NSInteger cw = MAX(24, (NSInteger)llround((xmax - xmin) * W));
+            NSInteger ch = MAX(24, (NSInteger)llround((ymax - ymin) * H));
+            if (cx + cw > W) cw = W - cx;
+            if (cy + ch > H) ch = H - cy;
+            CGImageRef sub = CGImageCreateWithImageInRect([srcRep CGImage], CGRectMake(cx, cy, cw, ch));
+            if (!sub) return 9;
+            NSBitmapImageRep *outRep = [[NSBitmapImageRep alloc] initWithCGImage:sub];
+            CGImageRelease(sub);
+            NSData *png = pngDataFromBitmap(outRep);
+            return [png writeToFile:outPath atomically:YES] ? 0 : 10;
+        }
+        return 2;
+    }
+}
+'''
+
+
+def _get_native_pdf_tool() -> str | None:
+    """Compile and cache a tiny macOS PDFKit/CoreGraphics high-DPI renderer + cropper if clang is present."""
+    global _PDF_TOOL_BIN, _PDF_TOOL_TRIED
+    if _PDF_TOOL_TRIED:
+        return _PDF_TOOL_BIN if (_PDF_TOOL_BIN and os.path.exists(_PDF_TOOL_BIN)) else None
+    _PDF_TOOL_TRIED = True
+    tmp_dir = Path(tempfile.gettempdir()) / "exampoint_pdf_tool_cache"
+    tmp_dir.mkdir(parents=True, exist_ok=True)
+    bin_path = tmp_dir / "exampoint_pdf_tool_v1"
+    if bin_path.exists() and os.access(bin_path, os.X_OK):
+        _PDF_TOOL_BIN = str(bin_path)
+        return _PDF_TOOL_BIN
+    src_path = tmp_dir / "exampoint_pdf_tool_v1.m"
+    src_path.write_text(_OBJC_PDF_TOOL_SRC, encoding="utf-8")
+    try:
+        res = subprocess.run(
+            [
+                "clang",
+                "-O2",
+                "-fobjc-arc",
+                f"-fmodules-cache-path={tmp_dir}",
+                "-framework",
+                "Foundation",
+                "-framework",
+                "PDFKit",
+                "-framework",
+                "AppKit",
+                str(src_path),
+                "-o",
+                str(bin_path),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=25,
+        )
+        if res.returncode == 0 and bin_path.exists():
+            _PDF_TOOL_BIN = str(bin_path)
+            return _PDF_TOOL_BIN
+    except Exception:
+        pass
+    return None
+
+
+def render_pdf_page_png(pdf_bytes: bytes, page_num: int, dpi: int = 240) -> bytes | None:
+    """Render a 1-based PDF page cleanly onto crisp white PNG bytes at high DPI."""
+    tool = _get_native_pdf_tool()
+    if not tool or not pdf_bytes or page_num < 1:
+        return None
+    try:
+        with tempfile.TemporaryDirectory() as d:
+            pdf_p = os.path.join(d, "doc.pdf")
+            png_p = os.path.join(d, f"p{page_num}.png")
+            Path(pdf_p).write_bytes(pdf_bytes)
+            r = subprocess.run(
+                [tool, "render", pdf_p, str(page_num), png_p, str(dpi)],
+                capture_output=True,
+                timeout=20,
+            )
+            if r.returncode == 0 and os.path.exists(png_p):
+                return Path(png_p).read_bytes()
+    except Exception:
+        return None
+    return None
+
+
+def crop_png_normalized(img_bytes: bytes, bbox: list[Any] | tuple[Any, ...]) -> bytes | None:
+    """Crop normalized [ymin, xmin, ymax, xmax] (0..1000) out of PNG/JPEG bytes cleanly."""
+    tool = _get_native_pdf_tool()
+    if not tool or not img_bytes or not isinstance(bbox, (list, tuple)) or len(bbox) != 4:
+        return None
+    try:
+        ymin, xmin, ymax, xmax = [float(x) for x in bbox]
+        if ymax <= ymin + 10 or xmax <= xmin + 10:
+            return None
+        with tempfile.TemporaryDirectory() as d:
+            src_p = os.path.join(d, "src.img")
+            out_p = os.path.join(d, "crop.png")
+            Path(src_p).write_bytes(img_bytes)
+            r = subprocess.run(
+                [tool, "crop", src_p, str(ymin), str(xmin), str(ymax), str(xmax), out_p],
+                capture_output=True,
+                timeout=15,
+            )
+            if r.returncode == 0 and os.path.exists(out_p):
+                return Path(out_p).read_bytes()
+    except Exception:
+        return None
+    return None
 
 
 def decode_base64_payload(data_url_or_b64: str) -> tuple[bytes, str]:

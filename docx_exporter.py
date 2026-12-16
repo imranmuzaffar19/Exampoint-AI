@@ -8,8 +8,12 @@ third-party dependencies:
   Part 2: Suggested Answer Key & Detailed Solutions (starts on a new page)
 """
 
+from __future__ import annotations
+
+import base64
 import io
 import re
+import struct
 from xml.sax.saxutils import escape as xml_escape
 import zipfile
 
@@ -18,6 +22,7 @@ CONTENT_TYPES_XML = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
   <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
   <Default Extension="xml" ContentType="application/xml"/>
+  <Default Extension="png" ContentType="image/png"/>
   <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
   <Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>
 </Types>
@@ -298,10 +303,78 @@ def _p(
     return f"<w:p><w:pPr>{''.join(ppr_parts)}</w:pPr>{''.join(runs)}</w:p>"
 
 
-def _render_paper_paragraphs(paper: dict, include_solutions: bool = True) -> list[str]:
-    """Convert one sample paper dictionary into OOXML paragraphs."""
+def _extract_png_bytes_and_emus(q_obj: dict) -> tuple[bytes, int, int] | None:
+    """Decode question/OR diagramPng or diagramImage data URL and compute proportional Word EMU dimensions."""
+    if not isinstance(q_obj, dict):
+        return None
+    raw = str(q_obj.get("diagramPng") or q_obj.get("diagramImage") or "").strip()
+    if not raw.startswith("data:image/png;base64,"):
+        return None
+    try:
+        png_bytes = base64.b64decode(raw.split(",", 1)[1])
+        if len(png_bytes) < 24 or png_bytes[:8] != b"\x89PNG\r\n\x1a\n":
+            return None
+        w_px, h_px = struct.unpack(">II", png_bytes[16:24])
+        if w_px <= 0 or h_px <= 0:
+            return None
+        max_w_emu = 3657600
+        cx = min(max_w_emu, w_px * 9525)
+        cy = max(250000, int(round(cx * (h_px / float(w_px)))))
+        max_h_emu = 2900000
+        if cy > max_h_emu:
+            cx = int(round(cx * (max_h_emu / float(cy))))
+            cy = max_h_emu
+        return png_bytes, cx, cy
+    except Exception:
+        return None
+
+
+def _drawing_paragraph(rel_id: str, pic_id: int, cx: int, cy: int) -> str:
+    """Build an OOXML centered DrawingML inline PNG paragraph."""
+    return (
+        '<w:p><w:pPr><w:spacing w:before="40" w:after="80"/><w:jc w:val="center"/></w:pPr>'
+        "<w:r><w:drawing>"
+        '<wp:inline distT="0" distB="0" distL="0" distR="0" '
+        'xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing">'
+        f'<wp:extent cx="{cx}" cy="{cy}"/>'
+        f'<wp:docPr id="{pic_id}" name="Diagram {pic_id}"/>'
+        '<a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'
+        '<a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">'
+        '<pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture">'
+        f'<pic:nvPicPr><pic:cNvPr id="{pic_id}" name="diagram_{pic_id}.png"/><pic:cNvPicPr/></pic:nvPicPr>'
+        f'<pic:blipFill><a:blip r:embed="{rel_id}" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"/>'
+        "<a:stretch><a:fillRect/></a:stretch></pic:blipFill>"
+        f'<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm>'
+        '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr>'
+        "</pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>"
+    )
+
+
+def _render_paper_paragraphs(
+    paper: dict,
+    include_solutions: bool = True,
+    media_entries: list[tuple[str, bytes]] | None = None,
+) -> list[str]:
+    """Convert one sample paper dictionary into OOXML paragraphs (and collect diagram PNGs if provided)."""
     paper = normalize_paper_math(dict(paper))
     paras: list[str] = []
+
+    def _maybe_append_diagram(q_obj: dict) -> None:
+        if media_entries is not None:
+            decoded = _extract_png_bytes_and_emus(q_obj)
+            if decoded is not None:
+                png_bytes, cx, cy = decoded
+                idx = len(media_entries) + 1
+                rel_id = f"rIdImg{idx}"
+                media_entries.append((f"media/image{idx}.png", png_bytes))
+                paras.append(_drawing_paragraph(rel_id, idx, cx, cy))
+                return
+        desc = str(q_obj.get("diagramDescription") or "").strip()
+        spec = q_obj.get("diagramSpec")
+        if desc:
+            paras.append(_p(f"[Diagram: {desc}]", italic=True, align="center", size_half_pts=18, space_after=60))
+        elif isinstance(spec, dict) and spec.get("type"):
+            paras.append(_p(f"[Diagram: {spec.get('type')}]", italic=True, align="center", size_half_pts=18, space_after=60))
 
     exam = paper.get("exam") or "Board Examination"
     subject = paper.get("subject") or ""
@@ -366,6 +439,7 @@ def _render_paper_paragraphs(paper: dict, include_solutions: bool = True) -> lis
             q_text = q.get("questionText") or ""
             marks_tag = f"  [{q_marks} Mark{'s' if str(q_marks) != '1' else ''}]" if q_marks is not None else ""
             paras.append(_p(f"Q{q_num}. {q_text}{marks_tag}", bold=False, size_half_pts=22, space_before=80, space_after=60))
+            _maybe_append_diagram(q)
 
             options = q.get("options") or []
             for opt_idx, opt in enumerate(options):
@@ -377,6 +451,7 @@ def _render_paper_paragraphs(paper: dict, include_solutions: bool = True) -> lis
             if isinstance(or_q, dict) and or_q.get("questionText"):
                 paras.append(_p("OR", bold=True, align="center", size_half_pts=20, space_before=40, space_after=40))
                 paras.append(_p(f"    {or_q['questionText']}{marks_tag}", size_half_pts=22, space_after=80))
+                _maybe_append_diagram(or_q)
 
     # Separate Suggested Answer Key & Detailed Solutions on a new page
     if include_solutions:
@@ -415,16 +490,30 @@ def _render_paper_paragraphs(paper: dict, include_solutions: bool = True) -> lis
 
 
 def build_papers_docx_bytes(papers: list[dict], include_solutions: bool = True) -> bytes:
-    """Build a valid .docx binary containing 1 or more board-formatted sample papers."""
+    """Build a valid .docx binary containing 1 or more board-formatted sample papers (with embedded diagrams)."""
     all_paragraphs: list[str] = []
+    media_entries: list[tuple[str, bytes]] = []
     for idx, paper in enumerate(papers):
         if idx > 0:
             all_paragraphs.append(_p("", page_break_before=True, space_after=0))
-        all_paragraphs.extend(_render_paper_paragraphs(paper, include_solutions=include_solutions))
+        all_paragraphs.extend(_render_paper_paragraphs(paper, include_solutions=include_solutions, media_entries=media_entries))
+
+    rels_extra = "".join(
+        f'<Relationship Id="rIdImg{i}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="{target}"/>'
+        for i, (target, _) in enumerate(media_entries, 1)
+    )
+    doc_rels_xml = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>'
+        + rels_extra
+        + "</Relationships>"
+    )
 
     document_xml = (
         '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
-        '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+        '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" '
+        'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
         "<w:body>"
         + "".join(all_paragraphs)
         + '<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1080" w:right="1080" w:bottom="1080" w:left="1080"/></w:sectPr>'
@@ -435,7 +524,9 @@ def build_papers_docx_bytes(papers: list[dict], include_solutions: bool = True) 
     with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         zf.writestr("[Content_Types].xml", CONTENT_TYPES_XML.strip())
         zf.writestr("_rels/.rels", RELS_XML.strip())
-        zf.writestr("word/_rels/document.xml.rels", DOCUMENT_RELS_XML.strip())
+        zf.writestr("word/_rels/document.xml.rels", doc_rels_xml)
         zf.writestr("word/styles.xml", STYLES_XML.strip())
+        for target, png_bytes in media_entries:
+            zf.writestr(f"word/{target}", png_bytes)
         zf.writestr("word/document.xml", document_xml)
     return buf.getvalue()

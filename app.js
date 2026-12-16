@@ -786,27 +786,69 @@
     }
   }
 
-  function renderQuestionDiagramSvg(q) {
+  function getQuestionDiagramSvgMarkup(q) {
     if (typeof q?.svgDiagram === "string" && q.svgDiagram.trim().startsWith("<svg") && !/<script/i.test(q.svgDiagram)) {
-      return `<div class="q-diagram-box">${q.svgDiagram.trim()}</div>`;
+      return q.svgDiagram.trim();
     }
     const spec = q?.diagramSpec;
     if (!spec || !spec.type) return "";
     const t = String(spec.type).toLowerCase();
     const lbls = spec.labels || {};
-    let svgInner = "";
+    const stroke = "#0f172a";
     if (t.includes("wheatstone")) {
-      svgInner = `<svg viewBox="0 0 280 150" width="260" height="140" role="img" aria-label="Wheatstone Bridge"><line x1="30" y1="75" x2="140" y2="20" stroke="currentColor" stroke-width="1.6"/><line x1="140" y1="20" x2="250" y2="75" stroke="currentColor" stroke-width="1.6"/><line x1="30" y1="75" x2="140" y2="130" stroke="currentColor" stroke-width="1.6"/><line x1="140" y1="130" x2="250" y2="75" stroke="currentColor" stroke-width="1.6"/><line x1="140" y1="20" x2="140" y2="130" stroke="currentColor" stroke-width="1.4" stroke-dasharray="4 3"/><circle cx="140" cy="75" r="13" fill="none" stroke="currentColor" stroke-width="1.6"/><text x="135" y="80" font-size="12" fill="currentColor">G</text><text x="68" y="40" font-size="11" fill="currentColor">${escapeHtml(lbls.R1 || "R1")}</text><text x="192" y="40" font-size="11" fill="currentColor">${escapeHtml(lbls.R2 || "R2")}</text><text x="68" y="118" font-size="11" fill="currentColor">${escapeHtml(lbls.R3 || "R3")}</text><text x="192" y="118" font-size="11" fill="currentColor">${escapeHtml(lbls.R4 || "R4")}</text></svg>`;
-    } else if (t.includes("lcr")) {
-      svgInner = `<svg viewBox="0 0 320 110" width="300" height="104" role="img" aria-label="Series LCR Circuit"><polyline points="20,40 50,40 58,28 66,52 74,28 82,52 90,40 120,40" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M120 40 C128 22, 138 22, 144 40 C150 22, 160 22, 166 40 C172 22, 182 22, 188 40" fill="none" stroke="currentColor" stroke-width="1.6"/><line x1="188" y1="40" x2="224" y2="40" stroke="currentColor" stroke-width="1.6"/><line x1="224" y1="24" x2="224" y2="56" stroke="currentColor" stroke-width="2"/><line x1="234" y1="24" x2="234" y2="56" stroke="currentColor" stroke-width="2"/><polyline points="234,40 295,40 295,90 20,90 20,40" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="158" cy="90" r="13" fill="#fff" stroke="currentColor" stroke-width="1.6"/><text x="150" y="94" font-size="12" fill="currentColor">~</text><text x="66" y="22" font-size="11" fill="currentColor">${escapeHtml(lbls.R || "R")}</text><text x="150" y="20" font-size="11" fill="currentColor">${escapeHtml(lbls.L || "L")}</text><text x="223" y="18" font-size="11" fill="currentColor">${escapeHtml(lbls.C || "C")}</text></svg>`;
-    } else if (t.includes("lens") || t.includes("optics")) {
-      svgInner = `<svg viewBox="0 0 300 120" width="280" height="112" role="img" aria-label="Optical Lens Diagram"><line x1="15" y1="60" x2="285" y2="60" stroke="currentColor" stroke-width="1.2" stroke-dasharray="5 3"/><path d="M150 15 Q168 60 150 105 Q132 60 150 15 Z" fill="none" stroke="currentColor" stroke-width="1.8"/><line x1="65" y1="60" x2="65" y2="28" stroke="currentColor" stroke-width="2"/><polyline points="65,28 150,28 245,86" fill="none" stroke="currentColor" stroke-width="1.4"/><line x1="65" y1="28" x2="245" y2="86" stroke="currentColor" stroke-width="1.4"/><text x="145" y="116" font-size="11" fill="currentColor">O</text><text x="192" y="73" font-size="11" fill="currentColor">F</text></svg>`;
-    } else if (t.includes("prism")) {
-      svgInner = `<svg viewBox="0 0 240 130" width="230" height="122" role="img" aria-label="Glass Prism"><polygon points="120,20 55,110 185,110" fill="none" stroke="currentColor" stroke-width="1.8"/><polyline points="20,82 82,72 158,72 220,96" fill="none" stroke="currentColor" stroke-width="1.5"/><text x="115" y="42" font-size="11" fill="currentColor">${escapeHtml(lbls.A || "A")}</text></svg>`;
-    } else if (t.includes("parabola") || t.includes("curve")) {
-      svgInner = `<svg viewBox="0 0 240 140" width="230" height="132" role="img" aria-label="Coordinate Curve"><line x1="20" y1="115" x2="220" y2="115" stroke="currentColor" stroke-width="1.4"/><line x1="60" y1="15" x2="60" y2="130" stroke="currentColor" stroke-width="1.4"/><path d="M60 115 Q125 25 205 22" fill="none" stroke="currentColor" stroke-width="1.8"/><text x="210" y="110" font-size="11" fill="currentColor">X</text><text x="65" y="25" font-size="11" fill="currentColor">Y</text></svg>`;
+      return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 170" width="280" height="158" role="img" aria-label="Wheatstone Bridge"><line x1="35" y1="85" x2="150" y2="25" stroke="${stroke}" stroke-width="1.8"/><line x1="150" y1="25" x2="265" y2="85" stroke="${stroke}" stroke-width="1.8"/><line x1="35" y1="85" x2="150" y2="145" stroke="${stroke}" stroke-width="1.8"/><line x1="150" y1="145" x2="265" y2="85" stroke="${stroke}" stroke-width="1.8"/><line x1="150" y1="25" x2="150" y2="145" stroke="${stroke}" stroke-width="1.4" stroke-dasharray="4 3"/><circle cx="150" cy="85" r="14" fill="#ffffff" stroke="${stroke}" stroke-width="1.8"/><text x="145" y="90" font-size="12" font-weight="700" fill="${stroke}">G</text><text x="68" y="46" font-size="11" fill="${stroke}">${escapeHtml(lbls.R1 || "P")}</text><text x="208" y="46" font-size="11" fill="${stroke}">${escapeHtml(lbls.R2 || "Q")}</text><text x="68" y="132" font-size="11" fill="${stroke}">${escapeHtml(lbls.R3 || "R")}</text><text x="208" y="132" font-size="11" fill="${stroke}">${escapeHtml(lbls.R4 || "S")}</text><circle cx="35" cy="85" r="3.5" fill="${stroke}"/><circle cx="265" cy="85" r="3.5" fill="${stroke}"/><text x="18" y="89" font-size="11" font-weight="700" fill="${stroke}">A</text><text x="274" y="89" font-size="11" font-weight="700" fill="${stroke}">C</text></svg>`;
     }
-    return svgInner ? `<div class="q-diagram-box">${svgInner}</div>` : "";
+    if (t.includes("lcr") || t.includes("rlc")) {
+      return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 340 130" width="320" height="122" role="img" aria-label="Series LCR Circuit"><line x1="22" y1="45" x2="55" y2="45" stroke="${stroke}" stroke-width="1.8"/><polyline points="55,45 63,32 71,58 79,32 87,58 95,32 103,45" fill="none" stroke="${stroke}" stroke-width="1.8"/><line x1="103" y1="45" x2="128" y2="45" stroke="${stroke}" stroke-width="1.8"/><path d="M128 45 C135 24, 146 24, 152 45 C158 24, 169 24, 175 45 C181 24, 192 24, 198 45" fill="none" stroke="${stroke}" stroke-width="1.8"/><line x1="198" y1="45" x2="238" y2="45" stroke="${stroke}" stroke-width="1.8"/><line x1="238" y1="27" x2="238" y2="63" stroke="${stroke}" stroke-width="2.2"/><line x1="250" y1="27" x2="250" y2="63" stroke="${stroke}" stroke-width="2.2"/><polyline points="250,45 312,45 312,102 22,102 22,45" fill="none" stroke="${stroke}" stroke-width="1.8"/><circle cx="168" cy="102" r="14" fill="#ffffff" stroke="${stroke}" stroke-width="1.8"/><text x="163" y="106" font-size="14" font-weight="700" fill="${stroke}">~</text><text x="70" y="24" font-size="11" fill="${stroke}">${escapeHtml(lbls.R || "R")}</text><text x="155" y="22" font-size="11" fill="${stroke}">${escapeHtml(lbls.L || "L")}</text><text x="235" y="20" font-size="11" fill="${stroke}">${escapeHtml(lbls.C || "C")}</text><text x="188" y="122" font-size="11" fill="${stroke}">${escapeHtml(lbls.V || "V = V₀ sin ωt")}</text></svg>`;
+    }
+    if (t.includes("capacitor")) {
+      return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 140" width="300" height="130" role="img" aria-label="Capacitor Network"><line x1="25" y1="70" x2="80" y2="70" stroke="${stroke}" stroke-width="1.8"/><line x1="80" y1="35" x2="80" y2="105" stroke="${stroke}" stroke-width="1.8"/><line x1="220" y1="35" x2="220" y2="105" stroke="${stroke}" stroke-width="1.8"/><line x1="220" y1="70" x2="295" y2="70" stroke="${stroke}" stroke-width="1.8"/><line x1="80" y1="35" x2="145" y2="35" stroke="${stroke}" stroke-width="1.8"/><line x1="155" y1="35" x2="220" y2="35" stroke="${stroke}" stroke-width="1.8"/><line x1="145" y1="20" x2="145" y2="50" stroke="${stroke}" stroke-width="2.2"/><line x1="155" y1="20" x2="155" y2="50" stroke="${stroke}" stroke-width="2.2"/><line x1="80" y1="105" x2="145" y2="105" stroke="${stroke}" stroke-width="1.8"/><line x1="155" y1="105" x2="220" y2="105" stroke="${stroke}" stroke-width="1.8"/><line x1="145" y1="90" x2="145" y2="120" stroke="${stroke}" stroke-width="2.2"/><line x1="155" y1="90" x2="155" y2="120" stroke="${stroke}" stroke-width="2.2"/><text x="142" y="16" font-size="11" fill="${stroke}">${escapeHtml(lbls.C1 || "C₁")}</text><text x="142" y="84" font-size="11" fill="${stroke}">${escapeHtml(lbls.C2 || "C₂")}</text><text x="12" y="74" font-size="11" font-weight="700" fill="${stroke}">A</text><text x="299" y="74" font-size="11" font-weight="700" fill="${stroke}">B</text></svg>`;
+    }
+    if (t.includes("resistor") || t.includes("circuit")) {
+      return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 140" width="300" height="130" role="img" aria-label="Resistor Circuit"><polyline points="40,35 120,35 128,23 136,47 144,23 152,47 160,35 280,35 280,105 170,105" fill="none" stroke="${stroke}" stroke-width="1.8"/><polyline points="40,35 40,105 150,105" fill="none" stroke="${stroke}" stroke-width="1.8"/><line x1="150" y1="88" x2="150" y2="122" stroke="${stroke}" stroke-width="2.4"/><line x1="168" y1="96" x2="168" y2="114" stroke="${stroke}" stroke-width="1.8"/><text x="132" y="18" font-size="11" fill="${stroke}">${escapeHtml(lbls.R || "R")}</text><text x="148" y="134" font-size="11" fill="${stroke}">${escapeHtml(lbls.V || "E")}</text></svg>`;
+    }
+    if (t.includes("rectifier") || t.includes("diode")) {
+      return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 340 150" width="320" height="140" role="img" aria-label="PN Junction Rectifier"><line x1="25" y1="45" x2="25" y2="105" stroke="${stroke}" stroke-width="1.8"/><line x1="65" y1="35" x2="65" y2="115" stroke="${stroke}" stroke-width="2"/><line x1="72" y1="35" x2="72" y2="115" stroke="${stroke}" stroke-width="2"/><line x1="85" y1="35" x2="85" y2="115" stroke="${stroke}" stroke-width="2"/><line x1="85" y1="42" x2="140" y2="42" stroke="${stroke}" stroke-width="1.8"/><polygon points="140,30 140,54 164,42" fill="${stroke}"/><line x1="164" y1="29" x2="164" y2="55" stroke="${stroke}" stroke-width="2.2"/><polyline points="164,42 260,42 260,65 250,71 270,79 250,87 270,95 260,101 260,115 85,115" fill="none" stroke="${stroke}" stroke-width="1.8"/><text x="145" y="23" font-size="11" fill="${stroke}">D</text><text x="276" y="84" font-size="11" fill="${stroke}">${escapeHtml(lbls.RL || "R_L")}</text></svg>`;
+    }
+    if (t.includes("mirror")) {
+      return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 140" width="300" height="130" role="img" aria-label="Spherical Mirror Ray Diagram"><line x1="20" y1="75" x2="290" y2="75" stroke="${stroke}" stroke-width="1.2" stroke-dasharray="5 3"/><path d="M235 20 Q262 75 235 130" fill="none" stroke="${stroke}" stroke-width="2.4"/><line x1="75" y1="75" x2="75" y2="38" stroke="#1d4ed8" stroke-width="2.2"/><polyline points="75,38 248,38 155,75" fill="none" stroke="#dc2626" stroke-width="1.4"/><line x1="75" y1="38" x2="245" y2="75" fill="none" stroke="#dc2626" stroke-width="1.4"/><circle cx="165" cy="75" r="2.8" fill="${stroke}"/><circle cx="110" cy="75" r="2.8" fill="${stroke}"/><text x="161" y="92" font-size="11" fill="${stroke}">F</text><text x="106" y="92" font-size="11" fill="${stroke}">C</text><text x="255" y="72" font-size="11" fill="${stroke}">P</text></svg>`;
+    }
+    if (t.includes("lens") || t.includes("optics")) {
+      return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 135" width="300" height="126" role="img" aria-label="Optical Lens Diagram"><line x1="15" y1="68" x2="305" y2="68" stroke="${stroke}" stroke-width="1.2" stroke-dasharray="5 3"/><path d="M160 16 Q180 68 160 120 Q140 68 160 16 Z" fill="rgba(59,130,246,0.08)" stroke="${stroke}" stroke-width="1.8"/><line x1="65" y1="68" x2="65" y2="32" stroke="#1d4ed8" stroke-width="2.2"/><polyline points="65,32 160,32 272,102" fill="none" stroke="#dc2626" stroke-width="1.5"/><line x1="65" y1="32" x2="272" y2="102" stroke="#dc2626" stroke-width="1.5"/><line x1="272" y1="68" x2="272" y2="102" stroke="#059669" stroke-width="2.2"/><text x="155" y="131" font-size="11" fill="${stroke}">O</text><text x="206" y="83" font-size="11" fill="${stroke}">${escapeHtml(lbls.F || "F")}</text><text x="58" y="83" font-size="11" fill="${stroke}">A</text><text x="268" y="61" font-size="11" fill="${stroke}">A'</text></svg>`;
+    }
+    if (t.includes("prism")) {
+      return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 260 150" width="250" height="144" role="img" aria-label="Glass Prism"><polygon points="130,20 55,125 205,125" fill="rgba(59,130,246,0.06)" stroke="${stroke}" stroke-width="1.9"/><polyline points="20,94 90,76 170,76 238,108" fill="none" stroke="#dc2626" stroke-width="1.7"/><text x="125" y="45" font-size="12" font-weight="700" fill="${stroke}">${escapeHtml(lbls.A || "A")}</text><text x="115" y="114" font-size="11" fill="${stroke}">${escapeHtml(lbls.mu || "μ")}</text></svg>`;
+    }
+    if (t.includes("magnetic") || t.includes("solenoid") || t.includes("loop")) {
+      return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 150" width="280" height="140" role="img" aria-label="Magnetic Field Loop"><rect x="65" y="30" width="120" height="90" fill="none" stroke="${stroke}" stroke-width="2"/><text x="115" y="78" font-size="13" fill="#0369a1">×  ×  ×</text><text x="115" y="56" font-size="13" fill="#0369a1">×  ×  ×</text><text x="115" y="102" font-size="13" fill="#0369a1">×  ×  ×</text><text x="200" y="78" font-size="12" font-weight="700" fill="${stroke}">${escapeHtml(lbls.B || "B (inward)")}</text><text x="118" y="22" font-size="11" fill="${stroke}">${escapeHtml(lbls.I || "I →")}</text></svg>`;
+    }
+    if (t.includes("energy_level") || t.includes("bohr")) {
+      return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 280 160" width="265" height="150" role="img" aria-label="Atomic Energy Levels"><line x1="55" y1="24" x2="235" y2="24" stroke="${stroke}" stroke-width="1.6"/><line x1="55" y1="54" x2="235" y2="54" stroke="${stroke}" stroke-width="1.6"/><line x1="55" y1="92" x2="235" y2="92" stroke="${stroke}" stroke-width="1.6"/><line x1="55" y1="138" x2="235" y2="138" stroke="${stroke}" stroke-width="1.8"/><line x1="125" y1="24" x2="125" y2="90" stroke="#dc2626" stroke-width="1.6"/><polygon points="121,84 129,84 125,92" fill="#dc2626"/><line x1="175" y1="54" x2="175" y2="136" stroke="#2563eb" stroke-width="1.6"/><polygon points="171,130 179,130 175,138" fill="#2563eb"/><text x="16" y="28" font-size="10" fill="${stroke}">n=4</text><text x="16" y="58" font-size="10" fill="${stroke}">n=3</text><text x="16" y="96" font-size="10" fill="${stroke}">n=2</text><text x="16" y="142" font-size="10" fill="${stroke}">n=1</text></svg>`;
+    }
+    if (t.includes("lpp")) {
+      return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 280 180" width="265" height="170" role="img" aria-label="LPP Feasible Region"><line x1="40" y1="150" x2="260" y2="150" stroke="${stroke}" stroke-width="1.5"/><line x1="40" y1="15" x2="40" y2="165" stroke="${stroke}" stroke-width="1.5"/><polygon points="40,150 40,68 112,86 155,150" fill="rgba(16,185,129,0.22)" stroke="#059669" stroke-width="1.5"/><line x1="40" y1="45" x2="175" y2="150" stroke="${stroke}" stroke-width="1.3"/><line x1="40" y1="100" x2="235" y2="62" stroke="${stroke}" stroke-width="1.3"/><text x="248" y="144" font-size="11" fill="${stroke}">X</text><text x="46" y="24" font-size="11" fill="${stroke}">Y</text><text x="108" y="79" font-size="10" font-weight="700" fill="#047857">P</text></svg>`;
+    }
+    if (t.includes("vi") || t.includes("photoelectric") || t.includes("graph")) {
+      return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 280 165" width="265" height="156" role="img" aria-label="Coordinate Graph"><line x1="42" y1="138" x2="258" y2="138" stroke="${stroke}" stroke-width="1.5"/><line x1="42" y1="18" x2="42" y2="148" stroke="${stroke}" stroke-width="1.5"/><line x1="42" y1="138" x2="225" y2="42" stroke="#2563eb" stroke-width="2"/><line x1="88" y1="138" x2="245" y2="56" stroke="#dc2626" stroke-width="1.8" stroke-dasharray="5 3"/><text x="242" y="153" font-size="11" fill="${stroke}">${escapeHtml(lbls.x || "X")}</text><text x="48" y="26" font-size="11" fill="${stroke}">${escapeHtml(lbls.y || "Y")}</text></svg>`;
+    }
+    if (t.includes("parabola") || t.includes("area") || t.includes("curve")) {
+      return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 270 165" width="255" height="156" role="img" aria-label="Area Bounded by Curve"><line x1="25" y1="132" x2="250" y2="132" stroke="${stroke}" stroke-width="1.5"/><line x1="70" y1="16" x2="70" y2="148" stroke="${stroke}" stroke-width="1.5"/><path d="M70 132 Q132 32 218 28 L218 132 Z" fill="rgba(99,102,241,0.16)" stroke="none"/><path d="M70 132 Q132 32 218 28" fill="none" stroke="#4f46e5" stroke-width="2"/><line x1="218" y1="28" x2="218" y2="132" stroke="${stroke}" stroke-width="1.4" stroke-dasharray="4 3"/><text x="236" y="126" font-size="11" fill="${stroke}">X</text><text x="76" y="25" font-size="11" fill="${stroke}">Y</text></svg>`;
+    }
+    if (t.includes("triangle") || t.includes("circle") || t.includes("geometry")) {
+      return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 250 160" width="240" height="152" role="img" aria-label="Geometric Figure"><polygon points="125,22 45,134 205,134" fill="rgba(14,165,233,0.08)" stroke="${stroke}" stroke-width="1.9"/><text x="121" y="16" font-size="11" font-weight="700" fill="${stroke}">A</text><text x="33" y="144" font-size="11" font-weight="700" fill="${stroke}">B</text><text x="208" y="144" font-size="11" font-weight="700" fill="${stroke}">C</text></svg>`;
+    }
+    return "";
+  }
+
+  function renderQuestionDiagramSvg(q) {
+    if (typeof q?.diagramImage === "string" && q.diagramImage.trim().startsWith("data:image/")) {
+      const cap = q.diagramDescription ? `<span class="q-diagram-caption">${escapeHtml(q.diagramDescription)}</span>` : "";
+      return `<div class="q-diagram-box"><img class="q-diagram-img" src="${escapeHtml(q.diagramImage.trim())}" alt="${escapeHtml(q.diagramDescription || "Extracted question diagram")}" />${cap}</div>`;
+    }
+    const svg = getQuestionDiagramSvgMarkup(q);
+    if (!svg) return "";
+    const cap = q?.diagramDescription ? `<span class="q-diagram-caption">${escapeHtml(q.diagramDescription)}</span>` : "";
+    return `<div class="q-diagram-box">${svg}${cap}</div>`;
   }
 
   function buildPaperSheetHtml(rawPaper, { interactive = true, paperIndex = state.activePaperIndex } = {}) {
@@ -892,7 +934,7 @@
                 </div>
                 ${orQ
                 ? `<div class="or-divider">OR</div>
-                       <div class="or-block">${escapeHtml(orQ.questionText)}</div>`
+                       <div class="or-block">${escapeHtml(orQ.questionText)}${renderQuestionDiagramSvg(orQ)}</div>`
                 : ""
               }
                 ${interactive ? `
@@ -1387,6 +1429,7 @@
                   </div>
                 </div>
                 <div style="font-size:0.9rem; margin:0.35rem 0; white-space:pre-line;">${escapeHtml(q.questionText)}</div>
+                ${renderQuestionDiagramSvg(q)}
                 <div class="small muted">Source: ${escapeHtml(q.sourcePdf || "Upload")} (${escapeHtml(q.pageRef || "Ref N/A")}) · Kind: ${escapeHtml(q.repetitionKind || "Exact historical PYQ")} · Conf: ${escapeHtml(q.extractionConfidence ?? 1.0)} · Lang: ${escapeHtml(q.languageAudit || "english_only")} ${q.verifiedAnswer ? `· Ans: ${escapeHtml(q.verifiedAnswer)}` : ""}</div>
                 ${q.reviewReason ? `<div class="small" style="color:#f59e0b; margin-top:0.25rem;">Flag Reason: ${escapeHtml(q.reviewReason)}</div>` : ""}
                 <div class="no-print" style="display:flex; gap:0.4rem; margin-top:0.45rem;">
@@ -1452,15 +1495,24 @@
                   <span class="q-verify-pill ${q.needsManualReview ? "failed" : "verified"}">${q.needsManualReview ? "Flagged Manual Review" : `Clean English-Only (${q.extractionConfidence ?? 0.9})`}</span>
                 </div>
                 <div class="small" style="white-space:pre-line; margin:0.25rem 0;">${escapeHtml(q.questionText)}</div>
+                ${renderQuestionDiagramSvg(q)}
                 ${(q.options || []).length ? `<div class="small muted">Options: ${escapeHtml(q.options.join(" | "))}</div>` : ""}
                 ${q.reviewReason ? `<div class="small" style="color:#f59e0b;">Note: ${escapeHtml(q.reviewReason)}</div>` : ""}
               </div>`
           )
           .join("");
+        const pageImgHtml = pg.pageImagePreview
+          ? `<img class="pyq-page-preview-img" src="${escapeHtml(pg.pageImagePreview)}" alt="High-DPI page preview ${escapeHtml(pg.pageNumber)}" title="Click to zoom original PDF page" />`
+          : "";
         return `
           <div class="two-col" style="margin-bottom:0.85rem; align-items:start;">
-            <div class="info-box small" style="white-space:pre-wrap; max-height:320px; overflow:auto;">
-              <strong>Original Page ${escapeHtml(pg.pageNumber)} (${escapeHtml(pg.pageRef)}) ${pg.hasDevanagariOnOriginalPage ? "· Bilingual Hindi+English Detected" : ""}</strong>\n${escapeHtml(pg.originalExcerpt || "")}
+            <div class="info-box small" style="white-space:pre-wrap; max-height:460px; overflow:auto;">
+              <strong>Original Page ${escapeHtml(pg.pageNumber)} (${escapeHtml(pg.pageRef)}) ${pg.hasDevanagariOnOriginalPage ? "· Bilingual Hindi+English Detected" : ""}</strong>
+              ${pageImgHtml}
+              <details style="margin-top:0.4rem;">
+                <summary class="muted">Extracted Page Text Snippet</summary>
+                <div style="margin-top:0.3rem;">${escapeHtml(pg.originalExcerpt || "")}</div>
+              </details>
             </div>
             <div>
               <div class="small muted" style="margin-bottom:0.35rem;"><strong>Extracted English-Only Questions (${(pg.extractedQuestions || []).length})</strong></div>
@@ -1472,11 +1524,63 @@
     el.pyqStagingBody.innerHTML = pagesHtml;
   }
 
+  function parsePageFilterList(filterStr, maxPages) {
+    if (!filterStr) return Array.from({ length: Math.min(6, maxPages) }, (_, i) => i + 1);
+    const out = new Set();
+    for (const raw of String(filterStr).split(",")) {
+      const tok = raw.trim();
+      if (/^\d+-\d+$/.test(tok)) {
+        const [a, b] = tok.split("-").map(Number);
+        for (let p = Math.max(1, a); p <= Math.min(maxPages, b); p += 1) out.add(p);
+      } else if (/^\d+$/.test(tok)) {
+        const p = Number(tok);
+        if (p >= 1 && p <= maxPages) out.add(p);
+      }
+    }
+    return out.size ? [...out].sort((a, b) => a - b) : Array.from({ length: Math.min(6, maxPages) }, (_, i) => i + 1);
+  }
+
+  async function renderPdfPagesHighDpi(file, pageFilterStr) {
+    if (!file || !/\.pdf$/i.test(file.name || "") && file.type !== "application/pdf") return [];
+    if (!window.pdfjsLib) return [];
+    try {
+      if (!window.pdfjsLib.GlobalWorkerOptions.workerSrc) {
+        window.pdfjsLib.GlobalWorkerOptions.workerSrc = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+      }
+      const ab = await file.arrayBuffer();
+      const doc = await window.pdfjsLib.getDocument({ data: ab }).promise;
+      const pagesToRender = parsePageFilterList(pageFilterStr, doc.numPages);
+      const rendered = [];
+      for (const pNum of pagesToRender) {
+        const page = await doc.getPage(pNum);
+        const viewport = page.getViewport({ scale: 2.6 });
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.round(viewport.width);
+        canvas.height = Math.round(viewport.height);
+        const ctx = canvas.getContext("2d");
+        ctx.fillStyle = "#ffffff";
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        await page.render({ canvasContext: ctx, viewport }).promise;
+        rendered.push({
+          pageNumber: pNum,
+          imageDataUrl: canvas.toDataURL("image/png"),
+          width: canvas.width,
+          height: canvas.height,
+        });
+      }
+      return rendered;
+    } catch (_) {
+      return [];
+    }
+  }
+
   async function readSelectedPyqPayload() {
     const file = el.pyqFileInput?.files?.[0];
     const plainText = el.pyqPasteInput?.value?.trim() || "";
+    const pageFilter = el.pyqPagesInput?.value?.trim() || "";
     let fileBase64 = "";
     let mimeType = "";
+    let renderedPages = [];
     if (file) {
       mimeType = file.type || "";
       fileBase64 = await new Promise((resolve, reject) => {
@@ -1485,11 +1589,13 @@
         reader.onerror = reject;
         reader.readAsDataURL(file);
       });
+      renderedPages = await renderPdfPagesHighDpi(file, pageFilter);
     }
     return {
       filename: file ? file.name : "Pasted_PYQ_Excerpt.txt",
       fileBase64,
       mimeType,
+      renderedPages,
       plainText,
       board: getEffectiveExamName(),
       examName: getEffectiveExamName(),
@@ -1497,7 +1603,7 @@
       academicSession: el.appearingYearSelect?.value || "",
       examYear: el.pyqYearInput?.value ? Number(el.pyqYearInput.value) : null,
       paperSetCode: el.pyqSetInput?.value?.trim() || "",
-      pageNumbers: el.pyqPagesInput?.value?.trim() || "",
+      pageNumbers: pageFilter,
       model: el.modelSelect.value,
       apiKey: getSavedApiKey(),
     };
@@ -2423,6 +2529,54 @@
     }
   }
 
+  async function rasterizeSvgToPngDataUrl(svgStr) {
+    if (!svgStr) return "";
+    try {
+      const withNs = svgStr.includes("xmlns=") ? svgStr : svgStr.replace("<svg", '<svg xmlns="http://www.w3.org/2000/svg"');
+      const blob = new Blob([withNs], { type: "image/svg+xml;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const img = await new Promise((resolve, reject) => {
+        const im = new Image();
+        im.onload = () => resolve(im);
+        im.onerror = reject;
+        im.src = url;
+      });
+      URL.revokeObjectURL(url);
+      const scale = 2.2;
+      const w = Math.max(240, Math.round((img.naturalWidth || 340) * scale));
+      const h = Math.max(140, Math.round((img.naturalHeight || 200) * scale));
+      const canvas = document.createElement("canvas");
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext("2d");
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, 0, w, h);
+      ctx.drawImage(img, 0, 0, w, h);
+      return canvas.toDataURL("image/png");
+    } catch (_) {
+      return "";
+    }
+  }
+
+  async function attachRasterizedDiagramsForExport(papers) {
+    const cloned = structuredClone(papers || []);
+    for (const p of cloned) {
+      for (const sec of p?.sections || []) {
+        for (const q of sec?.questions || []) {
+          if (!q.diagramImage && !q.diagramPng) {
+            const svg = getQuestionDiagramSvgMarkup(q);
+            if (svg) q.diagramPng = await rasterizeSvgToPngDataUrl(svg);
+          }
+          if (q?.orQuestion && !q.orQuestion.diagramImage && !q.orQuestion.diagramPng) {
+            const oSvg = getQuestionDiagramSvgMarkup(q.orQuestion);
+            if (oSvg) q.orQuestion.diagramPng = await rasterizeSvgToPngDataUrl(oSvg);
+          }
+        }
+      }
+    }
+    return cloned;
+  }
+
   function downloadFile(filename, content, mimeType) {
     const blob = new Blob([content], { type: mimeType });
     const url = URL.createObjectURL(blob);
@@ -2450,15 +2604,16 @@
     el.exportSingleDocxBtn.disabled = true;
     try {
       const includeSolutions = el.includeMarkingSchemeToggle?.checked ?? true;
+      const exportPapers = await attachRasterizedDiagramsForExport(targetPapers);
       let blob;
       if (state.staticHostMode) {
-        blob = window.EXAMPOINT_BROWSER_CLIENT.buildDocxBlobBrowser(targetPapers, includeSolutions);
+        blob = window.EXAMPOINT_BROWSER_CLIENT.buildDocxBlobBrowser(exportPapers, includeSolutions);
       } else {
         const resp = await fetch("./api/export-docx", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            papers: targetPapers,
+            papers: exportPapers,
             includeSolutions,
           }),
         });
@@ -2921,6 +3076,25 @@
     });
 
     el.themeToggleBtn.addEventListener("click", toggleTheme);
+
+    const lightbox = document.getElementById("diagramLightbox");
+    const lightboxImg = document.getElementById("diagramLightboxImg");
+    const lightboxClose = document.getElementById("diagramLightboxClose");
+    const closeLightbox = () => lightbox?.classList.add("hidden");
+    lightboxClose?.addEventListener("click", closeLightbox);
+    lightbox?.addEventListener("click", (e) => {
+      if (e.target === lightbox) closeLightbox();
+    });
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") closeLightbox();
+    });
+    document.addEventListener("click", (e) => {
+      const targetImg = e.target?.closest?.(".q-diagram-img, .pyq-page-preview-img");
+      if (targetImg && lightbox && lightboxImg) {
+        lightboxImg.src = targetImg.src;
+        lightbox.classList.remove("hidden");
+      }
+    });
   }
 
   document.addEventListener("DOMContentLoaded", init);

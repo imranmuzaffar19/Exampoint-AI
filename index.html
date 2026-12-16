@@ -10,7 +10,7 @@
   <link
     href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap"
     rel="stylesheet" />
-  <link rel="stylesheet" href="./styles.css?v=20261216v11" />
+  <link rel="stylesheet" href="./styles.css?v=20261216v12" />
 </head>
 
 <body>
@@ -735,9 +735,18 @@
     </div>
   </div>
 
-  <script src="./demo_data.js?v=20261216v11"></script>
-  <script src="./gemini_client.js?v=20261216v11"></script>
-  <script src="./app.js?v=20261216v11"></script>
+  <!-- High-Res Diagram & PYQ Page Lightbox -->
+  <div id="diagramLightbox" class="diagram-lightbox hidden no-print" role="dialog" aria-modal="true" aria-label="Diagram Zoom Preview">
+    <div class="diagram-lightbox-inner">
+      <button id="diagramLightboxClose" class="btn btn-secondary diagram-lightbox-close" type="button">Close (Esc)</button>
+      <img id="diagramLightboxImg" alt="Zoomed diagram preview" />
+    </div>
+  </div>
+
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
+  <script src="./demo_data.js?v=20261216v12"></script>
+  <script src="./gemini_client.js?v=20261216v12"></script>
+  <script src="./app.js?v=20261216v12"></script>
 </body>
 
 </html>

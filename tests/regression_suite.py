@@ -826,6 +826,114 @@ class ExampointRegressionSuite(unittest.TestCase):
         self.assertEqual(srv.resolve_stage_model("smart-hybrid", "audit"), srv.FAST_LITE_MODEL)
         self.assertEqual(srv.resolve_stage_model("gemini-3.1-pro-preview", "draft"), "gemini-3.1-pro-preview")
 
+    def test_14_pdf_high_dpi_diagram_cropping_svg_and_docx_images(self) -> None:
+        import base64
+        import io
+        import struct
+        import tempfile
+        import zipfile
+        import zlib
+        import docx_exporter
+        import server as srv
+        from pypdf import PdfWriter
+
+        # 1. Build a real 1-page blank A4 PDF cleanly via pypdf and verify native 240 DPI PNG rendering
+        writer = PdfWriter()
+        writer.add_blank_page(width=595, height=842)
+        pdf_buf = io.BytesIO()
+        writer.write(pdf_buf)
+        pdf_bytes = pdf_buf.getvalue()
+        rendered_png = pyq_engine.render_pdf_page_png(pdf_bytes, 1, dpi=240)
+        self.assertIsNotNone(rendered_png)
+        assert rendered_png is not None
+        self.assertEqual(rendered_png[:8], b"\x89PNG\r\n\x1a\n")
+        w_px, h_px = struct.unpack(">II", rendered_png[16:24])
+        self.assertGreaterEqual(w_px, 1800)
+        self.assertGreaterEqual(h_px, 2400)
+
+        # 2. Verify normalized bounding-box diagram crop produces valid PNG
+        cropped_png = pyq_engine.crop_png_normalized(rendered_png, [120, 150, 420, 750])
+        self.assertIsNotNone(cropped_png)
+        assert cropped_png is not None
+        self.assertEqual(cropped_png[:8], b"\x89PNG\r\n\x1a\n")
+        cw, ch = struct.unpack(">II", cropped_png[16:24])
+        self.assertGreater(cw, 900)
+        self.assertGreater(ch, 500)
+
+        # 3. Verify PyqBank preview_document_extraction attaches pageImagePreview + diagramImage & persists in SQLite
+        with tempfile.TemporaryDirectory() as tmpd:
+            bank = pyq_engine.PyqBank(Path(tmpd) / "test_diag.db")
+            preview = bank.preview_document_extraction(
+                filename="physics_circuit_2025.pdf",
+                raw_bytes=pdf_bytes,
+                exam_name="12th CBSE",
+                subject="Physics",
+                exam_year=2025,
+                llm_page_fn=lambda txt, img, mtype, pref: [
+                    {
+                        "originalQNo": "Q14",
+                        "questionText": "Find the current through the galvanometer in the given figure.",
+                        "chapter": "Current Electricity",
+                        "topic": "Wheatstone Bridge",
+                        "marks": 3,
+                        "questionType": "Short Answer",
+                        "hasDiagramOrTable": True,
+                        "diagramBBox": [120, 150, 420, 750],
+                        "diagramDescription": "Wheatstone bridge circuit with 2Ω, 4Ω, 3Ω, 6Ω",
+                        "extractionConfidence": 0.96,
+                    }
+                ],
+            )
+            self.assertTrue(preview["previewPages"][0]["pageImagePreview"].startswith("data:image/png;base64,"))
+            q_prev = preview["questions"][0]
+            self.assertTrue(q_prev["diagramImage"].startswith("data:image/png;base64,"))
+
+            bank.commit_reviewed_questions(
+                questions=preview["questions"],
+                filename="physics_circuit_2025.pdf",
+                board="CBSE",
+                exam_name="12th CBSE",
+                subject="Physics",
+                exam_year=2025,
+            )
+            saved = bank.list_questions(exam_name="12th CBSE", subject="Physics")[0]
+            self.assertTrue(saved["diagramImage"].startswith("data:image/png;base64,"))
+            self.assertTrue(saved["hasDiagramOrTable"])
+
+        # 4. Verify SVG primitive validation & find_integrity_issues pass when svgDiagram exists (and fail when empty <svg>)
+        good_svg_q = {
+            "number": 12,
+            "questionText": "Find the area of the shaded region shown in the figure.",
+            "correctAnswer": "8/3 sq units",
+            "stepByStepSolution": "Area = ∫ 2√x dx from 0 to 1 = 4/3; double = 8/3",
+            "svgDiagram": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 140"><path d="M20 120 Q90 30 200 20" stroke="#0f172a" fill="none"/></svg>',
+        }
+        empty_svg_q = {**good_svg_q, "svgDiagram": "<svg></svg>"}
+        self.assertTrue(verifiers._question_has_rendered_diagram(good_svg_q))
+        self.assertFalse(verifiers._question_has_rendered_diagram(empty_svg_q))
+        paper_diag = {
+            "exam": "12th CBSE",
+            "subject": "Mathematics",
+            "sections": [{"sectionName": "Section B", "questions": [good_svg_q]}],
+        }
+        self.assertEqual(srv.find_integrity_issues(paper_diag), [])
+
+        # 5. Verify DOCX exporter embeds word/media/image1.png when diagramImage / diagramPng is present
+        tiny_png = (
+            b"\x89PNG\r\n\x1a\n"
+            + b"\x00\x00\x00\x0dIHDR"
+            + struct.pack(">IIBBBBB", 40, 20, 8, 6, 0, 0, 0)
+            + struct.pack(">I", zlib.crc32(b"IHDR" + struct.pack(">IIBBBBB", 40, 20, 8, 6, 0, 0, 0)) & 0xFFFFFFFF)
+            + b"\x00\x00\x00\x00IEND\xaeB`\x82"
+        )
+        paper_diag["sections"][0]["questions"][0]["diagramPng"] = f"data:image/png;base64,{base64.b64encode(tiny_png).decode('ascii')}"
+        docx_bytes = docx_exporter.build_papers_docx_bytes([paper_diag], include_solutions=True)
+        with zipfile.ZipFile(io.BytesIO(docx_bytes), "r") as zf:
+            names = zf.namelist()
+            self.assertIn("word/media/image1.png", names)
+            self.assertIn("rIdImg1", zf.read("word/_rels/document.xml.rels").decode("utf-8"))
+            self.assertIn("rIdImg1", zf.read("word/document.xml").decode("utf-8"))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

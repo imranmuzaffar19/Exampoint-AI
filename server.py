@@ -8,6 +8,8 @@ Serves the frontend from ./public and exposes JSON API endpoints for
 Google Gemini API + Google Search Grounding.
 """
 
+from __future__ import annotations
+
 import base64
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -897,7 +899,9 @@ Return ONLY a single valid JSON object with this exact schema:
           "difficulty": "Easy | Medium | Hard",
           "probabilityTag": "{'Verified PYQ Match' if verified_pyq_candidates else 'AI Practice (No Local PYQ Archive)'}",
           "pyqReference": "{'Matched Year & Set from Archive' if verified_pyq_candidates else 'Synthesized from Official Blueprint'}",
-          "questionText": "Full self-contained question text with ALL numerical values, physical constants (e.g. g = 9.8 m/s², π = 22/7), and complete geometric/circuit descriptions (for Assertion-Reason, include both Assertion (A) and Reason (R); for Case Study, include the brief passage and sub-parts (i), (ii), (iii)). NEVER refer to missing/undrawn figures.",
+          "questionText": "Full self-contained question text with ALL numerical values, physical constants (e.g. g = 9.8 m/s², π = 22/7), and complete geometric/circuit descriptions (for Assertion-Reason, include both Assertion (A) and Reason (R); for Case Study, include the brief passage and sub-parts (i), (ii), (iii)). If referencing a figure/circuit/graph, include an accurate inline SVG in `svgDiagram` or structured `diagramSpec`.",
+          "svgDiagram": "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 360 220' width='340' height='208'>...</svg> or null",
+          "diagramSpec": null,
           "stepByStepSolution": "Work out EVERY arithmetic step explicitly from given numbers to final result BEFORE filling options/answer, with mark split e.g. Formula [1/2] -> Substitution -> Final Value [1/2].",
           "correctAnswer": "Exact final value or verbatim matching MCQ option text",
           "options": ["Option A", "Option B", "Option C", "Option D"],
@@ -914,11 +918,16 @@ STRICT RULES (DO NOT VIOLATE):
 3. ASSERTION-REASON ENFORCEMENT: Wherever the blueprint specifies Assertion-Reason (e.g., Q19–Q20 in 12th CBSE Maths; Q13–Q16 in 12th CBSE Physics), EVERY such question MUST contain both `"Assertion (A): ..."` and `"Reason (R): ..."` in `questionText`, `"type": "Assertion-Reason"`, and the 4 standard Assertion-Reason options. NEVER place an ordinary MCQ in an Assertion-Reason slot!
 4. MANDATORY INTERNAL OR CHOICES: Strictly satisfy every section's minimum `orQuestion` count (e.g., 12th CBSE Maths requires AT LEAST 2 in Section B, 3 in Section C, 2 in Section D, and 2 in Section E via `"orQuestion": {{"questionText": "...", "stepByStepSolution": "...", "correctAnswer": "..."}}` with equal marks & comparable difficulty). ZERO OR choices for JEE/NEET!
 5. ZERO INTRA-PAPER DUPLICATION: Every question within Q1..Q{question_count} MUST test a distinct concept/archetype (e.g., NEVER test the same equivalence relation example in both Q1 and Q21).
-6. SOLVABILITY & ARITHMETIC ACCURACY (CRITICAL): Design numbers backward from clean exact results so every calculation works cleanly. Always specify `"scalar projection"` or `"vector projection"` explicitly (never unqualified `"projection"`). Every required constant, value, condition, and replacement rule ("with replacement" or "without replacement") MUST appear in `questionText`. NEVER reference unseen diagrams. For every MCQ, `correctAnswer` MUST match ONE of the 4 strictly unique `options` verbatim.
-7. ONLY include topics present in the {appearing_year} syllabus; NEVER ask deleted/excluded topics (including ALL topics listed in Strictly Forbidden Deleted Topics above).
-8. Write clean textbook steps in `stepByStepSolution` (2-4 lines with mark-breakup like [1] + [1]) — NEVER write self-talk/notes to yourself. Never label an independently generated key as "Official CBSE Marking Scheme". For multi-part / Case Study questions with `(i)`, `(ii)`, etc., `correctAnswer` MUST state EVERY sub-part's answer `(i) ...; (ii) ...`.
-9. Write ALL text strictly in ENGLISH ONLY (NEVER output Hindi/Devanagari characters). Write math in plain readable Unicode (`×`, `÷`, `√`, `π`, `Δ`, `θ`, `Ω`, `→`, `≤`, `≥`, `±`, `²`, `³`, `⁻¹`) — do NOT use raw `$...$` or LaTeX backslash commands.
-10. CHAPTER MARKS ALLOCATION: Distribute compulsory question marks strictly according to the Official CBSE Unit/Chapter Marks Weightage table above (and total marks across all compulsory questions = {board_bp["maxMarks"]}).
+6. DIAGRAM-BASED QUESTIONS (MANDATORY FOR BOARD FIDELITY): Real CBSE/JKBOSE/JEE/NEET papers include 3–6 figure/circuit/ray/graph-based questions. Enforce these subject minimums:
+   - Physics: AT LEAST 4 diagram/circuit/ray/graph questions (spread across MCQ, 2M/3M, and Case Study/5M — e.g. circuit/Wheatstone/LCR, capacitor/resistor network, lens/mirror/prism ray optics, p-n rectifier, magnetic loop, or V-I/photoelectric/energy-level graph).
+   - Mathematics: AT LEAST 2 visual graph/region/geometry questions (LPP feasible shaded polygon, Applications of Integrals bounded area graph, piecewise/continuity graph, or vector/geometry figure).
+   - Chemistry / Biology / Science / Competitive: AT LEAST 2–3 labeled figures/graphs.
+   For EVERY diagram question, you MUST populate EITHER a crisp labeled inline `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 220" width="340" height="208">...</svg>` in `"svgDiagram"` (with explicit `stroke="#0f172a"` lines and labels matching `questionText`) OR a compact `"diagramSpec": {{"type": "wheatstone_bridge | lcr_series | resistor_network | capacitor_network | lens | mirror | prism | rectifier | magnetic_loop | energy_levels | vi_graph | lpp_region | area_curves | triangle_geometry", "labels": {{"R1": "...", "V": "..."}}}}`! NEVER refer to an undrawn diagram without supplying `"svgDiagram"` or `"diagramSpec"`.
+7. SOLVABILITY & ARITHMETIC ACCURACY (CRITICAL): Design numbers backward from clean exact results so every calculation works cleanly. Always specify `"scalar projection"` or `"vector projection"` explicitly (never unqualified `"projection"`). Every required constant, value, condition, and replacement rule ("with replacement" or "without replacement") MUST appear in `questionText`. For every MCQ, `correctAnswer` MUST match ONE of the 4 strictly unique `options` verbatim.
+8. ONLY include topics present in the {appearing_year} syllabus; NEVER ask deleted/excluded topics (including ALL topics listed in Strictly Forbidden Deleted Topics above).
+9. Write clean textbook steps in `stepByStepSolution` (2-4 lines with mark-breakup like [1] + [1]) — NEVER write self-talk/notes to yourself. Never label an independently generated key as "Official CBSE Marking Scheme". For multi-part / Case Study questions with `(i)`, `(ii)`, etc., `correctAnswer` MUST state EVERY sub-part's answer `(i) ...; (ii) ...`.
+10. Write ALL text strictly in ENGLISH ONLY (NEVER output Hindi/Devanagari characters). Write math in plain readable Unicode (`×`, `÷`, `√`, `π`, `Δ`, `θ`, `Ω`, `→`, `≤`, `≥`, `±`, `²`, `³`, `⁻¹`) — do NOT use raw `$...$` or LaTeX backslash commands.
+11. CHAPTER MARKS ALLOCATION: Distribute compulsory question marks strictly according to the Official CBSE Unit/Chapter Marks Weightage table above (and total marks across all compulsory questions = {board_bp["maxMarks"]}).
 """
     return system_instruction, prompt
 
@@ -1013,6 +1022,8 @@ Return ONLY valid JSON:
       "verifiedSolution": "clean CBSE textbook Marking Scheme steps (NO meta-chatter)",
       "verifiedCorrectAnswer": "exact final answer matching verifiedSolution and verbatim MCQ option",
       "fixedOrQuestion": null,
+      "diagramSpec": null,
+      "svgDiagram": null,
       "verificationExpr": null
     }}
   ]
@@ -1020,6 +1031,7 @@ Return ONLY valid JSON:
 Rules:
 - Return one entry in `results` for EVERY question number in the batch.
 - CRITICAL: If any item includes a non-empty `detectedIssues` field, you MUST NOT leave the faulty field as `null` — explicitly fix EVERY listed issue:
+  * If `detectedIssues` mentions unseen diagram/figure/graph: either supply a crisp labeled `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 220" width="340" height="208">...</svg>` in `svgDiagram` (or structured `diagramSpec`) matching all values in `questionText`, OR rewrite `fixedQuestionText` self-contained without needing an external figure!
   * If `detectedIssues` mentions Assertion-Reason: rewrite `fixedQuestionText` to start with "Assertion (A): <true/false mathematical or physical statement>\nReason (R): <supporting or false statement>", set `fixedOptions` to exact standard 4 A-R choices {json.dumps(exam_configs.STANDARD_AR_OPTIONS)}, and set `verifiedCorrectAnswer` verbatim to the verified option.
   * If `detectedIssues` mentions internal OR choice: provide a full equivalent `fixedOrQuestion` `{{"questionText": "...", "stepByStepSolution": "...", "correctAnswer": "..."}}` within the same unit & marks.
   * If `detectedIssues` mentions redundant/overlap: replace `fixedQuestionText`, `verifiedSolution`, `verifiedCorrectAnswer` with a completely fresh subtopic in the same unit & chapter.
@@ -1055,6 +1067,7 @@ def critic_verify_paper(api_key: str, model: str, paper: dict, appearing_year: s
                     "chapter": q.get("chapter"),
                     "type": q.get("type"),
                     "marks": q.get("marks"),
+                    "hasDiagram": verifiers._question_has_rendered_diagram(q),
                     "flaggedWarnings": flagged.get(q.get("number"), ""),
                     "questionText": q.get("questionText"),
                     "options": q.get("options") or [],
@@ -1152,7 +1165,7 @@ def find_integrity_issues(paper: dict) -> list[dict]:
 
             if not q_text or not ans or not sol:
                 q_reasons.append("Missing questionText, correctAnswer, or stepByStepSolution")
-            if UNSOLVABLE_FIGURE_RE.search(q_text):
+            if UNSOLVABLE_FIGURE_RE.search(q_text) and not verifiers._question_has_rendered_diagram(q):
                 q_reasons.append("References unseen diagram/figure/graph")
             if CHATTER_RE.search(q_text) or CHATTER_RE.search(ans) or CHATTER_RE.search(sol):
                 q_reasons.append("Contains meta-commentary or placeholder answer instead of clean CBSE textbook text")
@@ -1181,7 +1194,7 @@ def find_integrity_issues(paper: dict) -> list[dict]:
                 oq_text = str(or_q.get("questionText") or "")
                 oq_ans = str(or_q.get("correctAnswer") or "").strip()
                 oq_sol = str(or_q.get("stepByStepSolution") or "").strip()
-                if UNSOLVABLE_FIGURE_RE.search(oq_text):
+                if UNSOLVABLE_FIGURE_RE.search(oq_text) and not verifiers._question_has_rendered_diagram(or_q):
                     q_reasons.append("OR question references unseen diagram/figure/graph")
                 if not oq_ans or not oq_sol:
                     q_reasons.append("OR question missing answer or solution")
@@ -1233,6 +1246,10 @@ def _apply_audit_items(paper: dict, verified_by_num: dict) -> int:
                 q["verificationExpr"] = item["verificationExpr"]
             if isinstance(item.get("diagramSpec"), dict) and item["diagramSpec"].get("type"):
                 q["diagramSpec"] = item["diagramSpec"]
+            svg_val = str(item.get("svgDiagram") or "").strip()
+            if svg_val.startswith("<svg") and "</svg>" in svg_val and "<script" not in svg_val.lower():
+                q["svgDiagram"] = svg_val
+                changed = True
             if isinstance(item.get("fixedOrQuestion"), dict) and item["fixedOrQuestion"]:
                 existing_or = dict(q.get("orQuestion") or {}) if isinstance(q.get("orQuestion"), dict) else {}
                 for k, v in item["fixedOrQuestion"].items():
@@ -1261,6 +1278,7 @@ def audit_and_repair_paper(api_key: str, model: str, paper: dict, appearing_year
                     "chapter": q.get("chapter"),
                     "type": q.get("type"),
                     "marks": q.get("marks"),
+                    "hasDiagram": verifiers._question_has_rendered_diagram(q),
                     "questionText": q.get("questionText"),
                     "options": q.get("options") or [],
                     "correctAnswer": q.get("correctAnswer"),
@@ -1390,6 +1408,7 @@ def audit_and_repair_paper(api_key: str, model: str, paper: dict, appearing_year
                             "chapter": q.get("chapter"),
                             "type": "Assertion-Reason" if any("Assertion-Reason" in r for r in reasons_by_num.get(q.get("number"), "").split(";")) else q.get("type"),
                             "marks": q.get("marks"),
+                            "hasDiagram": verifiers._question_has_rendered_diagram(q),
                             "detectedIssues": reasons_by_num.get(q.get("number"), ""),
                             "questionText": q.get("questionText"),
                             "options": q.get("options") or [],
@@ -1946,8 +1965,8 @@ class ExampointHandler(BaseHTTPRequestHandler):
             return
 
         try:
-            large_post = path in ("/api/pyq/ingest", "/api/pyq/preview-extract", "/api/pyq/commit-batch")
-            payload = self._read_json_body(max_bytes=20_000_000 if large_post else 6_000_000)
+            large_post = path in ("/api/pyq/ingest", "/api/pyq/preview-extract", "/api/pyq/commit-batch", "/api/export-docx")
+            payload = self._read_json_body(max_bytes=45_000_000 if large_post else 8_000_000)
         except ValueError as exc:
             self._send_json(400, {"error": str(exc)})
             return
@@ -2171,6 +2190,15 @@ class ExampointHandler(BaseHTTPRequestHandler):
                     raw_bytes, parsed_mime = pyq_engine.decode_base64_payload(raw_b64)
                     mime_type = mime_type or parsed_mime
 
+                rendered_pages: dict[int, bytes] = {}
+                for rp in (payload.get("renderedPages") or []):
+                    if isinstance(rp, dict) and rp.get("pageNumber") and rp.get("imageDataUrl"):
+                        try:
+                            p_bytes, _ = pyq_engine.decode_base64_payload(str(rp["imageDataUrl"]))
+                            rendered_pages[int(rp["pageNumber"])] = p_bytes
+                        except Exception:
+                            pass
+
                 raw_pages = payload.get("pageNumbers")
                 page_numbers = None
                 if isinstance(raw_pages, list) and raw_pages:
@@ -2193,7 +2221,8 @@ class ExampointHandler(BaseHTTPRequestHandler):
                     "Extract and retain ONLY the verbatim ORIGINAL ENGLISH version exactly as printed. "
                     "COMPLETELY EXCLUDE ALL Hindi/Devanagari text. NEVER translate, paraphrase, rewrite, or guess an English version from Hindi! "
                     "If the English version is missing, unreadable, cropped, or garbled, set `englishMissingOrUnreadable: true`, leave `questionText` empty/explanatory tag, and describe the reason in `flagReason`. "
-                    "Preserve exact original question numbers (`originalQNo`), subparts (i)/(ii)/(a)/(b), marks, 4 MCQ options, equations, symbols, scientific notation, tables, and diagram/graph labels. Respond ONLY with valid JSON."
+                    "Preserve exact original question numbers (`originalQNo`), subparts (i)/(ii)/(a)/(b), marks, 4 MCQ options, equations, symbols, scientific notation, tables, and diagram/graph labels. "
+                    "Whenever a question has a visual figure, circuit, ray diagram, or graph on the page image, set `hasDiagramOrTable: true`, give its tight bounding box `[ymin, xmin, ymax, xmax]` in 0-1000 normalized page coordinates (`diagramBBox`), describe labels in `diagramDescription`, and optionally provide a crisp inline `<svg>` in `svgDiagram`. Respond ONLY with valid JSON."
                 )
 
                 def _extract_txt(chunk_text: str, page_ref: str) -> list[dict]:
@@ -2213,6 +2242,9 @@ Return JSON:
       "verifiedAnswer": "only if answer key is printed in excerpt, else ''",
       "extractionConfidence": 0.95,
       "hasDiagramOrTable": false,
+      "diagramBBox": null,
+      "diagramDescription": "",
+      "svgDiagram": null,
       "englishMissingOrUnreadable": false,
       "flagReason": "",
       "hindiCounterpartsExcluded": 1,
@@ -2224,13 +2256,50 @@ Document Page Text:\n{chunk_text[:18000]}"""
                     parsed_res, _ = call_gemini_with_search(api_key=api_key, model=resolve_stage_model(model, "ocr"), prompt=pr, system_instruction=bilingual_sys, temperature=0.0, timeout=90, use_search=False)
                     return [q for q in (parsed_res.get("questions") or []) if isinstance(q, dict)]
 
-                def _ocr_bytes(doc_bytes: bytes, mtype: str, page_ref: str) -> list[dict]:
-                    pr = f"""Perform bilingual Hindi+English OCR on this scanned {exam_name} {subject} page ({page_ref}).
-Extract ONLY the ORIGINAL ENGLISH wording verbatim (exclude all Hindi text, NEVER translate Hindi into English). Flag missing/unreadable English via `englishMissingOrUnreadable: true` + lower `extractionConfidence`.
-Return JSON: {{"questions": [{{"originalQNo": "Q1", "questionText": "...", "chapter": "...", "topic": "...", "marks": 1, "questionType": "MCQ | Assertion-Reason | VSA | SA | Case Study | LA", "options": [], "verifiedAnswer": "", "extractionConfidence": 0.9, "hasDiagramOrTable": false, "englishMissingOrUnreadable": false, "flagReason": "", "hindiCounterpartsExcluded": 1, "pageRef": "{page_ref}"}}]}}"""
-                    extra = [{"inlineData": {"mimeType": mtype, "data": base64.b64encode(doc_bytes).decode("ascii")}}]
-                    parsed_res, _ = call_gemini_with_search(api_key=api_key, model=resolve_stage_model(model, "ocr"), prompt=pr, system_instruction=bilingual_sys, temperature=0.0, timeout=120, use_search=False, extra_parts=extra)
+                def _extract_page_multimodal(chunk_text: str, page_img_bytes: bytes | None, mtype: str, page_ref: str) -> list[dict]:
+                    pr = f"""Extract ONLY the verbatim ORIGINAL ENGLISH examination questions from this {exam_name} {subject} page ({page_ref}).
+Inspect the page image carefully for ALL figures, circuits, ray diagrams, graphs, tables, and bounding boxes.
+If a question includes a diagram/figure/graph, you MUST:
+1) Set `"hasDiagramOrTable": true`
+2) Set `"diagramBBox": [ymin, xmin, ymax, xmax]` (4 integers from 0 to 1000 framing ONLY that diagram cleanly)
+3) Summarize labels/values in `"diagramDescription"`, and optionally include a crisp labeled `<svg viewBox="0 0 340 200">...</svg>` in `"svgDiagram"`.
+Exclude ALL Hindi/Devanagari text (never translate Hindi).
+Return JSON:
+{{
+  "questions": [
+    {{
+      "originalQNo": "Q1",
+      "questionText": "verbatim ENGLISH wording only",
+      "chapter": "prescribed chapter",
+      "topic": "topic",
+      "marks": 1,
+      "questionType": "MCQ | Assertion-Reason | Very Short Answer | Short Answer | Case Study | Long Answer",
+      "options": ["(A) ...", "(B) ...", "(C) ...", "(D) ..."],
+      "verifiedAnswer": "",
+      "extractionConfidence": 0.95,
+      "hasDiagramOrTable": false,
+      "diagramBBox": [ymin, xmin, ymax, xmax] or null,
+      "diagramDescription": "",
+      "svgDiagram": null,
+      "englishMissingOrUnreadable": false,
+      "flagReason": "",
+      "hindiCounterpartsExcluded": 1,
+      "pageRef": "{page_ref}"
+    }}
+  ]
+}}"""
+                    if chunk_text.strip():
+                        pr += f"\nEmbedded PDF Text Reference:\n{chunk_text[:12000]}"
+                    extra = (
+                        [{"inlineData": {"mimeType": mtype or "image/png", "data": base64.b64encode(page_img_bytes).decode("ascii")}}]
+                        if page_img_bytes
+                        else None
+                    )
+                    parsed_res, _ = call_gemini_with_search(api_key=api_key, model=resolve_stage_model(model, "ocr"), prompt=pr, system_instruction=bilingual_sys, temperature=0.0, timeout=110, use_search=False, extra_parts=extra)
                     return [q for q in (parsed_res.get("questions") or []) if isinstance(q, dict)]
+
+                def _ocr_bytes(doc_bytes: bytes, mtype: str, page_ref: str) -> list[dict]:
+                    return _extract_page_multimodal("", doc_bytes, mtype, page_ref)
 
                 use_llm = bool(api_key) and not bool(payload.get("deterministicOnly"))
                 if path == "/api/pyq/preview-extract":
@@ -2245,8 +2314,10 @@ Return JSON: {{"questions": [{{"originalQNo": "Q1", "questionText": "...", "chap
                         academic_session=academic_session,
                         paper_set_code=paper_set_code,
                         page_numbers=page_numbers,
+                        rendered_pages=rendered_pages,
                         llm_extract_text_fn=_extract_txt if use_llm else None,
                         llm_ocr_fn=_ocr_bytes if use_llm else None,
+                        llm_page_fn=_extract_page_multimodal if use_llm else None,
                     )
                     self._send_json(200, {"preview": preview})
                 else:
@@ -2262,8 +2333,10 @@ Return JSON: {{"questions": [{{"originalQNo": "Q1", "questionText": "...", "chap
                         exam_year=exam_year,
                         academic_session=academic_session,
                         paper_set_code=paper_set_code,
+                        rendered_pages=rendered_pages,
                         llm_extract_text_fn=_extract_txt,
                         llm_ocr_fn=_ocr_bytes,
+                        llm_page_fn=_extract_page_multimodal,
                     )
                     evidence = PYQ_BANK.analyze_evidence(exam_name=exam_name, subject=subject)
                     self._send_json(200, {"ingest": res, "evidence": evidence, "questions": PYQ_BANK.list_questions(exam_name=exam_name, subject=subject, limit=500)})

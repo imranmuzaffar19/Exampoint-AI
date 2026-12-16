@@ -1234,7 +1234,9 @@ Return ONLY a single valid JSON object:
           "difficulty": "Easy | Medium | Hard",
           "probabilityTag": "Newly AI-generated question",
           "pyqReference": "Synthesized from Official Blueprint (No Local Archive Match)",
-          "questionText": "Full self-contained question text with ALL numerical values, physical constants (e.g. g = 9.8 m/s², π = 22/7), and complete geometric/circuit descriptions. NEVER refer to missing/undrawn figures.",
+          "questionText": "Full self-contained question text with ALL numerical values, physical constants (e.g. g = 9.8 m/s², π = 22/7), and complete geometric/circuit descriptions. If referencing a figure/circuit/graph, include an accurate inline SVG in svgDiagram or structured diagramSpec.",
+          "svgDiagram": "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 360 220' width='340' height='208'>...</svg> or null",
+          "diagramSpec": null,
           "stepByStepSolution": "Work out EVERY arithmetic step explicitly from given numbers to final result BEFORE filling options/answer (2-4 concise lines).",
           "correctAnswer": "Exact final value or verbatim matching MCQ option text",
           "options": ["Option A", "Option B", "Option C", "Option D"],
@@ -1250,9 +1252,10 @@ STRICT RULES:
 2. Subjective questions MUST have "options": [].
 3. Include internal OR choices ("orQuestion": {"questionText": "...", "stepByStepSolution": "...", "correctAnswer": "..."} with ALL 3 non-empty fields; NEVER put (OR) inline in questionText) where standard for the board.
 4. Count of MCQ questions MUST BE <= ${maxMcqs}.
-5. SOLVABILITY & ARITHMETIC ACCURACY (CRITICAL): Design numbers backward from clean exact results. Every required constant, value, condition, and "with replacement" / "without replacement" rule MUST appear in questionText. NEVER reference unseen diagrams. Double-check every +, -, ×, ÷, power, root, back-substitution, and unit conversion. For MCQs, correctAnswer MUST match ONE option verbatim and all 4 options must be distinct.
-6. NEVER include deleted/excluded topics for ${appearingYear} (including ALL Strictly Forbidden Deleted Topics above). Write strictly in ENGLISH ONLY (zero Hindi/Devanagari script). Write clean NCERT/CBSE textbook steps in stepByStepSolution (no AI chatter/notes). For multi-part / Case Study questions with (i), (ii), state EVERY sub-part's answer in correctAnswer "(i) ...; (ii) ..." (never "See stepByStepSolution" or "Derivation steps shown" — always write the final derived formula/result!). Write math in plain Unicode (×, ÷, √, π, ±, ², ³, ⁻¹) — no raw $...$ or LaTeX backslashes.
-7. CHAPTER MARKS ALLOCATION: Distribute compulsory question marks across units/chapters so the sum of marks per unit strictly matches the Official CBSE Unit/Chapter Marks Weightage table above (total = ${boardBp.maxMarks} marks).`;
+5. DIAGRAM-BASED QUESTIONS (MANDATORY FOR BOARD FIDELITY): Real CBSE/JKBOSE/JEE/NEET papers include 3–6 figure/circuit/ray/graph-based questions. Enforce these subject minimums: Physics AT LEAST 4 (circuits, Wheatstone/LCR, capacitor/resistor network, lens/mirror/prism ray diagram, p-n rectifier, magnetic loop, or V-I/energy-level graph); Mathematics AT LEAST 2 (LPP feasible region, Applications of Integrals bounded curve, or geometry/graph); Chemistry/Biology/Science AT LEAST 2–3. For EVERY diagram question, populate EITHER crisp labeled <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 220" width="340" height="208">...</svg> in "svgDiagram" (explicit stroke="#0f172a" and labels matching questionText) OR compact "diagramSpec": {"type": "wheatstone_bridge | lcr_series | resistor_network | capacitor_network | lens | mirror | prism | rectifier | magnetic_loop | energy_levels | vi_graph | lpp_region | area_curves | triangle_geometry", "labels": {...}}. NEVER refer to an undrawn diagram without supplying svgDiagram or diagramSpec.
+6. SOLVABILITY & ARITHMETIC ACCURACY (CRITICAL): Design numbers backward from clean exact results. Every required constant, value, condition, and "with replacement" / "without replacement" rule MUST appear in questionText. Double-check every +, -, ×, ÷, power, root, back-substitution, and unit conversion. For MCQs, correctAnswer MUST match ONE option verbatim and all 4 options must be distinct.
+7. NEVER include deleted/excluded topics for ${appearingYear} (including ALL Strictly Forbidden Deleted Topics above). Write strictly in ENGLISH ONLY (zero Hindi/Devanagari script). Write clean NCERT/CBSE textbook steps in stepByStepSolution (no AI chatter/notes). For multi-part / Case Study questions with (i), (ii), state EVERY sub-part's answer in correctAnswer "(i) ...; (ii) ..." (never "See stepByStepSolution" or "Derivation steps shown" — always write the final derived formula/result!). Write math in plain Unicode (×, ÷, √, π, ±, ², ³, ⁻¹) — no raw $...$ or LaTeX backslashes.
+8. CHAPTER MARKS ALLOCATION: Distribute compulsory question marks across units/chapters so the sum of marks per unit strictly matches the Official CBSE Unit/Chapter Marks Weightage table above (total = ${boardBp.maxMarks} marks).`;
 
         try {
           notify(
@@ -1408,7 +1411,7 @@ STRICT RULES:
 
     for (const f of files) {
       const nameBytes = enc.encode(f.name);
-      const dataBytes = enc.encode(f.content);
+      const dataBytes = f.content instanceof Uint8Array ? f.content : enc.encode(f.content);
       const crc = crc32(dataBytes);
       const size = dataBytes.length;
 
@@ -1569,13 +1572,15 @@ Return ONLY valid JSON:
       "fixedOptions": null,
       "verifiedSolution": "clean CBSE textbook Marking Scheme steps (NO meta-chatter)",
       "verifiedCorrectAnswer": "exact final answer matching verifiedSolution and verbatim MCQ option",
-      "fixedOrQuestion": null
+      "fixedOrQuestion": null,
+      "diagramSpec": null,
+      "svgDiagram": null
     }
   ]
 }
 Rules:
 - Return one entry in results for EVERY question number in the batch.
-- CRITICAL: If any item includes a non-empty detectedIssues field, you MUST NOT leave the faulty field as null — explicitly fix EVERY listed issue (e.g., for "Duplicate MCQ options", provide 4 strictly unique values in fixedOptions and copy the right one into verifiedCorrectAnswer).
+- CRITICAL: If any item includes a non-empty detectedIssues field, you MUST NOT leave the faulty field as null — explicitly fix EVERY listed issue (e.g., for unseen figure references provide a clean labeled <svg viewBox="0 0 360 220">...</svg> in svgDiagram or rewrite fixedQuestionText self-contained; for "Duplicate MCQ options", provide 4 strictly unique values in fixedOptions and copy the right one into verifiedCorrectAnswer).
 - Write math in plain Unicode (×, ÷, √, π, ±, ≤, ≥, ≠, ∈, △, ∠, ², ³, ⁻¹) — NO $ or LaTeX backslashes.`;
 
     const { parsed } = await callGeminiWithSearch({
@@ -1605,6 +1610,7 @@ Rules:
           chapter: q.chapter,
           type: q.type,
           marks: q.marks,
+          hasDiagram: hasRenderedDiagramBrowser(q),
           flaggedWarnings: flaggedMap.get(q.number) || "",
           questionText: q.questionText,
           options: q.options || [],
@@ -1668,6 +1674,14 @@ Return ONLY valid JSON:
   const CHATTER_RE = /\b(?:wait,|the original (?:solution|answer|question)|original (?:answer|solution|question) .{0,45}(?:incorrect|wrong|correct)|assuming .{0,45}was intended|underdetermined|typo in the|cannot be solved|note:\s*original|see stepbystepsolution|refer to solution|derivation steps shown|given in solution)\b/i;
   const AMBIGUOUS_PROB_RE = /\b(?:balls|cards|marbles|items)\s+(?:are|is)\s+drawn\b/i;
 
+  function hasRenderedDiagramBrowser(q) {
+    if (!q || typeof q !== "object") return false;
+    if (typeof q.diagramImage === "string" && q.diagramImage.startsWith("data:image/")) return true;
+    if (q.diagramSpec && typeof q.diagramSpec === "object" && String(q.diagramSpec.type || "").trim()) return true;
+    const svg = String(q.svgDiagram || "").trim();
+    return svg.startsWith("<svg") && svg.includes("</svg>") && /<(?:line|path|circle|ellipse|rect|polygon|polyline)\b/i.test(svg);
+  }
+
   function findIntegrityIssuesBrowser(paper) {
     const issues = [];
     const deleted = resolveDeletedCbseTopics(paper?.exam, paper?.subject);
@@ -1680,7 +1694,7 @@ Return ONLY valid JSON:
         const opts = q?.options || [];
 
         if (!qText || !ans || !sol) reasons.push("Missing questionText, correctAnswer, or stepByStepSolution");
-        if (UNSOLVABLE_FIGURE_RE.test(qText)) reasons.push("References unseen diagram/figure/graph");
+        if (UNSOLVABLE_FIGURE_RE.test(qText) && !hasRenderedDiagramBrowser(q)) reasons.push("References unseen diagram/figure/graph");
         if (CHATTER_RE.test(qText) || CHATTER_RE.test(ans) || CHATTER_RE.test(sol)) {
           reasons.push("Contains meta-commentary or placeholder answer instead of clean CBSE textbook text");
         }
@@ -1708,7 +1722,7 @@ Return ONLY valid JSON:
           const oqT = String(q.orQuestion.questionText || "");
           const oqA = String(q.orQuestion.correctAnswer || "").trim();
           const oqS = String(q.orQuestion.stepByStepSolution || "").trim();
-          if (UNSOLVABLE_FIGURE_RE.test(oqT)) reasons.push("OR question references unseen diagram/figure/graph");
+          if (UNSOLVABLE_FIGURE_RE.test(oqT) && !hasRenderedDiagramBrowser(q.orQuestion)) reasons.push("OR question references unseen diagram/figure/graph");
           if (!oqA || !oqS) reasons.push("OR question missing answer or solution");
           if (CHATTER_RE.test(oqT) || CHATTER_RE.test(oqA) || CHATTER_RE.test(oqS)) reasons.push("OR question contains meta-commentary");
           if (deleted.patterns.some((re) => re.test(oqT))) reasons.push("OR question references deleted CBSE topic");
@@ -1747,6 +1761,14 @@ Return ONLY valid JSON:
         }
         if (item.verifiedSolution && String(item.verifiedSolution).trim()) {
           q.stepByStepSolution = item.verifiedSolution;
+        }
+        if (item.diagramSpec && typeof item.diagramSpec === "object" && item.diagramSpec.type) {
+          q.diagramSpec = item.diagramSpec;
+          changed = true;
+        }
+        if (typeof item.svgDiagram === "string" && item.svgDiagram.trim().startsWith("<svg") && item.svgDiagram.includes("</svg>") && !/<script/i.test(item.svgDiagram)) {
+          q.svgDiagram = item.svgDiagram.trim();
+          changed = true;
         }
         if (item.fixedOrQuestion && typeof item.fixedOrQuestion === "object") {
           const existingOr = q.orQuestion && typeof q.orQuestion === "object" ? { ...q.orQuestion } : {};
@@ -2029,8 +2051,60 @@ Return ONLY valid JSON:
     return out;
   }
 
+  function extractPngBytesAndEmusBrowser(qObj) {
+    if (!qObj || typeof qObj !== "object") return null;
+    const raw = String(qObj.diagramPng || qObj.diagramImage || "").trim();
+    if (!raw.startsWith("data:image/png;base64,")) return null;
+    try {
+      const bin = atob(raw.split(",", 2)[1]);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
+      if (bytes.length < 24 || bytes[0] !== 0x89 || bytes[1] !== 0x50) return null;
+      const dv = new DataView(bytes.buffer);
+      const wPx = dv.getUint32(16, false);
+      const hPx = dv.getUint32(20, false);
+      if (!wPx || !hPx) return null;
+      let cx = Math.min(3657600, wPx * 9525);
+      let cy = Math.max(250000, Math.round(cx * (hPx / wPx)));
+      if (cy > 2900000) {
+        cx = Math.round(cx * (2900000 / cy));
+        cy = 2900000;
+      }
+      return { bytes, cx, cy };
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function docxDrawingParagraphBrowser(relId, picId, cx, cy) {
+    return (
+      '<w:p><w:pPr><w:spacing w:before="40" w:after="80"/><w:jc w:val="center"/></w:pPr>' +
+      '<w:r><w:drawing>' +
+      '<wp:inline distT="0" distB="0" distL="0" distR="0" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing">' +
+      `<wp:extent cx="${cx}" cy="${cy}"/><wp:docPr id="${picId}" name="Diagram ${picId}"/>` +
+      '<a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">' +
+      '<pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture">' +
+      `<pic:nvPicPr><pic:cNvPr id="${picId}" name="diagram_${picId}.png"/><pic:cNvPicPr/></pic:nvPicPr>` +
+      `<pic:blipFill><a:blip r:embed="${relId}" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>` +
+      `<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr>` +
+      '</pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>'
+    );
+  }
+
   function buildDocxBlobBrowser(papers, includeSolutions = true) {
     const paras = [];
+    const mediaEntries = [];
+    const maybeAppendDiagram = (qObj) => {
+      const dec = extractPngBytesAndEmusBrowser(qObj);
+      if (dec) {
+        const idx = mediaEntries.length + 1;
+        const relId = `rIdImg${idx}`;
+        mediaEntries.push({ target: `media/image${idx}.png`, content: dec.bytes });
+        paras.push(docxDrawingParagraphBrowser(relId, idx, dec.cx, dec.cy));
+        return;
+      }
+      if (qObj?.diagramDescription) paras.push(docxP(`[Diagram: ${qObj.diagramDescription}]`, { italic: true, align: "center", sizeHalfPts: 18, spaceAfter: 60 }));
+    };
     papers.forEach((rawPaper, pIdx) => {
       const paper = normalizePaperMath(structuredClone(rawPaper));
       if (pIdx > 0) paras.push(docxP("", { pageBreakBefore: true, spaceAfter: 0 }));
@@ -2068,6 +2142,7 @@ Return ONLY valid JSON:
         for (const q of sec.questions || []) {
           const mTag = q.marks !== undefined ? `  [${q.marks} Mark${String(q.marks) === "1" ? "" : "s"}]` : "";
           paras.push(docxP(`Q${q.number}. ${q.questionText || ""}${mTag}`, { sizeHalfPts: 22, spaceBefore: 80, spaceAfter: 60 }));
+          maybeAppendDiagram(q);
           (q.options || []).forEach((opt, i) => {
             const cleanOpt = String(opt || "").replace(/^(?:\(?[A-Da-d][).:\-]\s*)+/, "").trim() || opt;
             paras.push(docxP(`    (${String.fromCharCode(65 + i)}) ${cleanOpt}`, { sizeHalfPts: 21, spaceAfter: 40 }));
@@ -2075,6 +2150,7 @@ Return ONLY valid JSON:
           if (q.orQuestion?.questionText) {
             paras.push(docxP("OR", { bold: true, align: "center", sizeHalfPts: 20, spaceBefore: 40, spaceAfter: 40 }));
             paras.push(docxP(`    ${q.orQuestion.questionText}${mTag}`, { sizeHalfPts: 22, spaceAfter: 80 }));
+            maybeAppendDiagram(q.orQuestion);
           }
         }
       }
@@ -2112,16 +2188,20 @@ Return ONLY valid JSON:
 
     const documentXml =
       '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
-      '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>' +
+      '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><w:body>' +
       paras.join("") +
       '<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1080" w:right="1080" w:bottom="1080" w:left="1080"/></w:sectPr>' +
       "</w:body></w:document>";
+
+    const relsExtra = mediaEntries
+      .map((m, idx) => `<Relationship Id="rIdImg${idx + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="${m.target}"/>`)
+      .join("");
 
     return buildStoredZipBlob([
       {
         name: "[Content_Types].xml",
         content:
-          '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/></Types>',
+          '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/></Types>',
       },
       {
         name: "_rels/.rels",
@@ -2131,13 +2211,14 @@ Return ONLY valid JSON:
       {
         name: "word/_rels/document.xml.rels",
         content:
-          '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>',
+          `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>${relsExtra}</Relationships>`,
       },
       {
         name: "word/styles.xml",
         content:
           '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="Arial"/><w:sz w:val="22"/><w:szCs w:val="22"/></w:rPr></w:rPrDefault></w:docDefaults><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:pPr><w:spacing w:after="100" w:line="260" w:lineRule="auto"/></w:pPr></w:style></w:styles>',
       },
+      ...mediaEntries.map((m) => ({ name: `word/${m.target}`, content: m.content })),
       { name: "word/document.xml", content: documentXml },
     ]);
   }
@@ -2269,18 +2350,21 @@ Return ONLY valid JSON:
       throw new Error("Please select a PDF/image file or paste text first.");
     }
 
+    const renderedPages = Array.isArray(payload.renderedPages) ? payload.renderedPages : [];
     const sysInst =
       "You are an academic document archivist processing BILINGUAL Hindi+English Indian board examination papers. " +
       "STRICT ENGLISH-ONLY MANDATE: Detect Hindi and English versions regardless of page layout. Retain ONLY the verbatim ORIGINAL ENGLISH wording exactly as printed. " +
       "COMPLETELY EXCLUDE ALL Hindi/Devanagari text. NEVER translate, paraphrase, rewrite, or guess an English version from Hindi! " +
+      "Whenever a question includes a figure, circuit, ray diagram, or graph on the page, set hasDiagramOrTable: true, output tight normalized bounding box diagramBBox: [ymin, xmin, ymax, xmax] (integers 0-1000 framing ONLY that diagram), diagramDescription, and optionally crisp inline svgDiagram. " +
       "If English text is missing or unreadable, set englishMissingOrUnreadable: true and explain in flagReason. Respond ONLY with valid JSON.";
 
     const pageNote = pageFilter ? `Focus specifically on representative page(s): ${pageFilter}.` : "Extract all visible questions page-by-page.";
     const prompt = `Perform Bilingual Hindi+English -> ENGLISH-ONLY extraction for ${examName} ${subject} (${filename}).
 ${pageNote}
+For EVERY question with a diagram/graph/circuit on the page image, include diagramBBox: [ymin, xmin, ymax, xmax] (0-1000) framing ONLY that figure cleanly, diagramDescription, and optionally clean svgDiagram.
 Return ONLY valid JSON:
 {
-  "totalPages": 1,
+  "totalPages": ${Math.max(1, renderedPages.length || 1)},
   "pages": [
     {
       "pageNumber": 1,
@@ -2298,6 +2382,9 @@ Return ONLY valid JSON:
           "verifiedAnswer": "only if printed in document else ''",
           "extractionConfidence": 0.95,
           "hasDiagramOrTable": false,
+          "diagramBBox": [ymin, xmin, ymax, xmax],
+          "diagramDescription": "",
+          "svgDiagram": null,
           "englishMissingOrUnreadable": false,
           "flagReason": "",
           "hindiCounterpartsExcluded": 1,
@@ -2309,9 +2396,49 @@ Return ONLY valid JSON:
 }
 ${plainText ? `\nDocument Excerpt:\n${plainText.slice(0, 22000)}` : ""}`;
 
-    const extraParts = b64Data
-      ? [{ inlineData: { mimeType: mimeType || "application/pdf", data: b64Data } }]
-      : null;
+    let extraParts = null;
+    if (renderedPages.length) {
+      extraParts = renderedPages.slice(0, 6).map((rp) => {
+        const m = String(rp.imageDataUrl || "").match(/^data:([^;]+);base64,(.*)$/s);
+        return m ? { inlineData: { mimeType: m[1], data: m[2] } } : null;
+      }).filter(Boolean);
+    }
+    if ((!extraParts || !extraParts.length) && b64Data) {
+      extraParts = [{ inlineData: { mimeType: mimeType || "application/pdf", data: b64Data } }];
+    }
+
+    async function cropNormalizedFromPageUrl(pageDataUrl, bbox) {
+      if (!pageDataUrl || !Array.isArray(bbox) || bbox.length !== 4 || typeof document === "undefined") return "";
+      const [ymin, xmin, ymax, xmax] = bbox.map((v) => Number(v));
+      if (![ymin, xmin, ymax, xmax].every(Number.isFinite) || ymax <= ymin + 10 || xmax <= xmin + 10) return "";
+      try {
+        const img = await new Promise((resolve, reject) => {
+          const im = new Image();
+          im.onload = () => resolve(im);
+          im.onerror = reject;
+          im.src = pageDataUrl;
+        });
+        const pad = 0.015;
+        const nx0 = Math.max(0, xmin / 1000 - pad);
+        const ny0 = Math.max(0, ymin / 1000 - pad);
+        const nx1 = Math.min(1, xmax / 1000 + pad);
+        const ny1 = Math.min(1, ymax / 1000 + pad);
+        const sx = Math.round(nx0 * img.naturalWidth);
+        const sy = Math.round(ny0 * img.naturalHeight);
+        const sw = Math.max(24, Math.round((nx1 - nx0) * img.naturalWidth));
+        const sh = Math.max(24, Math.round((ny1 - ny0) * img.naturalHeight));
+        const canvas = document.createElement("canvas");
+        canvas.width = sw;
+        canvas.height = sh;
+        const ctx = canvas.getContext("2d");
+        ctx.fillStyle = "#ffffff";
+        ctx.fillRect(0, 0, sw, sh);
+        ctx.drawImage(img, sx, sy, sw, sh, 0, 0, sw, sh);
+        return canvas.toDataURL("image/png");
+      } catch (_) {
+        return "";
+      }
+    }
 
     const { parsed } = await callGeminiWithSearch({
       apiKey: payload.apiKey,
@@ -2329,6 +2456,9 @@ ${plainText ? `\nDocument Excerpt:\n${plainText.slice(0, 22000)}` : ""}`;
       ? parsed.pages
       : [{ pageNumber: 1, originalExcerpt: plainText.slice(0, 3500) || `[Multimodal OCR: ${filename}]`, hasDevanagariOnOriginalPage: true, questions: parsed?.questions || [] }];
 
+    const pageImgMap = new Map(renderedPages.map((rp) => [Number(rp.pageNumber), rp.imageDataUrl]));
+    const fallbackImgUrl = (!renderedPages.length && b64Data && (mimeType || "").startsWith("image/")) ? `data:${mimeType};base64,${b64Data}` : "";
+
     const previewPages = [];
     const allQuestions = [];
     let devRem = 0;
@@ -2338,9 +2468,17 @@ ${plainText ? `\nDocument Excerpt:\n${plainText.slice(0, 22000)}` : ""}`;
     for (const pg of pagesIn) {
       const pNum = Number(pg.pageNumber || previewPages.length + 1);
       const pRef = `Page ${pNum}`;
-      const audited = (pg.questions || []).map((q) => {
+      const pageImgPreview = pageImgMap.get(pNum) || fallbackImgUrl || "";
+      const audited = [];
+      for (const q of pg.questions || []) {
+        let diagramImage = q.diagramImage || "";
+        if (!diagramImage && pageImgPreview && Array.isArray(q.diagramBBox)) {
+          diagramImage = await cropNormalizedFromPageUrl(pageImgPreview, q.diagramBBox);
+        }
         const cleanQ = auditBilingualEnglishOnlyBrowser({
           ...q,
+          diagramImage,
+          hasDiagramOrTable: Boolean(q.hasDiagramOrTable || diagramImage || q.svgDiagram),
           pageRef: q.pageRef || pRef,
           examName,
           subject,
@@ -2353,12 +2491,13 @@ ${plainText ? `\nDocument Excerpt:\n${plainText.slice(0, 22000)}` : ""}`;
         if (cleanQ.needsManualReview) flaggedCnt += 1;
         hindiExcluded += Number(cleanQ.hindiLinesStripped || 0);
         allQuestions.push(cleanQ);
-        return cleanQ;
-      });
+        audited.push(cleanQ);
+      }
       previewPages.push({
         pageNumber: pNum,
         pageRef: pRef,
         originalExcerpt: pg.originalExcerpt || (plainText ? plainText.slice(0, 3500) : `[Gemini Multimodal OCR processed Page ${pNum} of ${filename}]`),
+        pageImagePreview: pageImgPreview,
         hasDevanagariOnOriginalPage: Boolean(pg.hasDevanagariOnOriginalPage ?? DEVANAGARI_RE.test(plainText)),
         extractedQuestions: audited,
       });
@@ -2523,6 +2662,11 @@ ${plainText ? `\nDocument Excerpt:\n${plainText.slice(0, 22000)}` : ""}`;
         verificationStatus: verStatus,
         needsManualReview: clean.needsManualReview,
         reviewReason: clean.reviewReason || "",
+        hasDiagramOrTable: Boolean(clean.hasDiagramOrTable || clean.diagramImage || clean.svgDiagram || clean.diagramSpec),
+        diagramImage: String(clean.diagramImage || "").length <= 220000 ? String(clean.diagramImage || "") : "",
+        svgDiagram: String(clean.svgDiagram || "").slice(0, 25000),
+        diagramSpec: clean.diagramSpec || null,
+        diagramDescription: String(clean.diagramDescription || "").slice(0, 500),
         languageAudit: clean.containsRemainingHindi ? "flagged_hindi_mixed" : "english_only",
         fingerprint: fp,
         clusterId,

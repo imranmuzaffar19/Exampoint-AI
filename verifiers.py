@@ -167,13 +167,21 @@ def extract_final_expression_from_solution(solution: str) -> str:
     return last.rstrip(".")
 
 
+_SVG_PRIMITIVE_RE = re.compile(r"<(?:line|path|circle|ellipse|rect|polygon|polyline)\b", re.IGNORECASE)
+
+
 def _question_has_rendered_diagram(q: dict[str, Any]) -> bool:
-    """Return True if the question includes a concrete rendered SVG or structured diagramSpec."""
+    """Return True if the question includes a concrete rendered PNG crop, valid SVG graphic, or structured diagramSpec."""
+    if not isinstance(q, dict):
+        return False
+    img = str(q.get("diagramImage") or "").strip()
+    if img.startswith("data:image/"):
+        return True
     spec = q.get("diagramSpec")
     if isinstance(spec, dict) and str(spec.get("type") or "").strip():
         return True
     svg = str(q.get("svgDiagram") or "").strip()
-    return svg.startswith("<svg") and "</svg>" in svg
+    return svg.startswith("<svg") and "</svg>" in svg and bool(_SVG_PRIMITIVE_RE.search(svg))
 
 
 def _run_structured_sympy_check(vspec: Any) -> tuple[bool | None, str, str]:
@@ -782,7 +790,7 @@ def check_question_lints_and_equivalence(q: dict[str, Any], deleted_patterns: li
         oq_s = str(or_q.get("stepByStepSolution") or "").strip()
         if not oq_a or not oq_s:
             critical.append(f"Q{num} (OR): Internal choice alternative is missing correctAnswer or stepByStepSolution.")
-        if UNSOLVABLE_FIGURE_RE.search(oq_t):
+        if UNSOLVABLE_FIGURE_RE.search(oq_t) and not _question_has_rendered_diagram(or_q):
             critical.append(f"Q{num} (OR): Alternative references an unseen diagram/figure.")
         if AMBIGUOUS_PROJECTION_RE.search(oq_t) and not PROJECTION_SPECIFIER_RE.search(oq_t):
             critical.append(f"Q{num} (OR): Alternative 'projection' wording omits scalar/vector specifier.")

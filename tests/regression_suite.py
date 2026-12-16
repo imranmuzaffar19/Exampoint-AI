@@ -823,7 +823,7 @@ class ExampointRegressionSuite(unittest.TestCase):
         import server as srv
         self.assertEqual(srv.resolve_stage_model("smart-hybrid", "ocr"), srv.FAST_LITE_MODEL)
         self.assertEqual(srv.resolve_stage_model("smart-hybrid", "draft"), srv.CORE_FLASH_MODEL)
-        self.assertEqual(srv.resolve_stage_model("smart-hybrid", "audit"), srv.FAST_LITE_MODEL)
+        self.assertEqual(srv.resolve_stage_model("smart-hybrid", "audit"), srv.AUDIT_REASONING_MODEL)
         self.assertEqual(srv.resolve_stage_model("gemini-3.1-pro-preview", "draft"), "gemini-3.1-pro-preview")
 
     def test_14_pdf_high_dpi_diagram_cropping_svg_and_docx_images(self) -> None:
@@ -1314,8 +1314,12 @@ class ExampointRegressionSuite(unittest.TestCase):
         gc_js = (ROOT_DIR / "gemini_client.js").read_text(encoding="utf-8")
         self.assertNotIn("sameCluster", gc_js)
         self.assertIn("!plainText && !b64Data && !renderedPages.length", gc_js)
-        self.assertEqual(srv.CORE_FLASH_MODEL, "gemini-2.5-flash")
-        self.assertEqual(srv.FAST_LITE_MODEL, "gemini-2.5-flash-lite")
+        self.assertEqual(srv.CORE_FLASH_MODEL, "gemini-3-flash-preview")
+        self.assertEqual(srv.FAST_LITE_MODEL, "gemini-3.1-flash-lite")
+        self.assertEqual(srv.resolve_stage_model("smart-hybrid", "audit"), "gemini-3-flash-preview")
+        self.assertEqual(srv.resolve_stage_model("smart-hybrid", "ocr"), "gemini-3.1-flash-lite")
+        self.assertEqual(srv.resolve_stage_model("gemini-2.5-flash", "draft"), "gemini-3-flash-preview")
+        self.assertEqual(srv.resolve_stage_model("gemini-2.5-flash-lite", "ocr"), "gemini-3.1-flash-lite")
 
         writer = PdfWriter()
         font_dict = DictionaryObject(

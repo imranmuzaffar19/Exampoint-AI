@@ -6,18 +6,19 @@
   "use strict";
 
   const DEFAULT_MODEL = "smart-hybrid";
-  const CORE_FLASH_MODEL = "gemini-2.5-flash";
-  const AUDIT_REASONING_MODEL = "gemini-2.5-flash-lite";
-  const FAST_LITE_MODEL = "gemini-2.5-flash-lite";
-  const FALLBACK_MODEL = "gemini-3-flash-preview";
+  const CORE_FLASH_MODEL = "gemini-3-flash-preview";
+  const AUDIT_REASONING_MODEL = "gemini-3-flash-preview";
+  const FAST_LITE_MODEL = "gemini-3.1-flash-lite";
+  const FALLBACK_MODEL = "gemini-flash-lite-latest";
 
   function resolveStageModelBrowser(selectedModel, stage = "draft") {
     const cleaned = validateModelName(selectedModel || DEFAULT_MODEL);
-    if (cleaned === "gemini-3.5-flash") return CORE_FLASH_MODEL;
-    if (cleaned === "gemini-3.5-flash-lite") return FAST_LITE_MODEL;
+    if (cleaned === "gemini-3.5-flash" || cleaned === "gemini-2.5-flash") return CORE_FLASH_MODEL;
+    if (cleaned === "gemini-3.5-flash-lite" || cleaned === "gemini-2.5-flash-lite") return FAST_LITE_MODEL;
     if (cleaned !== "smart-hybrid") return cleaned;
     const st = String(stage || "draft").toLowerCase();
-    if (["ocr", "extract", "audit", "critic", "repair"].includes(st)) return FAST_LITE_MODEL;
+    if (["ocr", "extract", "syllabus"].includes(st)) return FAST_LITE_MODEL;
+    if (["audit", "critic", "repair", "rank-booster", "jee-advanced"].includes(st)) return AUDIT_REASONING_MODEL;
     return CORE_FLASH_MODEL;
   }
 
@@ -387,12 +388,10 @@
     const searchCooled = Date.now() < searchCoolUntil;
     const activeAttempts = [];
     if (useSearch && !searchCooled) activeAttempts.push([safeModel, true, Math.min(timeoutMs, 38000)]);
-    activeAttempts.push([safeModel, false, timeoutMs]);
-    if (safeModel !== CORE_FLASH_MODEL) activeAttempts.push([CORE_FLASH_MODEL, false, timeoutMs]);
-    if (![safeModel, CORE_FLASH_MODEL].includes(FAST_LITE_MODEL)) activeAttempts.push([FAST_LITE_MODEL, false, timeoutMs]);
-    if (![safeModel, CORE_FLASH_MODEL, FAST_LITE_MODEL].includes(FALLBACK_MODEL)) activeAttempts.push([FALLBACK_MODEL, false, timeoutMs]);
-    if (![safeModel, CORE_FLASH_MODEL, FAST_LITE_MODEL, FALLBACK_MODEL].includes("gemini-3.1-flash-lite")) {
-      activeAttempts.push(["gemini-3.1-flash-lite", false, timeoutMs]);
+    for (const cand of [safeModel, CORE_FLASH_MODEL, FAST_LITE_MODEL, FALLBACK_MODEL, "gemini-flash-latest"]) {
+      if (cand && !activeAttempts.some(([m, s]) => m === cand && !s)) {
+        activeAttempts.push([cand, false, timeoutMs]);
+      }
     }
 
     for (let i = 0; i < activeAttempts.length; i += 1) {
@@ -424,14 +423,14 @@
             throw err;
           }
           const isRate = lastError.includes("HTTP 429") || lastError.includes("RESOURCE_EXHAUSTED");
-          const isNotFound = lastError.includes("HTTP 404") || /is not found/i.test(lastError);
+          const isNotFound = lastError.includes("HTTP 404") || /is not found|no longer available/i.test(lastError);
           const isTransient = isRate || lastError.includes("HTTP 503") || /UNAVAILABLE|high demand|timed out/i.test(lastError);
           const isDaily = isRate && /free_tier_requests|perday|per_day|requests per day|limit:\s*0/i.test(lastError);
           if (candSearch && (isRate || /search|google_search/i.test(lastError))) {
             callGeminiWithSearch._searchCoolUntil = Date.now() + 600000;
           }
           if (isRate || isNotFound) {
-            cooldowns.set(candModel, Date.now() + (isDaily || isNotFound ? 600000 : 180000));
+            cooldowns.set(candModel, Date.now() + (isDaily || isNotFound ? 600000 : 60000));
             if (isDaily || isNotFound || hasAlt) break;
           }
           if (isTransient && !candSearch && rateTry === 0 && !hasAlt) {
@@ -455,7 +454,8 @@
     const finishReason = String(candidates[0]?.finishReason || "STOP").toUpperCase();
     const isTruncated = finishReason === "MAX_TOKENS" || finishReason === "LENGTH";
     const parts = candidates[0]?.content?.parts || [];
-    const fullText = parts.map((p) => p.text || "").join("\n").trim();
+    const answerParts = parts.filter((p) => p && !p.thought);
+    const fullText = (answerParts.length ? answerParts : parts).map((p) => p.text || "").join("\n").trim();
     let parsed;
     try {
       parsed = extractJsonFromText(fullText);

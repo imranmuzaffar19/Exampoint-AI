@@ -467,13 +467,12 @@ window.EXAMPOINT_DEMO_DATA = {
 
 window.EXAMPOINT_STATIC_CATALOG = {
   models: [
-    { id: "smart-hybrid", label: "Smart Hybrid AI (Gemini 2.5 Flash + Flash-Lite + SymPy — Recommended)" },
-    { id: "gemini-2.5-flash-lite", label: "Gemini 2.5 Flash-Lite (Fastest — High Quota)" },
-    { id: "gemini-2.5-flash", label: "Gemini 2.5 Flash (Deep Drafting & Vision)" },
-    { id: "gemini-3-flash-preview", label: "Gemini 3 Flash Preview (Next-Gen Flash)" },
-    { id: "gemini-3.1-flash-lite", label: "Gemini 3.1 Flash-Lite (Lightweight Fallback)" },
-    { id: "gemini-3.1-pro-preview", label: "Gemini 3.1 Pro Preview (Pro Reasoning Tier)" },
+    { id: "smart-hybrid", label: "Smart Hybrid AI (Gemini 3-Flash + 3.1-Flash-Lite + SymPy — Recommended)" },
+    { id: "gemini-3.1-flash-lite", label: "Gemini 3.1 Flash-Lite (Fastest — High Quota)" },
+    { id: "gemini-3-flash-preview", label: "Gemini 3 Flash Preview (Deep STEM Reasoning & Vision)" },
+    { id: "gemini-flash-lite-latest", label: "Gemini Flash-Lite Latest (Reliable Backup)" },
     { id: "gemini-flash-latest", label: "Gemini Flash Latest" },
+    { id: "gemini-3.1-pro-preview", label: "Gemini 3.1 Pro Preview (Pro Reasoning Tier)" },
   ],
   exams: [
     {

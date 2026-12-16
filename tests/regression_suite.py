@@ -1099,6 +1099,199 @@ class ExampointRegressionSuite(unittest.TestCase):
             self.assertIn("internalVerificationReport", qa)
             self.assertEqual(qa["internalVerificationReport"]["excludedNonBoardRecords"], 1)
 
+    def test_17_dynamic_30_50_100_page_pdf_batch_truncation_resume_and_coverage(self) -> None:
+        import io
+        import tempfile
+        from pypdf import PdfWriter
+        from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
+
+        def _make_pdf_bytes(num_pages: int, *, blank_pages: set[int] | None = None, scanned_pages: set[int] | None = None) -> bytes:
+            writer = PdfWriter()
+            font_dict = DictionaryObject(
+                {NameObject("/Type"): NameObject("/Font"), NameObject("/Subtype"): NameObject("/Type1"), NameObject("/BaseFont"): NameObject("/Helvetica")}
+            )
+            font_ref = writer._add_object(font_dict)
+            for p_idx in range(1, num_pages + 1):
+                pg = writer.add_blank_page(width=595, height=842)
+                pg[NameObject("/Resources")] = DictionaryObject({NameObject("/Font"): DictionaryObject({NameObject("/F1"): font_ref})})
+                stream = DecodedStreamObject()
+                if blank_pages and p_idx in blank_pages:
+                    stream.set_data(b"")
+                elif scanned_pages and p_idx in scanned_pages:
+                    # Pure vector/scanned graphics (< 80 text chars) -> triggers isScanned=True
+                    stream.set_data(b"2 w 80 600 220 100 re S")
+                else:
+                    line = (
+                        f"BT /F1 12 Tf 50 740 Td (Q{p_idx}. State and apply Gauss theorem / Ohm's law for case {p_idx} [3 Marks]. "
+                        f"Derive expression for electric field at distance r={p_idx} cm from charged wire.) Tj ET"
+                    ).encode("latin1")
+                    stream.set_data(line)
+                pg[NameObject("/Contents")] = writer._add_object(stream)
+            buf = io.BytesIO()
+            writer.write(buf)
+            return buf.getvalue()
+
+        with tempfile.TemporaryDirectory() as tmpd:
+            bank = pyq_engine.PyqBank(Path(tmpd) / "test_dynamic_pages.db")
+
+            # Case A: 30-page PDF with deterministic extraction -> verify ALL 30 pages processed dynamically
+            pdf_30 = _make_pdf_bytes(30, blank_pages={1, 30})
+            job30 = bank.start_or_resume_extraction_job(
+                filename="CBSE_Physics_30p_Compendium.pdf",
+                raw_bytes=pdf_30,
+                board="CBSE",
+                exam_name="12th CBSE",
+                subject="Physics",
+                exam_year=2024,
+                paper_set_code="55/1/1",
+                batch_size=5,
+            )
+            self.assertEqual(job30["coverage"]["totalPages"], 30)
+            self.assertEqual([p for b in job30["batches"] for p in b], list(range(1, 31)))
+            for idx_b, b_pages in enumerate(job30["batches"]):
+                st30 = bank.process_extraction_batch(job_id=job30["job"]["jobId"], page_numbers=b_pages, batch_id=f"30b_{idx_b}")
+            self.assertEqual(st30["coverage"]["completedPages"], 30)
+            self.assertEqual(st30["coverage"]["missingPages"], [])
+            self.assertTrue(st30["coverage"]["allPagesClean"])
+            self.assertEqual(st30["coverage"]["coveragePercent"], 100.0)
+            # Final content page (Q29) must be saved with accurate Page 29 reference
+            saved30 = bank.list_questions(exam_name="12th CBSE", subject="Physics", limit=200)
+            self.assertTrue(any(q["pageRef"] == "Page 29" for q in saved30))
+
+            # Case B: 50-page mixed text+scanned PDF with simulated MAX_TOKENS truncation + Page 17 failure -> split + resume without duplicates!
+            pdf_50 = _make_pdf_bytes(50, blank_pages={1}, scanned_pages={10, 11, 17, 49, 50})
+            job50 = bank.start_or_resume_extraction_job(
+                filename="CBSE_Math_50p_Mixed.pdf",
+                raw_bytes=pdf_50,
+                board="CBSE",
+                exam_name="12th CBSE",
+                subject="Mathematics",
+                exam_year=2023,
+                paper_set_code="65/1/1",
+                batch_size=4,
+            )
+            self.assertEqual(job50["coverage"]["totalPages"], 50)
+            page17_attempts = {"count": 0}
+
+            def _truncating_batch_llm(page_inputs: list[dict]) -> dict:
+                # Simulate output token truncation whenever batch > 2 pages -> forces recursive binary split!
+                if len(page_inputs) > 2:
+                    return {"truncated": True, "pages": []}
+                return {
+                    "truncated": False,
+                    "pages": [
+                        {
+                            "pageNumber": pi["pageNumber"],
+                            "noQuestionsReason": "Cover page" if pi["pageNumber"] == 1 else "",
+                            "questions": [] if pi["pageNumber"] == 1 else [
+                                {
+                                    "originalQNo": f"Q{pi['pageNumber']}",
+                                    "questionText": f"Evaluate integral of x^{pi['pageNumber']} * exp(x) dx on domain R (Page {pi['pageNumber']}).",
+                                    "chapter": "Integrals",
+                                    "topic": "Integration by Parts",
+                                    "marks": 3,
+                                    "extractionConfidence": 0.94,
+                                }
+                            ],
+                        }
+                        for pi in page_inputs
+                    ],
+                }
+
+            def _flaky_single_page_ocr(txt: str, img: bytes | None, mtype: str, pref: str, pnum: int) -> dict:
+                if pnum == 1:
+                    return {"truncated": False, "pages": [{"pageNumber": 1, "noQuestionsReason": "Cover page", "questions": []}]}
+                if pnum == 17:
+                    page17_attempts["count"] += 1
+                    if page17_attempts["count"] <= 2:
+                        raise RuntimeError("Simulated temporary Gemini 503 outage on Page 17")
+                return {
+                    "truncated": False,
+                    "pages": [
+                        {
+                            "pageNumber": pnum,
+                            "questions": [
+                                {
+                                    "originalQNo": f"Q{pnum}",
+                                    "questionText": f"OCR extracted scanned problem number {pnum} for matrices determinant det([[1,{pnum}],[0,2]]).",
+                                    "chapter": "Determinants",
+                                    "topic": "Properties of Determinants",
+                                    "marks": 2,
+                                    "extractionConfidence": 0.9,
+                                }
+                            ],
+                        }
+                    ],
+                }
+
+            for idx_b, b_pages in enumerate(job50["batches"]):
+                st50 = bank.process_extraction_batch(
+                    job_id=job50["job"]["jobId"],
+                    page_numbers=b_pages,
+                    batch_id=f"50b_{idx_b}",
+                    llm_batch_fn=_truncating_batch_llm,
+                    llm_page_fn=_flaky_single_page_ocr,
+                )
+
+            # Page 17 failed twice on first run -> must NOT report 100% coverage!
+            self.assertEqual(st50["coverage"]["totalPages"], 50)
+            self.assertEqual(st50["failedPageNumbers"], [17])
+            self.assertEqual(st50["coverage"]["failedPages"], 1)
+            self.assertEqual(st50["coverage"]["completedPages"], 49)
+            self.assertLess(st50["coverage"]["coveragePercent"], 100.0)
+            self.assertFalse(st50["coverage"]["allPagesClean"])
+
+            # Resume interrupted job -> should queue ONLY failed Page 17 and duplicate ZERO existing questions!
+            resumed50 = bank.start_or_resume_extraction_job(
+                filename="CBSE_Math_50p_Mixed.pdf",
+                raw_bytes=pdf_50,
+                board="CBSE",
+                exam_name="12th CBSE",
+                subject="Mathematics",
+                exam_year=2023,
+                paper_set_code="65/1/1",
+                batch_size=4,
+                resume=True,
+            )
+            self.assertTrue(resumed50["resumed"])
+            self.assertEqual([p for b in resumed50["batches"] for p in b], [17])
+            res_retry = bank.process_extraction_batch(
+                job_id=resumed50["job"]["jobId"],
+                page_numbers=[17],
+                batch_id="50_retry_17",
+                llm_batch_fn=_truncating_batch_llm,
+                llm_page_fn=_flaky_single_page_ocr,
+            )
+            self.assertEqual(res_retry["coverage"]["completedPages"], 50)
+            self.assertEqual(res_retry["coverage"]["failedPages"], 0)
+            self.assertTrue(res_retry["coverage"]["allPagesClean"])
+            self.assertEqual(res_retry["coverage"]["coveragePercent"], 100.0)
+            saved50 = bank.list_questions(exam_name="12th CBSE", subject="Mathematics", limit=200)
+            self.assertEqual(len(saved50), 49)  # Page 1 cover had 0 Qs + Pages 2..50 had 49 unique Qs (zero duplicates!)
+
+            # Case C: 100-page PDF -> dynamically processes all 100 pages including final Page 100!
+            pdf_100 = _make_pdf_bytes(100)
+            job100 = bank.start_or_resume_extraction_job(
+                filename="CBSE_100p_Mega_Archive.pdf",
+                raw_bytes=pdf_100,
+                board="CBSE",
+                exam_name="10th CBSE",
+                subject="Science",
+                exam_year=2022,
+                paper_set_code="31/1/1",
+                batch_size=5,
+            )
+            self.assertEqual(job100["coverage"]["totalPages"], 100)
+            self.assertEqual(len(job100["batches"]), 20)
+            for idx_b, b_pages in enumerate(job100["batches"]):
+                st100 = bank.process_extraction_batch(job_id=job100["job"]["jobId"], page_numbers=b_pages, batch_id=f"100b_{idx_b}")
+            self.assertEqual(st100["coverage"]["completedPages"], 100)
+            self.assertEqual(st100["coverage"]["missingPages"], [])
+            self.assertTrue(st100["coverage"]["allPagesClean"])
+            saved100 = bank.list_questions(exam_name="10th CBSE", subject="Science", limit=250)
+            self.assertEqual(len(saved100), 100)
+            self.assertTrue(any(q["pageRef"] == "Page 100" for q in saved100))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

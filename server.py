@@ -398,13 +398,22 @@ def call_gemini_with_search(
             f"Gemini returned no candidates{f' (blocked: {block_reason})' if block_reason else ''}."
         )
 
+    finish_reason = str(candidates[0].get("finishReason") or "STOP").upper()
+    is_truncated = finish_reason in ("MAX_TOKENS", "LENGTH")
     parts = candidates[0].get("content", {}).get("parts") or []
     text_chunks = [p.get("text", "") for p in parts if "text" in p]
     full_text = "\n".join(text_chunks).strip()
 
-    parsed = extract_json_from_text(full_text)
+    try:
+        parsed = extract_json_from_text(full_text)
+    except Exception as exc:
+        if is_truncated:
+            raise RuntimeError(f"Truncated Gemini response (finishReason={finish_reason}): {exc}") from exc
+        raise
     grounding = extract_grounding_sources(response_json)
     grounding["effectiveModel"] = effective_model
+    grounding["finishReason"] = finish_reason
+    grounding["truncated"] = is_truncated
     if fallback_note:
         grounding["fallbackNote"] = fallback_note
     return parsed, grounding
@@ -1953,6 +1962,27 @@ class ExampointHandler(BaseHTTPRequestHandler):
             self.wfile.write(body)
             return
 
+        if path == "/api/pyq/job/status":
+            qs = urllib.parse.parse_qs(parsed.query or "")
+            job_id = (qs.get("jobId") or [""])[0].strip()
+            if not job_id:
+                self._send_json(400, {"error": "jobId query parameter required."})
+                return
+            try:
+                status_obj = PYQ_BANK.get_extraction_job_status(job_id)
+                self._send_json(200, status_obj)
+            except ValueError as exc:
+                self._send_json(404, {"error": str(exc)})
+            return
+
+        if path == "/api/pyq/jobs":
+            qs = urllib.parse.parse_qs(parsed.query or "")
+            exam_name = (qs.get("exam") or [""])[0].strip()
+            subject = (qs.get("subject") or [""])[0].strip()
+            jobs = PYQ_BANK.list_extraction_jobs(exam_name=exam_name, subject=subject, limit=12)
+            self._send_json(200, {"jobs": jobs})
+            return
+
         if path == "/api/progress":
             qs = urllib.parse.parse_qs(parsed.query or "")
             job_id = (qs.get("id") or [""])[0].strip()
@@ -1979,6 +2009,8 @@ class ExampointHandler(BaseHTTPRequestHandler):
             "/api/pyq/verify-record",
             "/api/pyq/delete",
             "/api/pyq/ingest",
+            "/api/pyq/job/start",
+            "/api/pyq/job/process-batch",
             "/api/research-report",
             "/api/paper/validate",
             "/api/paper/regenerate-question",
@@ -1990,10 +2022,54 @@ class ExampointHandler(BaseHTTPRequestHandler):
             return
 
         try:
-            large_post = path in ("/api/pyq/ingest", "/api/pyq/preview-extract", "/api/pyq/commit-batch", "/api/export-docx")
-            payload = self._read_json_body(max_bytes=45_000_000 if large_post else 8_000_000)
+            huge_post = path in ("/api/pyq/job/start", "/api/pyq/ingest")
+            large_post = path in ("/api/pyq/preview-extract", "/api/pyq/commit-batch", "/api/export-docx", "/api/pyq/job/process-batch")
+            payload = self._read_json_body(max_bytes=95_000_000 if huge_post else (45_000_000 if large_post else 8_000_000))
         except ValueError as exc:
             self._send_json(400, {"error": str(exc)})
+            return
+
+        if path == "/api/pyq/job/start":
+            filename = str(payload.get("filename") or "Uploaded_PYQ.pdf").strip()
+            board = str(payload.get("board") or payload.get("examName") or "CBSE").strip()
+            exam_name = str(payload.get("examName") or "12th CBSE").strip()
+            subject = str(payload.get("subject") or "Physics").strip()
+            academic_session = str(payload.get("academicSession") or "").strip()
+            paper_set_code = str(payload.get("paperSetCode") or "").strip()
+            paper_cat = str(payload.get("paperCategory") or "").strip()
+            plain_text = str(payload.get("plainText") or "").strip()
+            mime_type = str(payload.get("mimeType") or "").strip()
+            try:
+                exam_year = int(payload.get("examYear")) if payload.get("examYear") not in (None, "", 0) else None
+            except (TypeError, ValueError):
+                exam_year = None
+            try:
+                batch_size = max(1, min(int(payload.get("batchSize") or 4), 8))
+            except (TypeError, ValueError):
+                batch_size = 4
+            raw_bytes = None
+            raw_b64 = str(payload.get("fileBase64") or "").strip()
+            if raw_b64:
+                raw_bytes, parsed_mime = pyq_engine.decode_base64_payload(raw_b64)
+                mime_type = mime_type or parsed_mime
+            client_pages = int(payload.get("clientTotalPages") or 0) or None
+            job_res = PYQ_BANK.start_or_resume_extraction_job(
+                filename=filename,
+                raw_bytes=raw_bytes,
+                plain_text=plain_text,
+                mime_type=mime_type,
+                board=board,
+                exam_name=exam_name,
+                subject=subject,
+                exam_year=exam_year,
+                academic_session=academic_session,
+                paper_set_code=paper_set_code,
+                paper_category=paper_cat,
+                batch_size=batch_size,
+                resume=bool(payload.get("resume", True)),
+                client_total_pages=client_pages,
+            )
+            self._send_json(200, job_res)
             return
 
         if path == "/api/research-report":
@@ -2162,7 +2238,7 @@ class ExampointHandler(BaseHTTPRequestHandler):
             return
 
         api_key = get_api_key(payload)
-        if not api_key and path != "/api/pyq/preview-extract":
+        if not api_key and path not in ("/api/pyq/preview-extract", "/api/pyq/job/process-batch"):
             self._send_json(
                 401,
                 {
@@ -2241,6 +2317,132 @@ class ExampointHandler(BaseHTTPRequestHandler):
                         "papers": verified,
                     },
                 )
+            elif path == "/api/pyq/job/process-batch":
+                job_id = str(payload.get("jobId") or "").strip()
+                raw_pnums = payload.get("pageNumbers") or []
+                page_numbers = [int(p) for p in raw_pnums if str(p).isdigit()]
+                if not job_id or not page_numbers:
+                    raise ValueError("jobId and non-empty pageNumbers array are required.")
+                batch_id = str(payload.get("batchId") or f"b_{page_numbers[0]}_{page_numbers[-1]}").strip()
+                plain_text = str(payload.get("plainText") or "").strip()
+                approve_clean = bool(payload.get("approveClean", False))
+                det_only = bool(payload.get("deterministicOnly")) or not bool(api_key)
+                rendered_pages: dict[int, bytes] = {}
+                for rp in (payload.get("renderedPages") or []):
+                    if isinstance(rp, dict) and rp.get("pageNumber") and rp.get("imageDataUrl"):
+                        try:
+                            p_bytes, _ = pyq_engine.decode_base64_payload(str(rp["imageDataUrl"]))
+                            rendered_pages[int(rp["pageNumber"])] = p_bytes
+                        except Exception:
+                            pass
+
+                job_snap = PYQ_BANK.get_extraction_job_status(job_id)
+                j_exam = job_snap["job"]["examName"]
+                j_subj = job_snap["job"]["subject"]
+                bilingual_sys = (
+                    "You are an academic document archivist processing BILINGUAL Hindi+English Indian board examination papers. "
+                    "STRICT ENGLISH-ONLY MANDATE: Extract and retain ONLY the verbatim ORIGINAL ENGLISH wording exactly as printed. "
+                    "COMPLETELY EXCLUDE ALL Hindi/Devanagari text (NEVER translate Hindi). "
+                    "You MUST return an entry in `pages` for EVERY requested pageNumber, even if that page has 0 questions (e.g. Instructions page / Blank page -> set questions: [] and noQuestionsReason: '...'). "
+                    "Whenever a question has a diagram/circuit/graph, include diagramBBox: [ymin, xmin, ymax, xmax] (0-1000) and diagramDescription. Respond ONLY with valid JSON."
+                )
+
+                def _llm_batch(page_inputs: list[dict]) -> dict:
+                    page_nums_str = ", ".join(str(pi["pageNumber"]) for pi in page_inputs)
+                    extra_parts = []
+                    blocks = []
+                    for pi in page_inputs:
+                        pn = pi["pageNumber"]
+                        txt = str(pi.get("text") or "").strip()
+                        if pi.get("isScanned") and pi.get("imageBytes"):
+                            blocks.append(f"--- PAGE {pn} (SCANNED IMAGE ATTACHED) ---")
+                            extra_parts.append({"inlineData": {"mimeType": "image/png", "data": base64.b64encode(pi["imageBytes"]).decode("ascii")}})
+                        else:
+                            blocks.append(f"--- PAGE {pn} EMBEDDED TEXT ---\n{txt[:7500]}")
+                    pr = f"""Extract ONLY original ENGLISH questions from these {len(page_inputs)} page(s) ({page_nums_str}) of {j_exam} {j_subj}.
+CRITICAL COMPLETENESS RULE: Include a JSON object in `"pages"` for EVERY requested pageNumber ([{page_nums_str}]). Do NOT omit empty/instruction pages — set `"questions": []` and `"noQuestionsReason": "Instructions / Blank / Cover page"`.
+Return JSON:
+{{
+  "pages": [
+    {{
+      "pageNumber": 1,
+      "noQuestionsReason": "",
+      "questions": [
+        {{
+          "originalQNo": "Q1",
+          "questionText": "verbatim ENGLISH wording only (NO Hindi)",
+          "chapter": "prescribed chapter",
+          "topic": "topic",
+          "marks": 1,
+          "questionType": "MCQ | Assertion-Reason | Very Short Answer | Short Answer | Case Study | Long Answer",
+          "options": ["(A) ...", "(B) ...", "(C) ...", "(D) ..."],
+          "verifiedAnswer": "",
+          "extractionConfidence": 0.95,
+          "hasDiagramOrTable": false,
+          "diagramBBox": null,
+          "diagramDescription": "",
+          "englishMissingOrUnreadable": false,
+          "flagReason": "",
+          "hindiCounterpartsExcluded": 1
+        }}
+      ]
+    }}
+  ]
+}}
+Document Batch Content:
+{chr(10).join(blocks)}"""
+                    parsed_res, gr = call_gemini_with_search(
+                        api_key=api_key,
+                        model=resolve_stage_model(model, "ocr"),
+                        prompt=pr,
+                        system_instruction=bilingual_sys,
+                        temperature=0.0,
+                        timeout=110,
+                        use_search=False,
+                        extra_parts=extra_parts or None,
+                    )
+                    if gr.get("truncated"):
+                        parsed_res["truncated"] = True
+                    return parsed_res
+
+                def _llm_single_page(txt: str, img_bytes: bytes | None, mtype: str, pref: str, pnum: int) -> dict:
+                    pr = f"""Extract ONLY original ENGLISH questions from Page {pnum} ({pref}) of {j_exam} {j_subj}.
+If there are visual diagrams/circuits/graphs, output `diagramBBox: [ymin, xmin, ymax, xmax]` (0-1000) and `diagramDescription`.
+If this page has zero questions (cover/instructions/blank), return `"questions": []` and set `"noQuestionsReason"`.
+Return JSON: {{"pages": [{{"pageNumber": {pnum}, "noQuestionsReason": "", "questions": [{{"originalQNo": "Q1", "questionText": "...", "chapter": "...", "topic": "...", "marks": 1, "questionType": "MCQ | Assertion-Reason | VSA | SA | Case Study | LA", "options": [], "extractionConfidence": 0.92, "hasDiagramOrTable": false, "diagramBBox": null, "diagramDescription": "", "englishMissingOrUnreadable": false, "flagReason": ""}}]}}]}}"""
+                    if txt.strip():
+                        pr += f"\nEmbedded Text Reference:\n{txt[:9000]}"
+                    extra = [{"inlineData": {"mimeType": mtype or "image/png", "data": base64.b64encode(img_bytes).decode("ascii")}}] if img_bytes else None
+                    parsed_res, gr = call_gemini_with_search(
+                        api_key=api_key,
+                        model=resolve_stage_model(model, "ocr"),
+                        prompt=pr,
+                        system_instruction=bilingual_sys,
+                        temperature=0.0,
+                        timeout=110,
+                        use_search=False,
+                        extra_parts=extra,
+                    )
+                    if gr.get("truncated"):
+                        parsed_res["truncated"] = True
+                    return parsed_res
+
+                batch_res = PYQ_BANK.process_extraction_batch(
+                    job_id=job_id,
+                    page_numbers=page_numbers,
+                    batch_id=batch_id,
+                    rendered_pages=rendered_pages,
+                    plain_text=plain_text,
+                    approve_clean=approve_clean,
+                    llm_batch_fn=None if det_only else _llm_batch,
+                    llm_page_fn=None if det_only else _llm_single_page,
+                )
+                try:
+                    win_yrs = int(payload.get("windowYears") or 15)
+                except (TypeError, ValueError):
+                    win_yrs = 15
+                evidence = PYQ_BANK.analyze_evidence(exam_name=j_exam, subject=j_subj, window_years=win_yrs)
+                self._send_json(200, {**batch_res, "evidence": evidence})
             elif path in ("/api/pyq/ingest", "/api/pyq/preview-extract"):
                 filename = str(payload.get("filename") or "Uploaded_PYQ").strip()
                 board = str(payload.get("board") or payload.get("examName") or "CBSE").strip()

@@ -125,9 +125,19 @@
     pyqSetInput: document.getElementById("pyqSetInput"),
     pyqCategorySelect: document.getElementById("pyqCategorySelect"),
     pyqPagesInput: document.getElementById("pyqPagesInput"),
+    pyqBatchSizeInput: document.getElementById("pyqBatchSizeInput"),
     pyqPasteInput: document.getElementById("pyqPasteInput"),
+    pyqBatchExtractBtn: document.getElementById("pyqBatchExtractBtn"),
     pyqPreviewBtn: document.getElementById("pyqPreviewBtn"),
     pyqIngestBtn: document.getElementById("pyqIngestBtn"),
+    pyqJobDashboard: document.getElementById("pyqJobDashboard"),
+    pyqJobTitle: document.getElementById("pyqJobTitle"),
+    pyqJobSubtitle: document.getElementById("pyqJobSubtitle"),
+    pyqJobMetrics: document.getElementById("pyqJobMetrics"),
+    pyqJobProgressBar: document.getElementById("pyqJobProgressBar"),
+    pyqJobPageStrip: document.getElementById("pyqJobPageStrip"),
+    pyqRetryJobBtn: document.getElementById("pyqRetryJobBtn"),
+    pyqRefreshJobBtn: document.getElementById("pyqRefreshJobBtn"),
     pyqRefreshBtn: document.getElementById("pyqRefreshBtn"),
     pyqExportBtn: document.getElementById("pyqExportBtn"),
     pyqStatusFilter: document.getElementById("pyqStatusFilter"),
@@ -1527,6 +1537,23 @@
       el.pyqQuestionList.querySelectorAll(".pyq-delete-btn").forEach((btn) => {
         btn.addEventListener("click", () => deletePyqRecord(Number(btn.dataset.qid)));
       });
+      if (!state.staticHostMode) {
+        try {
+          const jResp = await fetch(`./api/pyq/jobs?exam=${encodeURIComponent(exam)}&subject=${encodeURIComponent(subject)}`);
+          if (jResp.ok) {
+            const jData = await jResp.json();
+            const latestJob = (jData.jobs || [])[0];
+            if (latestJob) {
+              _activePyqJobId = latestJob.job?.jobId || _activePyqJobId;
+              renderPyqJobDashboard(latestJob);
+            }
+          }
+        } catch (_) {}
+      } else {
+        const localJobs = loadBrowserJobs();
+        const latestLocal = localJobs.find((j) => j.job?.examName === exam && j.job?.subject === subject);
+        if (latestLocal) renderPyqJobDashboard(latestLocal);
+      }
     } catch (err) {
       el.pyqEvidenceSummary.innerHTML = `<p class="muted">Could not load PYQ bank: ${escapeHtml(err.message)}</p>`;
     }
@@ -1678,7 +1705,7 @@
   }
 
   function parsePageFilterList(filterStr, maxPages) {
-    if (!filterStr) return Array.from({ length: Math.min(6, maxPages) }, (_, i) => i + 1);
+    if (!filterStr) return Array.from({ length: maxPages }, (_, i) => i + 1);
     const out = new Set();
     for (const raw of String(filterStr).split(",")) {
       const tok = raw.trim();
@@ -1690,41 +1717,58 @@
         if (p >= 1 && p <= maxPages) out.add(p);
       }
     }
-    return out.size ? [...out].sort((a, b) => a - b) : Array.from({ length: Math.min(6, maxPages) }, (_, i) => i + 1);
+    return out.size ? [...out].sort((a, b) => a - b) : Array.from({ length: maxPages }, (_, i) => i + 1);
   }
 
-  async function renderPdfPagesHighDpi(file, pageFilterStr) {
-    if (!file || !/\.pdf$/i.test(file.name || "") && file.type !== "application/pdf") return [];
-    if (!window.pdfjsLib) return [];
+  async function openPdfDocWithPdfJs(file) {
+    if (!file || (!/\.pdf$/i.test(file.name || "") && file.type !== "application/pdf") || !window.pdfjsLib) return null;
     try {
       if (!window.pdfjsLib.GlobalWorkerOptions.workerSrc) {
         window.pdfjsLib.GlobalWorkerOptions.workerSrc = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
       }
       const ab = await file.arrayBuffer();
-      const doc = await window.pdfjsLib.getDocument({ data: ab }).promise;
-      const pagesToRender = parsePageFilterList(pageFilterStr, doc.numPages);
-      const rendered = [];
-      for (const pNum of pagesToRender) {
-        const page = await doc.getPage(pNum);
-        const viewport = page.getViewport({ scale: 2.6 });
-        const canvas = document.createElement("canvas");
-        canvas.width = Math.round(viewport.width);
-        canvas.height = Math.round(viewport.height);
-        const ctx = canvas.getContext("2d");
-        ctx.fillStyle = "#ffffff";
-        ctx.fillRect(0, 0, canvas.width, canvas.height);
-        await page.render({ canvasContext: ctx, viewport }).promise;
-        rendered.push({
-          pageNumber: pNum,
-          imageDataUrl: canvas.toDataURL("image/png"),
-          width: canvas.width,
-          height: canvas.height,
-        });
-      }
-      return rendered;
+      return await window.pdfjsLib.getDocument({ data: ab }).promise;
     } catch (_) {
-      return [];
+      return null;
     }
+  }
+
+  async function renderPdfPageSubset(doc, pageNumbers, scale = 2.3) {
+    if (!doc || !Array.isArray(pageNumbers) || !pageNumbers.length) return [];
+    const rendered = [];
+    for (const pNum of pageNumbers) {
+      if (pNum < 1 || pNum > doc.numPages) continue;
+      const page = await doc.getPage(pNum);
+      let textContentStr = "";
+      try {
+        const tc = await page.getTextContent();
+        textContentStr = (tc.items || []).map((it) => it.str || "").join(" ").replace(/\s+/g, " ").trim();
+      } catch (_) {}
+      const viewport = page.getViewport({ scale });
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.round(viewport.width);
+      canvas.height = Math.round(viewport.height);
+      const ctx = canvas.getContext("2d");
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      await page.render({ canvasContext: ctx, viewport }).promise;
+      rendered.push({
+        pageNumber: pNum,
+        imageDataUrl: canvas.toDataURL("image/png"),
+        text: textContentStr,
+        width: canvas.width,
+        height: canvas.height,
+      });
+    }
+    return rendered;
+  }
+
+  async function renderPdfPagesHighDpi(file, pageFilterStr) {
+    const doc = await openPdfDocWithPdfJs(file);
+    if (!doc) return [];
+    const pagesToRender = parsePageFilterList(pageFilterStr, doc.numPages);
+    const bounded = pageFilterStr ? pagesToRender : pagesToRender.slice(0, 8);
+    return renderPdfPageSubset(doc, bounded, 2.5);
   }
 
   async function readSelectedPyqPayload() {
@@ -1934,60 +1978,318 @@
     }
   }
 
-  async function handlePyqIngest() {
+  let _activePyqJobId = "";
+  let _activePdfDocForJob = null;
+  const BROWSER_JOBS_KEY = "exampoint_browser_pyq_jobs_v1";
+
+  function loadBrowserJobs() {
+    try {
+      return JSON.parse(localStorage.getItem(BROWSER_JOBS_KEY) || "[]");
+    } catch (_) {
+      return [];
+    }
+  }
+
+  function saveBrowserJob(jobState) {
+    try {
+      const jobs = loadBrowserJobs().filter((j) => j.job?.jobId !== jobState.job?.jobId);
+      jobs.unshift(jobState);
+      localStorage.setItem(BROWSER_JOBS_KEY, JSON.stringify(jobs.slice(0, 8)));
+    } catch (_) {}
+  }
+
+  function renderPyqJobDashboard(statusObj) {
+    if (!el.pyqJobDashboard) return;
+    if (!statusObj || !statusObj.coverage) {
+      el.pyqJobDashboard.classList.add("hidden");
+      return;
+    }
+    el.pyqJobDashboard.classList.remove("hidden");
+    const j = statusObj.job || {};
+    const c = statusObj.coverage || {};
+    const doneBatches = j.batchesCompleted ?? 0;
+    const totalBatches = j.totalBatches ?? 1;
+
+    if (el.pyqJobTitle) {
+      el.pyqJobTitle.textContent = `PDF Extraction Coverage — ${j.filename || "Uploaded PDF"}`;
+    }
+    if (el.pyqJobSubtitle) {
+      const stLabel = c.allPagesClean
+        ? "100% Pages Completed & Verified Clean"
+        : `${j.status || "in_progress"} — ${c.failedPages || 0} failed, ${c.pendingPages || 0} pending, ${c.needsReviewPages || 0} needs review`;
+      el.pyqJobSubtitle.textContent = `Job ${j.jobId || ""} · Batches ${doneBatches}/${totalBatches} (batch size ${j.batchSize || 4}) · Status: ${stLabel}`;
+    }
+    if (el.pyqJobMetrics) {
+      el.pyqJobMetrics.innerHTML = `
+        <div class="qa-metric-box"><strong>Total pages:</strong> ${escapeHtml(c.totalPages ?? 0)}</div>
+        <div class="qa-metric-box"><strong>Completed:</strong> ${escapeHtml(c.completedPages ?? 0)}</div>
+        <div class="qa-metric-box"><strong>Pending:</strong> ${escapeHtml(c.pendingPages ?? 0)}</div>
+        <div class="qa-metric-box"><strong>Failed:</strong> ${escapeHtml(c.failedPages ?? 0)}</div>
+        <div class="qa-metric-box"><strong>Needs review:</strong> ${escapeHtml(c.needsReviewPages ?? 0)}</div>
+        <div class="qa-metric-box"><strong>Page coverage:</strong> ${escapeHtml(c.coveragePercent ?? 0)}%</div>
+        <div class="qa-metric-box"><strong>Questions extracted:</strong> ${escapeHtml(c.questionsExtracted ?? 0)}</div>
+      `;
+    }
+    if (el.pyqJobProgressBar) {
+      el.pyqJobProgressBar.style.width = `${Math.max(0, Math.min(100, Number(c.coveragePercent || 0)))}%`;
+    }
+    if (el.pyqJobPageStrip) {
+      const pills = (statusObj.pageStatuses || [])
+        .map(
+          (ps) =>
+            `<span class="page-cov-pill ${escapeHtml(ps.status)}" title="Page ${escapeHtml(ps.pageNumber)}: ${escapeHtml(ps.status)} (${escapeHtml(ps.extractedCount || 0)} Qs) ${escapeHtml(ps.errorMessage || ps.reason || "")}">P${escapeHtml(ps.pageNumber)}: ${escapeHtml(ps.extractedCount || 0)}Q</span>`
+        )
+        .join("");
+      const miss = (c.missingPages || []).length ? `<div style="color:#f87171; margin-bottom:0.35rem;"><strong>Missing page records:</strong> ${escapeHtml(c.missingPages.join(", "))}</div>` : "";
+      el.pyqJobPageStrip.innerHTML = `${miss}<div class="page-cov-strip">${pills}</div>`;
+    }
+  }
+
+  async function runBatchPyqExtraction({ retryOnly = false } = {}) {
     const file = el.pyqFileInput?.files?.[0];
     const plainText = el.pyqPasteInput?.value?.trim() || "";
-    if (!file && !plainText) {
-      showBanner("Select a PDF/image file or paste raw past-paper questions first.", "error");
+    if (!retryOnly && !file && !plainText) {
+      showBanner("Select a PDF/image file (or resume an interrupted job) first.", "error");
       return;
     }
     if (state.staticHostMode && !hasLiveKey()) {
       openApiModal();
-      showBanner("Add your Google Gemini API key in API Settings to extract PDF/image PYQs in browser mode.", "error");
+      showBanner("Add your Google Gemini API key in API Settings to run dynamic batch PDF extraction.", "error");
       return;
     }
-    el.pyqIngestBtn.disabled = true;
-    showBanner(`Extracting (English-only) & deduplicating PYQs from ${file ? file.name : "pasted text"}...`, "info");
+    const batchSize = Math.max(1, Math.min(Number(el.pyqBatchSizeInput?.value || 4), 8));
+    const examName = getEffectiveExamName();
+    const subject = getEffectiveSubjectName();
+    const examYear = el.pyqYearInput?.value ? Number(el.pyqYearInput.value) : null;
+    const paperSetCode = el.pyqSetInput?.value?.trim() || "";
+    const paperCategory = el.pyqCategorySelect?.value || "";
+    const windowYears = Number(el.yearsSelect?.value || 15);
+    const model = el.modelSelect.value;
+    const apiKey = getSavedApiKey();
+
+    if (el.pyqBatchExtractBtn) el.pyqBatchExtractBtn.disabled = true;
+    if (el.pyqIngestBtn) el.pyqIngestBtn.disabled = true;
+    if (el.pyqRetryJobBtn) el.pyqRetryJobBtn.disabled = true;
+
     try {
-      const payload = await readSelectedPyqPayload();
-      let ing;
       if (state.staticHostMode) {
-        const prev = await window.EXAMPOINT_BROWSER_CLIENT.previewBilingualExtractionBrowser(payload);
-        const committed = window.EXAMPOINT_BROWSER_CLIENT.commitReviewedQuestionsBrowser({
-          questions: prev.preview.questions,
-          filename: prev.preview.sourcePdf,
-          examName: payload.examName,
-          subject: payload.subject,
-          academicSession: payload.academicSession,
-          examYear: payload.examYear,
-          paperSetCode: payload.paperSetCode,
-          totalPages: prev.preview.totalPages,
-          ocrUsed: prev.preview.ocrUsed,
-          approveClean: false,
-        });
-        ing = { ...committed.commit, ocrUsed: prev.preview.ocrUsed };
+        let doc = _activePdfDocForJob;
+        if (!doc && file) {
+          doc = await openPdfDocWithPdfJs(file);
+          _activePdfDocForJob = doc;
+        }
+        const totalPages = doc ? doc.numPages : 1;
+        const jobId = retryOnly && _activePyqJobId ? _activePyqJobId : `bjob_${Date.now()}`;
+        _activePyqJobId = jobId;
+        let existingJob = loadBrowserJobs().find((j) => j.job?.jobId === jobId);
+        if (!existingJob || !retryOnly) {
+          const allPageNums = Array.from({ length: totalPages }, (_, i) => i + 1);
+          existingJob = {
+            job: {
+              jobId,
+              filename: file ? file.name : "Pasted_Text.txt",
+              examName,
+              subject,
+              totalPages,
+              batchSize,
+              batchesCompleted: 0,
+              totalBatches: Math.ceil(totalPages / batchSize),
+              status: "running",
+            },
+            pageStatuses: allPageNums.map((pn) => ({ pageNumber: pn, status: "pending", extractedCount: 0, reason: "", errorMessage: "" })),
+            pendingPageNumbers: allPageNums,
+            failedPageNumbers: [],
+            needsReviewPageNumbers: [],
+          };
+        }
+        const computeCov = (st) => {
+          const ps = st.pageStatuses || [];
+          const comp = ps.filter((x) => x.status === "completed").length;
+          const fail = ps.filter((x) => x.status === "failed").length;
+          const rev = ps.filter((x) => x.status === "needs_review").length;
+          const pend = ps.filter((x) => x.status === "pending" || x.status === "processing").length;
+          const qSum = ps.reduce((s, x) => s + Number(x.extractedCount || 0), 0);
+          let pct = Number(((comp / Math.max(1, ps.length)) * 100).toFixed(1));
+          if ((fail + rev + pend > 0) && pct >= 100) pct = 99.9;
+          st.pendingPageNumbers = ps.filter((x) => x.status === "pending").map((x) => x.pageNumber);
+          st.failedPageNumbers = ps.filter((x) => x.status === "failed").map((x) => x.pageNumber);
+          st.needsReviewPageNumbers = ps.filter((x) => x.status === "needs_review").map((x) => x.pageNumber);
+          st.coverage = {
+            totalPages: ps.length,
+            completedPages: comp,
+            pendingPages: pend,
+            failedPages: fail,
+            needsReviewPages: rev,
+            questionsExtracted: qSum,
+            coveragePercent: pct,
+            allPagesClean: fail + rev + pend === 0,
+          };
+          saveBrowserJob(st);
+          renderPyqJobDashboard(st);
+        };
+        computeCov(existingJob);
+
+        const queuePages = [...new Set([...(existingJob.pendingPageNumbers || []), ...(existingJob.failedPageNumbers || [])])].sort((a, b) => a - b);
+        for (let i = 0; i < queuePages.length; i += batchSize) {
+          const chunk = queuePages.slice(i, i + batchSize);
+          showBanner(`Extracting browser batch pages ${chunk[0]}–${chunk[chunk.length - 1]} of ${totalPages}...`, "info");
+          chunk.forEach((pn) => {
+            const pObj = existingJob.pageStatuses.find((x) => x.pageNumber === pn);
+            if (pObj) pObj.status = "processing";
+          });
+          computeCov(existingJob);
+          try {
+            const renderedSlice = doc ? await renderPdfPageSubset(doc, chunk, 2.2) : [];
+            const prevRes = await window.EXAMPOINT_BROWSER_CLIENT.previewBilingualExtractionBrowser({
+              filename: existingJob.job.filename,
+              examName,
+              subject,
+              examYear,
+              paperSetCode,
+              plainText,
+              renderedPages: renderedSlice,
+              totalPages: renderedSlice.length || chunk.length,
+              batchSize: Math.min(batchSize, 3),
+              model,
+              apiKey,
+            });
+            window.EXAMPOINT_BROWSER_CLIENT.commitReviewedQuestionsBrowser({
+              questions: prevRes.preview.questions,
+              filename: existingJob.job.filename,
+              examName,
+              subject,
+              examYear,
+              paperSetCode,
+              paperCategory,
+              totalPages,
+              ocrUsed: prevRes.preview.ocrUsed,
+              approveClean: false,
+            });
+            for (const pn of chunk) {
+              const pObj = existingJob.pageStatuses.find((x) => x.pageNumber === pn);
+              const pgQs = (prevRes.preview.questions || []).filter((q) => Number(String(q.pageRef || "").replace(/\D+/g, "") || chunk[0]) === pn);
+              const anyRev = pgQs.some((q) => q.needsManualReview);
+              if (pObj) {
+                pObj.status = anyRev ? "needs_review" : "completed";
+                pObj.extractedCount = pgQs.length;
+                pObj.reason = pgQs.length ? `Extracted ${pgQs.length} Q(s)` : "No questions on page";
+                pObj.errorMessage = "";
+              }
+            }
+          } catch (err) {
+            for (const pn of chunk) {
+              const pObj = existingJob.pageStatuses.find((x) => x.pageNumber === pn);
+              if (pObj) {
+                pObj.status = "failed";
+                pObj.errorMessage = err.message || String(err);
+              }
+            }
+          }
+          existingJob.job.batchesCompleted += 1;
+          computeCov(existingJob);
+        }
+        await loadPyqBank();
+        const cFinal = existingJob.coverage;
+        showBanner(
+          `Batch job finished: ${cFinal.completedPages}/${cFinal.totalPages} pages completed (${cFinal.coveragePercent}%), ${cFinal.failedPages} failed, ${cFinal.questionsExtracted} Q(s) extracted.`,
+          cFinal.allPagesClean ? "success" : "info"
+        );
+        return;
+      }
+
+      let startData;
+      if (retryOnly && _activePyqJobId) {
+        const sResp = await fetch(`./api/pyq/job/status?jobId=${encodeURIComponent(_activePyqJobId)}`);
+        startData = await sResp.json();
+        if (!sResp.ok) throw new Error(startData.error || `HTTP ${sResp.status}`);
+        const rem = [...new Set([...(startData.pendingPageNumbers || []), ...(startData.failedPageNumbers || [])])].sort((a, b) => a - b);
+        startData.batches = [];
+        for (let i = 0; i < rem.length; i += batchSize) startData.batches.push(rem.slice(i, i + batchSize));
       } else {
-        const resp = await fetch("./api/pyq/ingest", {
+        const fileB64 = file
+          ? await new Promise((resolve, reject) => {
+              const reader = new FileReader();
+              reader.onload = () => resolve(String(reader.result || ""));
+              reader.onerror = reject;
+              reader.readAsDataURL(file);
+            })
+          : "";
+        const doc = file ? await openPdfDocWithPdfJs(file) : null;
+        _activePdfDocForJob = doc;
+        showBanner(`Detecting total pages & starting resumable batch job for ${file ? file.name : "text input"}...`, "info");
+        const stResp = await fetch("./api/pyq/job/start", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(payload),
+          body: JSON.stringify({
+            filename: file ? file.name : "Pasted_PYQ_Excerpt.txt",
+            fileBase64: fileB64,
+            mimeType: file ? file.type || "" : "",
+            plainText,
+            board: examName,
+            examName,
+            subject,
+            academicSession: el.appearingYearSelect?.value || "",
+            examYear,
+            paperSetCode,
+            paperCategory,
+            batchSize,
+            resume: true,
+            clientTotalPages: doc ? doc.numPages : null,
+          }),
         });
-        const data = await resp.json();
-        if (!resp.ok) throw new Error(data.error || `HTTP ${resp.status}`);
-        ing = data.ingest || {};
+        startData = await stResp.json();
+        if (!stResp.ok) throw new Error(startData.error || `HTTP ${stResp.status}`);
       }
-      if (el.pyqFileInput) el.pyqFileInput.value = "";
-      if (el.pyqPasteInput) el.pyqPasteInput.value = "";
+
+      const jobId = startData.job.jobId;
+      _activePyqJobId = jobId;
+      renderPyqJobDashboard(startData);
+
+      const batches = startData.batches || [];
+      for (let bIdx = 0; bIdx < batches.length; bIdx += 1) {
+        const pNums = batches[bIdx];
+        showBanner(
+          `Processing batch ${bIdx + 1}/${batches.length} (Pages ${pNums[0]}–${pNums[pNums.length - 1]} of ${startData.coverage.totalPages})${startData.resumed ? " [Resumed Job]" : ""}...`,
+          "info"
+        );
+        const bResp = await fetch("./api/pyq/job/process-batch", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            jobId,
+            pageNumbers: pNums,
+            batchId: `b_${bIdx + 1}_${pNums[0]}_${pNums[pNums.length - 1]}`,
+            plainText: bIdx === 0 ? plainText : "",
+            windowYears,
+            model,
+            apiKey,
+          }),
+        });
+        const bData = await bResp.json();
+        if (!bResp.ok) throw new Error(bData.error || `HTTP ${bResp.status}`);
+        renderPyqJobDashboard(bData);
+      }
+
+      const finalResp = await fetch(`./api/pyq/job/status?jobId=${encodeURIComponent(jobId)}`);
+      const finalData = await finalResp.json();
+      renderPyqJobDashboard(finalData);
       await loadPyqBank();
+      const c = finalData.coverage || {};
       showBanner(
-        `Ingested ${ing.inserted || 0} PYQ(s) into queue (${ing.duplicatesOrVariationsLinked || 0} duplicates linked, ${ing.flaggedForReview || 0} flagged${ing.ocrUsed ? ", OCR used" : ""}).`,
-        "success"
+        `Extraction coverage: ${c.completedPages}/${c.totalPages} pages completed (${c.coveragePercent}%), ${c.failedPages} failed, ${c.needsReviewPages} needs review, ${c.questionsExtracted} question(s) extracted.`,
+        c.allPagesClean ? "success" : "info"
       );
     } catch (err) {
-      showBanner(`PYQ ingestion failed: ${err.message}`, "error");
+      showBanner(`Batch extraction interrupted: ${err.message}. Progress checkpointed — click 'Resume / Retry Failed Pages' to continue.`, "error");
     } finally {
-      el.pyqIngestBtn.disabled = false;
+      if (el.pyqBatchExtractBtn) el.pyqBatchExtractBtn.disabled = false;
+      if (el.pyqIngestBtn) el.pyqIngestBtn.disabled = false;
+      if (el.pyqRetryJobBtn) el.pyqRetryJobBtn.disabled = false;
     }
+  }
+
+  async function handlePyqIngest() {
+    await runBatchPyqExtraction({ retryOnly: false });
   }
 
   async function recalculateEditedQuestionKey() {
@@ -3172,6 +3474,16 @@
         downloadFile("verified_pyq_bank.json", JSON.stringify(payload, null, 2), "application/json;charset=utf-8");
       } else {
         window.open(`./api/pyq/export?exam=${encodeURIComponent(ex)}&subject=${encodeURIComponent(sb)}`, "_blank");
+      }
+    });
+    el.pyqBatchExtractBtn?.addEventListener("click", () => runBatchPyqExtraction({ retryOnly: false }));
+    el.pyqRetryJobBtn?.addEventListener("click", () => runBatchPyqExtraction({ retryOnly: true }));
+    el.pyqRefreshJobBtn?.addEventListener("click", async () => {
+      if (_activePyqJobId && !state.staticHostMode) {
+        const resp = await fetch(`./api/pyq/job/status?jobId=${encodeURIComponent(_activePyqJobId)}`);
+        if (resp.ok) renderPyqJobDashboard(await resp.json());
+      } else {
+        await loadPyqBank();
       }
     });
     el.pyqIngestBtn?.addEventListener("click", handlePyqIngest);

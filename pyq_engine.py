@@ -371,7 +371,7 @@ def fallback_extract_bilingual_page_text(page_text: str, page_ref: str) -> list[
     """
     raw_lines = [ln.rstrip() for ln in str(page_text or "").splitlines()]
     items: list[dict[str, Any]] = []
-    q_start_re = re.compile(r"^\s*(?:Q\.?\s*(\d+)|(\d+)\.)\s+(.*)$", re.IGNORECASE)
+    q_start_re = re.compile(r"^\s*(?:Q\.?\s*(\d+)\.?|(\d+)\.)\s+(.*)$", re.IGNORECASE)
 
     current_q: dict[str, Any] | None = None
     hindi_skipped = 0
@@ -568,6 +568,44 @@ class PyqBank:
                     ocr_used INTEGER DEFAULT 0,
                     created_at REAL NOT NULL
                 );
+
+                CREATE TABLE IF NOT EXISTS extraction_jobs (
+                    job_id TEXT PRIMARY KEY,
+                    filename TEXT NOT NULL,
+                    file_sha256 TEXT NOT NULL,
+                    archive_pdf_path TEXT DEFAULT '',
+                    board TEXT DEFAULT '',
+                    exam_name TEXT NOT NULL,
+                    subject TEXT NOT NULL,
+                    exam_year INTEGER,
+                    academic_session TEXT DEFAULT '',
+                    paper_set_code TEXT DEFAULT '',
+                    paper_category TEXT DEFAULT 'main_board',
+                    total_pages INTEGER NOT NULL,
+                    batch_size INTEGER DEFAULT 4,
+                    batches_completed INTEGER DEFAULT 0,
+                    total_batches INTEGER DEFAULT 1,
+                    status TEXT DEFAULT 'running',
+                    last_error TEXT DEFAULT '',
+                    created_at REAL NOT NULL,
+                    updated_at REAL NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS extraction_pages (
+                    job_id TEXT NOT NULL,
+                    page_number INTEGER NOT NULL,
+                    status TEXT DEFAULT 'pending',
+                    is_scanned INTEGER DEFAULT 0,
+                    char_count INTEGER DEFAULT 0,
+                    extracted_count INTEGER DEFAULT 0,
+                    ocr_confidence REAL DEFAULT 0.0,
+                    reason TEXT DEFAULT '',
+                    error_message TEXT DEFAULT '',
+                    batch_id TEXT DEFAULT '',
+                    updated_at REAL NOT NULL,
+                    PRIMARY KEY (job_id, page_number)
+                );
+                CREATE INDEX IF NOT EXISTS idx_ext_pages_status ON extraction_pages(job_id, status);
                 """
             )
             # Safe non-destructive migration for pre-existing DBs
@@ -656,6 +694,627 @@ class PyqBank:
             "repetitionKind": rep_norm,
             "sourceKind": row["source_kind"],
             "createdAt": row["created_at"],
+        }
+
+    def inspect_pdf_pages(self, raw_bytes: bytes) -> dict[str, Any]:
+        """Dynamically inspect every PDF page (zero hardcoded page limit) for exact count and text/scanned type."""
+        if not raw_bytes:
+            return {"totalPages": 0, "pages": [], "readerMode": "empty"}
+        pages_meta: list[dict[str, Any]] = []
+        if PdfReader is not None:
+            try:
+                reader = PdfReader(io.BytesIO(raw_bytes))
+                total = len(reader.pages)
+                for idx in range(total):
+                    try:
+                        txt = (reader.pages[idx].extract_text() or "").strip()
+                    except Exception:
+                        txt = ""
+                    char_cnt = len(txt)
+                    pages_meta.append(
+                        {
+                            "pageNumber": idx + 1,
+                            "charCount": char_cnt,
+                            "isScanned": char_cnt < 80,
+                            "text": txt,
+                        }
+                    )
+                return {"totalPages": total, "pages": pages_meta, "readerMode": "pypdf"}
+            except Exception:
+                pass
+        # Fallback to native macOS PDFKit helper when pypdf cannot parse corrupted xref trailers
+        n_native = count_pdf_pages_native(raw_bytes)
+        if n_native > 0:
+            for p_num in range(1, n_native + 1):
+                pages_meta.append({"pageNumber": p_num, "charCount": 0, "isScanned": True, "text": ""})
+            return {"totalPages": n_native, "pages": pages_meta, "readerMode": "native_pdfkit"}
+        return {"totalPages": 0, "pages": [], "readerMode": "unreadable"}
+
+    @staticmethod
+    def build_adaptive_batches(page_metas: list[dict[str, Any]], batch_size: int = 4) -> list[list[int]]:
+        """Group pending/failed pages into adaptive batches (3-5 text pages, smaller 2-3 chunks for scanned/OCR pages)."""
+        base_bs = max(1, min(int(batch_size or 4), 8))
+        batches: list[list[int]] = []
+        current: list[int] = []
+        current_limit = base_bs
+        for meta in page_metas:
+            p_num = int(meta["pageNumber"])
+            is_scan = bool(meta.get("isScanned"))
+            page_limit = min(base_bs, 3) if is_scan else base_bs
+            if not current:
+                current = [p_num]
+                current_limit = page_limit
+            elif len(current) >= min(current_limit, page_limit) or (bool(meta.get("isScanned")) != bool(page_metas[0].get("isScanned")) and len(current) >= page_limit):
+                batches.append(current)
+                current = [p_num]
+                current_limit = page_limit
+            else:
+                current.append(p_num)
+        if current:
+            batches.append(current)
+        return batches
+
+    def start_or_resume_extraction_job(
+        self,
+        *,
+        filename: str,
+        raw_bytes: bytes | None = None,
+        plain_text: str = "",
+        mime_type: str = "",
+        board: str,
+        exam_name: str,
+        subject: str,
+        exam_year: int | None = None,
+        academic_session: str = "",
+        paper_set_code: str = "",
+        paper_category: str = "",
+        batch_size: int = 4,
+        resume: bool = True,
+        client_total_pages: int | None = None,
+    ) -> dict[str, Any]:
+        """Create or resume a checkpointed SQLite extraction job covering every page dynamically."""
+        now = time.time()
+        eff_cat = detect_paper_category(filename, plain_text, paper_category)
+        raw_for_hash = raw_bytes if raw_bytes else plain_text.encode("utf-8", errors="ignore")
+        sha_full = hashlib.sha256(raw_for_hash).hexdigest()
+        arch_path, _ = self.archive_source_document(filename, raw_bytes)
+
+        insp = self.inspect_pdf_pages(raw_bytes) if (raw_bytes and (filename.lower().endswith(".pdf") or mime_type == "application/pdf")) else {"totalPages": 0, "pages": []}
+        total_pages = int(insp["totalPages"] or client_total_pages or 1)
+        pages_meta = insp["pages"] or [
+            {"pageNumber": p, "charCount": len(plain_text) if p == 1 and plain_text else 0, "isScanned": not bool(plain_text and p == 1)}
+            for p in range(1, total_pages + 1)
+        ]
+
+        with self._connect() as conn:
+            existing_job = None
+            if resume:
+                existing_job = conn.execute(
+                    """
+                    SELECT * FROM extraction_jobs
+                    WHERE file_sha256 = ? AND LOWER(exam_name) = ? AND LOWER(subject) = ? AND status != 'completed'
+                    ORDER BY updated_at DESC LIMIT 1
+                    """,
+                    (sha_full, exam_name.lower(), subject.lower()),
+                ).fetchone()
+
+            if existing_job:
+                job_id = existing_job["job_id"]
+                conn.execute(
+                    "UPDATE extraction_jobs SET status = 'running', updated_at = ?, archive_pdf_path = COALESCE(NULLIF(archive_pdf_path, ''), ?) WHERE job_id = ?",
+                    (now, arch_path, job_id),
+                )
+                # Recover any crashed 'processing' pages back to 'pending' so resume never leaves stuck pages
+                conn.execute(
+                    "UPDATE extraction_pages SET status = 'pending', updated_at = ? WHERE job_id = ? AND status = 'processing'",
+                    (now, job_id),
+                )
+            else:
+                job_id = f"job_{sha_full[:10]}_{int(now * 1000)}"
+                tmp_batches = self.build_adaptive_batches(pages_meta, batch_size=batch_size)
+                conn.execute(
+                    """
+                    INSERT INTO extraction_jobs (
+                        job_id, filename, file_sha256, archive_pdf_path, board, exam_name, subject,
+                        exam_year, academic_session, paper_set_code, paper_category,
+                        total_pages, batch_size, batches_completed, total_batches, status, last_error, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 'running', '', ?, ?)
+                    """,
+                    (
+                        job_id,
+                        filename or "Uploaded_PYQ.pdf",
+                        sha_full,
+                        arch_path,
+                        board,
+                        exam_name,
+                        subject,
+                        exam_year,
+                        academic_session,
+                        paper_set_code,
+                        eff_cat,
+                        total_pages,
+                        max(1, min(int(batch_size or 4), 8)),
+                        len(tmp_batches),
+                        now,
+                        now,
+                    ),
+                )
+                for pm in pages_meta:
+                    conn.execute(
+                        """
+                        INSERT INTO extraction_pages (job_id, page_number, status, is_scanned, char_count, extracted_count, ocr_confidence, reason, error_message, batch_id, updated_at)
+                        VALUES (?, ?, 'pending', ?, ?, 0, 0.0, '', '', '', ?)
+                        """,
+                        (job_id, int(pm["pageNumber"]), 1 if pm.get("isScanned") else 0, int(pm.get("charCount") or 0), now),
+                    )
+
+        status_info = self.get_extraction_job_status(job_id)
+        remaining_nums = set(status_info["pendingPageNumbers"] + status_info["failedPageNumbers"])
+        rem_metas = [pm for pm in pages_meta if int(pm["pageNumber"]) in remaining_nums]
+        batches = self.build_adaptive_batches(rem_metas, batch_size=batch_size)
+        return {
+            **status_info,
+            "resumed": bool(existing_job),
+            "batches": batches,
+            "pageMetadata": [{"pageNumber": pm["pageNumber"], "charCount": pm["charCount"], "isScanned": pm["isScanned"]} for pm in pages_meta],
+        }
+
+    def get_extraction_job_status(self, job_id: str) -> dict[str, Any]:
+        """Compute exact verified page-level coverage; never reports 100% if any page is failed/pending/needs_review."""
+        with self._connect() as conn:
+            job = conn.execute("SELECT * FROM extraction_jobs WHERE job_id = ?", (job_id,)).fetchone()
+            if not job:
+                raise ValueError(f"Extraction job '{job_id}' not found.")
+            rows = conn.execute(
+                "SELECT * FROM extraction_pages WHERE job_id = ? ORDER BY page_number ASC",
+                (job_id,),
+            ).fetchall()
+
+        total_pages = int(job["total_pages"] or len(rows))
+        page_map = {int(r["page_number"]): r for r in rows}
+        completed_pages = 0
+        pending_pages: list[int] = []
+        failed_pages: list[int] = []
+        needs_review_pages: list[int] = []
+        processing_pages: list[int] = []
+        missing_pages: list[int] = []
+        total_q = 0
+        page_statuses: list[dict[str, Any]] = []
+
+        for p_num in range(1, total_pages + 1):
+            r = page_map.get(p_num)
+            if r is None:
+                missing_pages.append(p_num)
+                pending_pages.append(p_num)
+                page_statuses.append({"pageNumber": p_num, "status": "pending", "reason": "Missing page record"})
+                continue
+            st = str(r["status"] or "pending")
+            total_q += int(r["extracted_count"] or 0)
+            if st == "completed":
+                completed_pages += 1
+            elif st == "failed":
+                failed_pages.append(p_num)
+            elif st == "needs_review":
+                needs_review_pages.append(p_num)
+            elif st == "processing":
+                processing_pages.append(p_num)
+            else:
+                pending_pages.append(p_num)
+            page_statuses.append(
+                {
+                    "pageNumber": p_num,
+                    "status": st,
+                    "isScanned": bool(r["is_scanned"]),
+                    "charCount": int(r["char_count"] or 0),
+                    "extractedCount": int(r["extracted_count"] or 0),
+                    "ocrConfidence": float(r["ocr_confidence"] or 0.0),
+                    "reason": r["reason"] or "",
+                    "errorMessage": r["error_message"] or "",
+                    "batchId": r["batch_id"] or "",
+                }
+            )
+
+        incomplete_total = len(pending_pages) + len(failed_pages) + len(needs_review_pages) + len(processing_pages)
+        raw_pct = round((completed_pages / max(1, total_pages)) * 100.0, 1)
+        # Never report 100% clean coverage if any page is failed, pending, processing, or needs_review
+        if incomplete_total > 0 and raw_pct >= 100.0:
+            raw_pct = 99.9
+
+        processed_accounted = completed_pages + len(needs_review_pages) + len(failed_pages)
+        return {
+            "job": {
+                "jobId": job["job_id"],
+                "filename": job["filename"],
+                "examName": job["exam_name"],
+                "subject": job["subject"],
+                "examYear": job["exam_year"],
+                "paperSetCode": job["paper_set_code"],
+                "paperCategory": job["paper_category"],
+                "archivePdfPath": job["archive_pdf_path"],
+                "totalPages": total_pages,
+                "batchSize": int(job["batch_size"] or 4),
+                "batchesCompleted": int(job["batches_completed"] or 0),
+                "totalBatches": int(job["total_batches"] or 1),
+                "status": job["status"],
+                "lastError": job["last_error"] or "",
+            },
+            "coverage": {
+                "totalPages": total_pages,
+                "completedPages": completed_pages,
+                "pendingPages": len(pending_pages),
+                "failedPages": len(failed_pages),
+                "needsReviewPages": len(needs_review_pages),
+                "processingPages": len(processing_pages),
+                "missingPages": missing_pages,
+                "questionsExtracted": total_q,
+                "coveragePercent": raw_pct,
+                "processedAccountedPercent": round((processed_accounted / max(1, total_pages)) * 100.0, 1),
+                "allPagesClean": incomplete_total == 0 and len(missing_pages) == 0,
+            },
+            "pendingPageNumbers": pending_pages,
+            "failedPageNumbers": failed_pages,
+            "needsReviewPageNumbers": needs_review_pages,
+            "pageStatuses": page_statuses,
+        }
+
+    def list_extraction_jobs(self, *, exam_name: str = "", subject: str = "", limit: int = 12) -> list[dict[str, Any]]:
+        clauses: list[str] = []
+        params: list[Any] = []
+        if exam_name:
+            clauses.append("LOWER(exam_name) LIKE ?")
+            params.append(f"%{exam_name.lower()}%")
+        if subject:
+            clauses.append("LOWER(subject) LIKE ?")
+            params.append(f"%{subject.lower()}%")
+        where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        with self._connect() as conn:
+            rows = conn.execute(
+                f"SELECT job_id FROM extraction_jobs {where_sql} ORDER BY updated_at DESC LIMIT ?",
+                [*params, max(1, min(limit, 50))],
+            ).fetchall()
+        out = []
+        for r in rows:
+            try:
+                out.append(self.get_extraction_job_status(r["job_id"]))
+            except Exception:
+                pass
+        return out
+
+    def process_extraction_batch(
+        self,
+        *,
+        job_id: str,
+        page_numbers: list[int],
+        batch_id: str = "",
+        rendered_pages: dict[int, bytes] | None = None,
+        plain_text: str = "",
+        approve_clean: bool = False,
+        llm_batch_fn: Callable[[list[dict[str, Any]]], dict[str, Any]] | None = None,
+        llm_page_fn: Callable[[str, bytes | None, str, str, int], dict[str, Any] | list[dict[str, Any]]] | None = None,
+    ) -> dict[str, Any]:
+        """
+        Process one page batch reliably with:
+        - text vs scanned OCR dispatch
+        - response completeness + truncation checking
+        - recursive binary batch-splitting when truncated/incomplete
+        - immediate SQLite checkpoint + duplicate-safe question commits.
+        """
+        status_snapshot = self.get_extraction_job_status(job_id)
+        job = status_snapshot["job"]
+        total_pages = int(job["totalPages"])
+        req_pages = sorted({int(p) for p in page_numbers if 1 <= int(p) <= total_pages})
+        if not req_pages:
+            return status_snapshot
+
+        bid = batch_id or f"b_{req_pages[0]}_{req_pages[-1]}"
+        rendered_pages = dict(rendered_pages or {})
+
+        raw_bytes: bytes | None = None
+        if job.get("archivePdfPath"):
+            arch_file = self.db_path.parent / str(job["archivePdfPath"])
+            if arch_file.exists():
+                raw_bytes = arch_file.read_bytes()
+
+        reader = None
+        if raw_bytes and PdfReader is not None:
+            try:
+                reader = PdfReader(io.BytesIO(raw_bytes))
+            except Exception:
+                reader = None
+
+        now = time.time()
+        with self._connect() as conn:
+            for p_num in req_pages:
+                conn.execute(
+                    "UPDATE extraction_pages SET status = 'processing', batch_id = ?, updated_at = ? WHERE job_id = ? AND page_number = ?",
+                    (bid, now, job_id, p_num),
+                )
+
+        def _read_page_text(p_num: int) -> str:
+            if plain_text and p_num == 1:
+                return plain_text.strip()
+            if reader is not None and 1 <= p_num <= len(reader.pages):
+                try:
+                    return (reader.pages[p_num - 1].extract_text() or "").strip()
+                except Exception:
+                    return ""
+            return ""
+
+        def _attach_page_crops(items_list: list[dict[str, Any]], p_img_bytes: bytes | None) -> list[dict[str, Any]]:
+            if not p_img_bytes:
+                return items_list
+            for it in items_list:
+                bbox = it.get("diagramBBox")
+                if bbox and not it.get("diagramImage"):
+                    cropped = crop_png_normalized(p_img_bytes, bbox)
+                    if cropped:
+                        it["diagramImage"] = f"data:image/png;base64,{base64.b64encode(cropped).decode('ascii')}"
+                        it["hasDiagramOrTable"] = True
+            return items_list
+
+        def _normalize_batch_result(res_obj: Any, expected_pages: list[int]) -> tuple[dict[int, list[dict[str, Any]]], dict[int, str], bool]:
+            """Validate response completeness; return (questions_by_page, status_reasons_by_page, is_complete)."""
+            if isinstance(res_obj, list):
+                res_obj = {"questions": res_obj, "pageStatuses": [], "truncated": False}
+            if not isinstance(res_obj, dict) or res_obj.get("truncated"):
+                return {}, {}, False
+
+            q_by_page: dict[int, list[dict[str, Any]]] = {p: [] for p in expected_pages}
+            reason_by_page: dict[int, str] = {}
+
+            raw_ps = res_obj.get("pageStatuses")
+            if isinstance(raw_ps, list):
+                for ps in raw_ps:
+                    if isinstance(ps, dict) and ps.get("pageNumber") is not None:
+                        try:
+                            pn = int(ps["pageNumber"])
+                            if pn in q_by_page and ps.get("reason"):
+                                reason_by_page[pn] = str(ps["reason"]).strip()
+                        except (TypeError, ValueError):
+                            pass
+
+            pages_arr = res_obj.get("pages")
+            if isinstance(pages_arr, list) and pages_arr:
+                for pg in pages_arr:
+                    if not isinstance(pg, dict) or pg.get("pageNumber") is None:
+                        continue
+                    try:
+                        pn = int(pg["pageNumber"])
+                    except (TypeError, ValueError):
+                        continue
+                    if pn not in q_by_page:
+                        continue
+                    if pg.get("noQuestionsReason"):
+                        reason_by_page[pn] = str(pg["noQuestionsReason"]).strip()
+                    for q in (pg.get("questions") or []):
+                        if isinstance(q, dict):
+                            q_by_page[pn].append({**q, "pageNumber": pn, "pageRef": q.get("pageRef") or f"Page {pn}"})
+                    if not q_by_page[pn] and pn not in reason_by_page:
+                        reason_by_page[pn] = "Processed page (0 questions detected)"
+
+            raw_qs = res_obj.get("questions")
+            if isinstance(raw_qs, list):
+                for q in raw_qs:
+                    if not isinstance(q, dict):
+                        continue
+                    pn = q.get("pageNumber")
+                    if pn is None and q.get("pageRef"):
+                        m_p = re.search(r"(\d+)", str(q["pageRef"]))
+                        if m_p:
+                            pn = int(m_p.group(1))
+                    if pn is None and len(expected_pages) == 1:
+                        pn = expected_pages[0]
+                    try:
+                        pn_int = int(pn) if pn is not None else None
+                    except (TypeError, ValueError):
+                        pn_int = None
+                    if pn_int in q_by_page:
+                        q_by_page[pn_int].append({**q, "pageNumber": pn_int, "pageRef": q.get("pageRef") or f"Page {pn_int}"})
+
+            # Strict completeness: if multi-page batch omitted a page (neither questions nor explicit pageStatus reason), reject batch as incomplete so it splits!
+            if len(expected_pages) > 1:
+                for p in expected_pages:
+                    if not q_by_page[p] and p not in reason_by_page:
+                        return q_by_page, reason_by_page, False
+            return q_by_page, reason_by_page, True
+
+        batch_questions: list[dict[str, Any]] = []
+        page_outcomes: dict[int, dict[str, Any]] = {}
+
+        def _execute_subbatch(sub_pages: list[int]) -> None:
+            page_inputs = []
+            has_scanned_in_sub = False
+            for p_num in sub_pages:
+                txt = _read_page_text(p_num)
+                png = rendered_pages.get(p_num) or (render_pdf_page_png(raw_bytes, p_num, dpi=220) if raw_bytes else None)
+                is_scan = len(txt) < 80
+                if is_scan:
+                    has_scanned_in_sub = True
+                page_inputs.append({"pageNumber": p_num, "pageRef": f"Page {p_num}", "text": txt, "imageBytes": png, "isScanned": is_scan})
+
+            last_err = ""
+            parsed_q_map: dict[int, list[dict[str, Any]]] | None = None
+            parsed_reasons: dict[int, str] = {}
+
+            # Single-page vision mode OR multi-page batch call with bounded retries + split on truncation
+            max_tries = 2
+            for attempt in range(max_tries):
+                try:
+                    if len(sub_pages) == 1 and llm_page_fn is not None and (page_inputs[0]["isScanned"] or page_inputs[0]["imageBytes"] is not None):
+                        p0 = page_inputs[0]
+                        raw_res = llm_page_fn(p0["text"], p0["imageBytes"], "image/png", p0["pageRef"], p0["pageNumber"])
+                    elif llm_batch_fn is not None:
+                        raw_res = llm_batch_fn(page_inputs)
+                    elif llm_page_fn is not None:
+                        p0 = page_inputs[0]
+                        raw_res = llm_page_fn(p0["text"], p0["imageBytes"], "image/png", p0["pageRef"], p0["pageNumber"])
+                    else:
+                        # Deterministic fallback (no LLM key / offline test)
+                        det_pages = []
+                        for pi in page_inputs:
+                            exs = fallback_extract_bilingual_page_text(pi["text"], pi["pageRef"])
+                            det_pages.append(
+                                {
+                                    "pageNumber": pi["pageNumber"],
+                                    "questions": exs,
+                                    "noQuestionsReason": "" if exs else ("Blank / no text detected" if pi["isScanned"] else "No numbered questions detected on page"),
+                                }
+                            )
+                        raw_res = {"pages": det_pages, "truncated": False}
+
+                    q_map, r_map, is_complete = _normalize_batch_result(raw_res, sub_pages)
+                    if not is_complete:
+                        raise RuntimeError("Truncated or incomplete page batch response from extractor.")
+                    parsed_q_map = q_map
+                    parsed_reasons = r_map
+                    break
+                except Exception as exc:
+                    last_err = str(exc)
+                    is_trunc_or_timeout = any(
+                        kw in last_err.lower() for kw in ("truncat", "max_tokens", "incomplete", "json", "timed out", "timeout")
+                    )
+                    if is_trunc_or_timeout and len(sub_pages) > 1:
+                        break  # Immediately split batch in half instead of retrying oversized payload!
+                    if attempt < max_tries - 1:
+                        time.sleep(1.2 * (attempt + 1))
+
+            if parsed_q_map is None:
+                if len(sub_pages) > 1:
+                    mid = max(1, len(sub_pages) // 2)
+                    _execute_subbatch(sub_pages[:mid])
+                    _execute_subbatch(sub_pages[mid:])
+                    return
+                p_only = sub_pages[0]
+                page_outcomes[p_only] = {
+                    "status": "failed",
+                    "extractedCount": 0,
+                    "ocrConfidence": 0.0,
+                    "reason": "Extraction failed after retry",
+                    "errorMessage": last_err[:400] or "Unknown batch extraction error",
+                }
+                return
+
+            png_by_p = {pi["pageNumber"]: pi["imageBytes"] for pi in page_inputs}
+            for p_num in sub_pages:
+                raw_qs_for_p = parsed_q_map.get(p_num) or []
+                _attach_page_crops(raw_qs_for_p, png_by_p.get(p_num))
+                audited = [
+                    audit_bilingual_english_only(
+                        {
+                            **it,
+                            "pageRef": it.get("pageRef") or f"Page {p_num}",
+                            "pageNumber": p_num,
+                            "examName": job["examName"],
+                            "subject": job["subject"],
+                            "examYear": it.get("examYear") or job["examYear"],
+                            "academicSession": it.get("academicSession") or "",
+                            "paperSetCode": it.get("paperSetCode") or job["paperSetCode"],
+                            "paperCategory": job["paperCategory"],
+                            "sourcePdf": job["filename"],
+                            "archivePdfPath": job["archivePdfPath"],
+                        }
+                    )
+                    for it in raw_qs_for_p
+                ]
+                batch_questions.extend(audited)
+                if not audited:
+                    r_msg = parsed_reasons.get(p_num) or "No questions on page (instructions / cover / blank page)"
+                    page_outcomes[p_num] = {
+                        "status": "completed",
+                        "extractedCount": 0,
+                        "ocrConfidence": 1.0,
+                        "reason": r_msg[:300],
+                        "errorMessage": "",
+                    }
+                else:
+                    any_rev = any(q.get("needsManualReview") for q in audited)
+                    avg_c = round(sum(float(q.get("extractionConfidence") or 0.9) for q in audited) / len(audited), 3)
+                    page_outcomes[p_num] = {
+                        "status": "needs_review" if any_rev else "completed",
+                        "extractedCount": len(audited),
+                        "ocrConfidence": avg_c,
+                        "reason": "Flagged for manual review (uncertain/mixed text)" if any_rev else f"Extracted {len(audited)} question(s)",
+                        "errorMessage": "",
+                    }
+
+        _execute_subbatch(req_pages)
+
+        store_res = {"inserted": 0, "duplicatesOrVariationsLinked": 0, "flaggedForReview": 0}
+        if batch_questions:
+            store_res = self.add_questions(
+                batch_questions,
+                default_board=job.get("board") or job["examName"],
+                default_exam=job["examName"],
+                default_subject=job["subject"],
+                default_source_pdf=job["filename"],
+                default_paper_category=job.get("paperCategory") or "main_board",
+                archive_pdf_path=job.get("archivePdfPath") or "",
+                source_kind="verified_pyq",
+                auto_verify_clean=approve_clean,
+            )
+
+        t_done = time.time()
+        with self._connect() as conn:
+            for p_num, out in page_outcomes.items():
+                conn.execute(
+                    """
+                    UPDATE extraction_pages
+                    SET status = ?, extracted_count = ?, ocr_confidence = ?, reason = ?, error_message = ?, batch_id = ?, updated_at = ?
+                    WHERE job_id = ? AND page_number = ?
+                    """,
+                    (
+                        out["status"],
+                        int(out["extractedCount"]),
+                        float(out["ocrConfidence"]),
+                        out["reason"],
+                        out["errorMessage"],
+                        bid,
+                        t_done,
+                        job_id,
+                        p_num,
+                    ),
+                )
+            counts_row = conn.execute(
+                """
+                SELECT
+                    SUM(CASE WHEN status = 'pending' OR status = 'processing' THEN 1 ELSE 0 END) AS rem_cnt,
+                    SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END) AS fail_cnt,
+                    SUM(CASE WHEN status = 'needs_review' THEN 1 ELSE 0 END) AS rev_cnt
+                FROM extraction_pages WHERE job_id = ?
+                """,
+                (job_id,),
+            ).fetchone()
+            rem_cnt = int(counts_row["rem_cnt"] or 0)
+            fail_cnt = int(counts_row["fail_cnt"] or 0)
+            rev_cnt = int(counts_row["rev_cnt"] or 0)
+            if rem_cnt > 0:
+                next_job_status = "running"
+            elif fail_cnt > 0:
+                next_job_status = "partial_failed"
+            elif rev_cnt > 0:
+                next_job_status = "completed_needs_review"
+            else:
+                next_job_status = "completed"
+
+            last_err_msg = next((o["errorMessage"] for o in page_outcomes.values() if o["errorMessage"]), "")
+            conn.execute(
+                """
+                UPDATE extraction_jobs
+                SET batches_completed = batches_completed + 1, status = ?, last_error = CASE WHEN ? != '' THEN ? ELSE last_error END, updated_at = ?
+                WHERE job_id = ?
+                """,
+                (next_job_status, last_err_msg, last_err_msg, t_done, job_id),
+            )
+
+        updated_status = self.get_extraction_job_status(job_id)
+        return {
+            **updated_status,
+            "batchResult": {
+                "batchId": bid,
+                "pagesProcessed": req_pages,
+                "questionsExtractedInBatch": len(batch_questions),
+                **store_res,
+            },
         }
 
     def archive_source_document(self, filename: str, raw_bytes: bytes | None) -> tuple[str, str]:
@@ -1677,19 +2336,21 @@ class PyqBank:
 
                 if sparse_pages and llm_ocr_fn:
                     ocr_used = True
-                    p_label = f"Pages {','.join(str(x) for x in sparse_pages)}"
-                    ocr_items = llm_ocr_fn(raw_bytes, "application/pdf", p_label)
-                    audited = [audit_bilingual_english_only(it) for it in ocr_items]
-                    preview_pages.append(
-                        {
-                            "pageNumber": sparse_pages[0],
-                            "pageRef": p_label,
-                            "originalExcerpt": f"[Multimodal OCR processed scanned {p_label} of {filename}]",
-                            "pageImagePreview": "",
-                            "hasDevanagariOnOriginalPage": True,
-                            "extractedQuestions": audited,
-                        }
-                    )
+                    for idx_s in range(0, len(sparse_pages), 3):
+                        chunk_sp = sparse_pages[idx_s : idx_s + 3]
+                        p_label = f"Pages {','.join(str(x) for x in chunk_sp)}"
+                        ocr_items = llm_ocr_fn(raw_bytes, "application/pdf", p_label)
+                        audited = [audit_bilingual_english_only(it) for it in ocr_items]
+                        preview_pages.append(
+                            {
+                                "pageNumber": chunk_sp[0],
+                                "pageRef": p_label,
+                                "originalExcerpt": f"[Multimodal OCR processed scanned {p_label} of {filename}]",
+                                "pageImagePreview": "",
+                                "hasDevanagariOnOriginalPage": True,
+                                "extractedQuestions": audited,
+                            }
+                        )
             elif rendered_pages and llm_page_fn:
                 ocr_used = True
                 total_pages = max(rendered_pages.keys())
@@ -1751,6 +2412,12 @@ class PyqBank:
                 all_extracted.append(q)
 
         eff_cat = detect_paper_category(filename, plain_text, paper_category)
+        completed_preview = sum(1 for pg in preview_pages if pg.get("extractedQuestions"))
+        failed_preview = sum(1 for pg in preview_pages if pg.get("failed"))
+        needs_rev_preview = sum(1 for pg in preview_pages if any(q.get("needsManualReview") for q in (pg.get("extractedQuestions") or [])))
+        cov_pct = round(((len(preview_pages) - failed_preview - needs_rev_preview) / max(1, total_pages)) * 100.0, 1)
+        if (total_pages > len(preview_pages) or failed_preview or needs_rev_preview) and cov_pct >= 100.0:
+            cov_pct = 99.9
         return {
             "sourcePdf": filename or "Uploaded Document",
             "paperCategory": eff_cat,
@@ -1762,6 +2429,14 @@ class PyqBank:
             "flaggedCount": flagged_cnt,
             "devanagariRemainingCount": dev_remaining,
             "hindiSegmentsExcluded": hindi_excluded_lines,
+            "coverageSummary": {
+                "totalPages": total_pages,
+                "completedPages": max(0, len(preview_pages) - failed_preview - needs_rev_preview),
+                "pendingPages": max(0, total_pages - len(preview_pages)),
+                "failedPages": failed_preview,
+                "needsReviewPages": needs_rev_preview,
+                "coveragePercent": cov_pct,
+            },
             "previewPages": preview_pages,
             "questions": all_extracted,
         }
@@ -1912,7 +2587,13 @@ int main(int argc, const char * argv[]) {
     @autoreleasepool {
         if (argc < 2) return 2;
         NSString *cmd = [NSString stringWithUTF8String:argv[1]];
-        if ([cmd isEqualToString:@"render"] && argc >= 5) {
+        if ([cmd isEqualToString:@"pages"] && argc >= 3) {
+            NSString *pdfPath = [NSString stringWithUTF8String:argv[2]];
+            PDFDocument *doc = [[PDFDocument alloc] initWithURL:[NSURL fileURLWithPath:pdfPath]];
+            if (!doc) return 3;
+            printf("%lu\n", (unsigned long)[doc pageCount]);
+            return 0;
+        } else if ([cmd isEqualToString:@"render"] && argc >= 5) {
             NSString *pdfPath = [NSString stringWithUTF8String:argv[2]];
             int pageIdx = atoi(argv[3]) - 1;
             NSString *outPath = [NSString stringWithUTF8String:argv[4]];
@@ -2002,11 +2683,11 @@ def _get_native_pdf_tool() -> str | None:
     _PDF_TOOL_TRIED = True
     tmp_dir = Path(tempfile.gettempdir()) / "exampoint_pdf_tool_cache"
     tmp_dir.mkdir(parents=True, exist_ok=True)
-    bin_path = tmp_dir / "exampoint_pdf_tool_v1"
+    bin_path = tmp_dir / "exampoint_pdf_tool_v2"
     if bin_path.exists() and os.access(bin_path, os.X_OK):
         _PDF_TOOL_BIN = str(bin_path)
         return _PDF_TOOL_BIN
-    src_path = tmp_dir / "exampoint_pdf_tool_v1.m"
+    src_path = tmp_dir / "exampoint_pdf_tool_v2.m"
     src_path.write_text(_OBJC_PDF_TOOL_SRC, encoding="utf-8")
     try:
         res = subprocess.run(
@@ -2035,6 +2716,23 @@ def _get_native_pdf_tool() -> str | None:
     except Exception:
         pass
     return None
+
+
+def count_pdf_pages_native(pdf_bytes: bytes) -> int:
+    """Dynamically determine total PDF page count via native macOS PDFKit when pypdf cannot."""
+    tool = _get_native_pdf_tool()
+    if not tool or not pdf_bytes:
+        return 0
+    try:
+        with tempfile.TemporaryDirectory() as d:
+            pdf_p = os.path.join(d, "doc.pdf")
+            Path(pdf_p).write_bytes(pdf_bytes)
+            r = subprocess.run([tool, "pages", pdf_p], capture_output=True, text=True, timeout=15)
+            if r.returncode == 0 and r.stdout.strip().isdigit():
+                return int(r.stdout.strip())
+    except Exception:
+        pass
+    return 0
 
 
 def render_pdf_page_png(pdf_bytes: bytes, page_num: int, dpi: int = 240) -> bytes | None:

@@ -446,11 +446,23 @@
       const reason = responseJson?.promptFeedback?.blockReason;
       throw new Error(`Gemini returned no candidates${reason ? ` (blocked: ${reason})` : ""}.`);
     }
+    const finishReason = String(candidates[0]?.finishReason || "STOP").toUpperCase();
+    const isTruncated = finishReason === "MAX_TOKENS" || finishReason === "LENGTH";
     const parts = candidates[0]?.content?.parts || [];
     const fullText = parts.map((p) => p.text || "").join("\n").trim();
-    const parsed = extractJsonFromText(fullText);
+    let parsed;
+    try {
+      parsed = extractJsonFromText(fullText);
+    } catch (err) {
+      if (isTruncated) {
+        throw new Error(`Truncated Gemini response (finishReason=${finishReason}): ${err.message}`);
+      }
+      throw err;
+    }
     const grounding = extractGroundingSources(responseJson);
     grounding.effectiveModel = effectiveModel;
+    grounding.finishReason = finishReason;
+    grounding.truncated = isTruncated;
     if (fallbackNote) grounding.fallbackNote = fallbackNote;
     return { parsed, grounding };
   }
@@ -2415,15 +2427,111 @@ Return ONLY valid JSON:
 }
 ${plainText ? `\nDocument Excerpt:\n${plainText.slice(0, 22000)}` : ""}`;
 
-    let extraParts = null;
-    if (renderedPages.length) {
-      extraParts = renderedPages.slice(0, 6).map((rp) => {
-        const m = String(rp.imageDataUrl || "").match(/^data:([^;]+);base64,(.*)$/s);
-        return m ? { inlineData: { mimeType: m[1], data: m[2] } } : null;
-      }).filter(Boolean);
+    async function runPageBatchBrowser(batchPagesSlice) {
+      const pageNumsStr = batchPagesSlice.map((rp) => rp.pageNumber).join(", ");
+      const batchBlocks = batchPagesSlice
+        .map((rp) =>
+          rp.imageDataUrl
+            ? `--- PAGE ${rp.pageNumber} (IMAGE ATTACHED) ---`
+            : `--- PAGE ${rp.pageNumber} TEXT ---\n${String(rp.text || "").slice(0, 7500)}`
+        )
+        .join("\n");
+      const batchPrompt = `Perform Bilingual Hindi+English -> ENGLISH-ONLY extraction for ${examName} ${subject} (${filename}).
+Extract strictly for requested pageNumber(s): [${pageNumsStr}].
+CRITICAL COMPLETENESS RULE: Include a JSON entry inside "pages" for EVERY requested pageNumber ([${pageNumsStr}]). If a page is blank or instructions-only, set "questions": [] and "noQuestionsReason".
+For EVERY question with a diagram/graph/circuit on a page image, include diagramBBox: [ymin, xmin, ymax, xmax] (0-1000) framing ONLY that figure cleanly, diagramDescription, and optionally clean svgDiagram.
+Return ONLY valid JSON matching schema:
+{
+  "pages": [
+    {
+      "pageNumber": ${batchPagesSlice[0]?.pageNumber || 1},
+      "noQuestionsReason": "",
+      "originalExcerpt": "concise header/preview snippet",
+      "hasDevanagariOnOriginalPage": true,
+      "questions": [
+        {
+          "originalQNo": "Q1",
+          "questionText": "verbatim ENGLISH wording only (NO Hindi characters; keep equations, units, subparts, diagram labels/descriptions)",
+          "chapter": "best matching prescribed chapter",
+          "topic": "specific concept/topic",
+          "marks": 1,
+          "questionType": "MCQ | Assertion-Reason | Very Short Answer | Short Answer | Case Study | Long Answer",
+          "options": ["(A) ...", "(B) ...", "(C) ...", "(D) ..."],
+          "verifiedAnswer": "",
+          "extractionConfidence": 0.95,
+          "hasDiagramOrTable": false,
+          "diagramBBox": [ymin, xmin, ymax, xmax],
+          "diagramDescription": "",
+          "svgDiagram": null,
+          "englishMissingOrUnreadable": false,
+          "flagReason": "",
+          "hindiCounterpartsExcluded": 1,
+          "pageRef": "Page ${batchPagesSlice[0]?.pageNumber || 1}"
+        }
+      ]
     }
-    if ((!extraParts || !extraParts.length) && b64Data) {
-      extraParts = [{ inlineData: { mimeType: mimeType || "application/pdf", data: b64Data } }];
+  ]
+}
+${batchBlocks}${plainText && !renderedPages.length ? `\nDocument Excerpt:\n${plainText.slice(0, 22000)}` : ""}`;
+
+      const partsForBatch = batchPagesSlice
+        .map((rp) => {
+          const m = String(rp.imageDataUrl || "").match(/^data:([^;]+);base64,(.*)$/s);
+          return m ? { inlineData: { mimeType: m[1], data: m[2] } } : null;
+        })
+        .filter(Boolean);
+      const batchExtraParts = partsForBatch.length
+        ? partsForBatch
+        : (b64Data ? [{ inlineData: { mimeType: mimeType || "application/pdf", data: b64Data } }] : null);
+
+      let parsedRes;
+      let grounding;
+      try {
+        const res = await callGeminiWithSearch({
+          apiKey: payload.apiKey,
+          model: payload.model || DEFAULT_MODEL,
+          prompt: batchPrompt,
+          systemInstruction: sysInst,
+          temperature: 0.0,
+          timeoutMs: 140000,
+          useSearch: false,
+          extraParts: batchExtraParts,
+          stage: "ocr",
+        });
+        parsedRes = res.parsed;
+        grounding = res.grounding;
+      } catch (err) {
+        if (batchPagesSlice.length > 1 && /truncat|max_tokens|json|timeout|timed out/i.test(err.message || "")) {
+          const mid = Math.max(1, Math.floor(batchPagesSlice.length / 2));
+          const left = await runPageBatchBrowser(batchPagesSlice.slice(0, mid));
+          const right = await runPageBatchBrowser(batchPagesSlice.slice(mid));
+          return [...left, ...right];
+        }
+        throw err;
+      }
+
+      const returnedPages = Array.isArray(parsedRes?.pages)
+        ? parsedRes.pages
+        : [{ pageNumber: batchPagesSlice[0]?.pageNumber || 1, originalExcerpt: plainText.slice(0, 3500) || `[Multimodal OCR: ${filename}]`, hasDevanagariOnOriginalPage: true, questions: parsedRes?.questions || [] }];
+
+      if (batchPagesSlice.length > 1 && (grounding?.truncated || returnedPages.length < batchPagesSlice.length)) {
+        const mid = Math.max(1, Math.floor(batchPagesSlice.length / 2));
+        const left = await runPageBatchBrowser(batchPagesSlice.slice(0, mid));
+        const right = await runPageBatchBrowser(batchPagesSlice.slice(mid));
+        return [...left, ...right];
+      }
+      return returnedPages;
+    }
+
+    const workUnits = renderedPages.length
+      ? renderedPages
+      : [{ pageNumber: 1, imageDataUrl: "", text: plainText }];
+    const batchStep = Math.max(1, Math.min(Number(payload.batchSize || 3), 4));
+    const pagesIn = [];
+    for (let i = 0; i < workUnits.length; i += batchStep) {
+      const chunk = workUnits.slice(i, i + batchStep);
+      const chunkPages = await runPageBatchBrowser(chunk);
+      pagesIn.push(...chunkPages);
     }
 
     async function cropNormalizedFromPageUrl(pageDataUrl, bbox) {
@@ -2458,22 +2566,6 @@ ${plainText ? `\nDocument Excerpt:\n${plainText.slice(0, 22000)}` : ""}`;
         return "";
       }
     }
-
-    const { parsed } = await callGeminiWithSearch({
-      apiKey: payload.apiKey,
-      model: payload.model || DEFAULT_MODEL,
-      prompt,
-      systemInstruction: sysInst,
-      temperature: 0.0,
-      timeoutMs: 140000,
-      useSearch: false,
-      extraParts,
-      stage: "ocr",
-    });
-
-    const pagesIn = Array.isArray(parsed?.pages)
-      ? parsed.pages
-      : [{ pageNumber: 1, originalExcerpt: plainText.slice(0, 3500) || `[Multimodal OCR: ${filename}]`, hasDevanagariOnOriginalPage: true, questions: parsed?.questions || [] }];
 
     const pageImgMap = new Map(renderedPages.map((rp) => [Number(rp.pageNumber), rp.imageDataUrl]));
     const fallbackImgUrl = (!renderedPages.length && b64Data && (mimeType || "").startsWith("image/")) ? `data:${mimeType};base64,${b64Data}` : "";
@@ -2522,16 +2614,29 @@ ${plainText ? `\nDocument Excerpt:\n${plainText.slice(0, 22000)}` : ""}`;
       });
     }
 
+    const effTotalPages = Number(payload.totalPages || renderedPages.length || previewPages.length || 1);
+    const completedPg = Math.max(0, previewPages.length - flaggedCnt);
+    let covPct = Number(((completedPg / Math.max(1, effTotalPages)) * 100).toFixed(1));
+    if ((flaggedCnt > 0 || previewPages.length < effTotalPages) && covPct >= 100) covPct = 99.9;
+
     return {
       preview: {
         sourcePdf: filename,
-        totalPages: Number(parsed?.totalPages || previewPages.length || 1),
+        totalPages: effTotalPages,
         testedPageCount: previewPages.length,
-        ocrUsed: Boolean(b64Data),
+        ocrUsed: Boolean(b64Data || renderedPages.some((rp) => rp.imageDataUrl)),
         extractedCount: allQuestions.length,
         flaggedCount: flaggedCnt,
         devanagariRemainingCount: devRem,
         hindiSegmentsExcluded: hindiExcluded,
+        coverageSummary: {
+          totalPages: effTotalPages,
+          completedPages: completedPg,
+          pendingPages: Math.max(0, effTotalPages - previewPages.length),
+          failedPages: 0,
+          needsReviewPages: flaggedCnt,
+          coveragePercent: covPct,
+        },
         previewPages,
         questions: allQuestions,
       },

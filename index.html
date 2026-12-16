@@ -10,7 +10,7 @@
   <link
     href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap"
     rel="stylesheet" />
-  <link rel="stylesheet" href="./styles.css?v=20261217v14" />
+  <link rel="stylesheet" href="./styles.css?v=20261217v15" />
 </head>
 
 <body>
@@ -507,8 +507,12 @@
               </select>
             </div>
             <div class="field">
-              <label for="pyqPagesInput">Test Pages (for representative preview)</label>
+              <label for="pyqPagesInput">Preview Pages (blank = all pages)</label>
               <input id="pyqPagesInput" type="text" placeholder="e.g. 1-2 or 1,3 (blank = all pages)" />
+            </div>
+            <div class="field">
+              <label for="pyqBatchSizeInput">Batch Size (Pages / Gemini Call)</label>
+              <input id="pyqBatchSizeInput" type="number" min="1" max="8" value="4" title="Controls dynamic batch chunking (automatically splits smaller on dense/scanned pages)" />
             </div>
           </div>
 
@@ -518,10 +522,30 @@
           </div>
 
           <div class="primary-actions" style="margin-top:0.85rem;">
-            <button id="pyqPreviewBtn" class="btn btn-accent" type="button">1. Test Extract &amp; Preview Side-by-Side (English-Only)</button>
-            <button id="pyqIngestBtn" class="btn btn-secondary" type="button">Direct Ingest to Pending Queue</button>
-            <span class="muted small">Never translates Hindi into English; retains original English verbatim and flags missing/unreadable pages for manual review.</span>
+            <button id="pyqBatchExtractBtn" class="btn btn-primary" type="button">Extract All Pages (Dynamic Resumable Batch Job)</button>
+            <button id="pyqPreviewBtn" class="btn btn-accent" type="button">1. Test Extract &amp; Preview Side-by-Side</button>
+            <button id="pyqIngestBtn" class="btn btn-secondary" type="button">Direct Ingest All Pages</button>
+            <span class="muted small">Processes 10–100+ page text &amp; scanned PDFs batch-by-batch, detects truncated responses, checkpoints each batch, and tracks per-page completion.</span>
           </div>
+        </div>
+
+        <!-- Live Batch & Page-Level Extraction Coverage Dashboard -->
+        <div id="pyqJobDashboard" class="card hidden no-print">
+          <div class="card-head">
+            <div>
+              <h2 id="pyqJobTitle">Dynamic PDF Extraction Coverage Dashboard</h2>
+              <p class="muted" id="pyqJobSubtitle">Page-by-page status, missing-page detection, and batch checkpointing</p>
+            </div>
+            <div style="display:flex; flex-wrap:wrap; gap:0.5rem;">
+              <button id="pyqRetryJobBtn" class="btn btn-accent" type="button">Resume / Retry Failed Pages</button>
+              <button id="pyqRefreshJobBtn" class="btn btn-secondary" type="button">Refresh Coverage</button>
+            </div>
+          </div>
+          <div class="qa-bars-grid" id="pyqJobMetrics"></div>
+          <div class="progress-bar-wrap" style="margin:0.65rem 0;">
+            <div id="pyqJobProgressBar" class="progress-bar-fill" style="width:0%;"></div>
+          </div>
+          <div id="pyqJobPageStrip" class="small muted"></div>
         </div>
 
         <!-- Two-Stage Side-by-Side Bilingual Preview & Approval Card -->
@@ -766,9 +790,9 @@
   </div>
 
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
-  <script src="./demo_data.js?v=20261217v14"></script>
-  <script src="./gemini_client.js?v=20261217v14"></script>
-  <script src="./app.js?v=20261217v14"></script>
+  <script src="./demo_data.js?v=20261217v15"></script>
+  <script src="./gemini_client.js?v=20261217v15"></script>
+  <script src="./app.js?v=20261217v15"></script>
 </body>
 
 </html>

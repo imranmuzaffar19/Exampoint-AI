@@ -362,8 +362,26 @@ def extract_grounding_sources(response_json: dict) -> dict:
 
 _PACE_LOCK = threading.Lock()
 _LAST_DISPATCH_TS = 0.0
-_ADAPTIVE_GAP = 2.2
+_ADAPTIVE_GAP = 0.35
 _MODEL_COOLDOWN: dict[str, float] = {}
+_SEARCH_COOLDOWN_UNTIL = 0.0
+_SYLLABUS_CACHE: dict[tuple[str, str, str], tuple[float, dict, dict]] = {}
+_JOB_PROGRESS: dict[str, dict] = {}
+
+
+def _set_job_progress(job_id: str, stage: str, detail: str) -> None:
+    if not job_id:
+        return
+    with _PACE_LOCK:
+        _JOB_PROGRESS[job_id] = {
+            "stage": stage,
+            "detail": detail,
+            "updatedAt": time.monotonic(),
+        }
+        if len(_JOB_PROGRESS) > 64:
+            oldest = sorted(_JOB_PROGRESS.items(), key=lambda kv: kv[1].get("updatedAt", 0))[:16]
+            for k, _ in oldest:
+                _JOB_PROGRESS.pop(k, None)
 
 
 def _pace_gemini_dispatch() -> None:
@@ -450,9 +468,11 @@ def call_gemini_with_search(
     effective_model = safe_model
     response_json = None
 
+    global _SEARCH_COOLDOWN_UNTIL
     attempts = []
-    if use_search:
-        attempts.append((safe_model, True, min(timeout, 30)))
+    search_cooled = time.monotonic() < _SEARCH_COOLDOWN_UNTIL
+    if use_search and not search_cooled:
+        attempts.append((safe_model, True, min(timeout, 25)))
     attempts.append((safe_model, False, timeout))
     if safe_model != DEFAULT_MODEL:
         attempts.append((DEFAULT_MODEL, False, timeout))
@@ -484,9 +504,10 @@ def call_gemini_with_search(
                     timeout=cand_timeout,
                 )
                 effective_model = cand_model
-                if not cand_search and use_search and last_error is not None:
+                if not cand_search and use_search and (last_error is not None or search_cooled):
+                    reason = last_error or "search quota cooldown active"
                     fallback_note = (
-                        f"Google Search Grounding unavailable on this API key/tier ({last_error}); "
+                        f"Google Search Grounding unavailable on this API key/tier ({reason}); "
                         f"generated directly using {effective_model}."
                     )
                 break
@@ -496,25 +517,25 @@ def call_gemini_with_search(
                     raise
                 is_rate_limit = "HTTP 429" in last_error or "RESOURCE_EXHAUSTED" in last_error
                 is_transient = "HTTP 503" in last_error or "UNAVAILABLE" in last_error or "high demand" in last_error.lower() or "timed out" in last_error.lower()
+                err_low = last_error.lower()
                 is_daily_exhausted = is_rate_limit and any(
-                    tok in last_error.lower() for tok in ("perday", "per_day", "requests per day", "limit: 0")
+                    tok in err_low for tok in ("free_tier_requests", "perday", "per_day", "requests per day", "limit: 0")
                 )
-                if is_daily_exhausted:
-                    with _PACE_LOCK:
-                        _MODEL_COOLDOWN[cand_model] = time.monotonic() + 600.0
-                    break
+                if cand_search and (is_rate_limit or "search" in err_low or "google_search" in err_low):
+                    _SEARCH_COOLDOWN_UNTIL = time.monotonic() + 600.0
                 if is_rate_limit:
+                    with _PACE_LOCK:
+                        _MODEL_COOLDOWN[cand_model] = time.monotonic() + (600.0 if is_daily_exhausted else 180.0)
+                    if is_daily_exhausted or has_alt:
+                        break
                     global _ADAPTIVE_GAP
                     with _PACE_LOCK:
-                        _ADAPTIVE_GAP = 4.2
-                if (is_rate_limit or is_transient) and not cand_search and rate_try == 0:
+                        _ADAPTIVE_GAP = min(1.2, _ADAPTIVE_GAP + 0.4)
+                if (is_rate_limit or is_transient) and not cand_search and rate_try == 0 and not has_alt:
                     m_delay = re.search(r"retry in (\d+(?:\.\d+)?)s", last_error, re.IGNORECASE)
-                    wait_s = min(float(m_delay.group(1)) + 1.5, 22.0) if (is_rate_limit and m_delay) else (12.0 if is_rate_limit else 4.5)
+                    wait_s = min(float(m_delay.group(1)) + 1.0, 12.0) if (is_rate_limit and m_delay) else (8.0 if is_rate_limit else 3.0)
                     time.sleep(wait_s)
                     continue
-                if is_rate_limit and not cand_search:
-                    with _PACE_LOCK:
-                        _MODEL_COOLDOWN[cand_model] = time.monotonic() + 180.0
                 break
         if response_json is not None:
             break
@@ -599,9 +620,16 @@ Rules:
 
 
 def fetch_syllabus(api_key: str, model: str, payload: dict) -> tuple[dict, dict]:
-    """Fetch official syllabus for the requested exam, subject, and appearing year."""
+    """Fetch official syllabus for the requested exam, subject, and appearing year (cached 1h)."""
+    exam = str(payload.get("exam") or "12th CBSE").strip()
+    subject = str(payload.get("subject") or "Physics").strip()
+    appearing_year = str(payload.get("appearingYear") or "2026-27 (Appearing 2027)").strip()
+    cache_key = (exam.lower(), subject.lower(), appearing_year.lower())
+    cached = _SYLLABUS_CACHE.get(cache_key)
+    if cached and (time.monotonic() - cached[0]) < 3600.0:
+        return json.loads(json.dumps(cached[1])), dict(cached[2])
     sys_inst, prompt = build_syllabus_prompt(payload)
-    return call_gemini_with_search(
+    syl, grounding = call_gemini_with_search(
         api_key=api_key,
         model=model,
         prompt=prompt,
@@ -609,6 +637,9 @@ def fetch_syllabus(api_key: str, model: str, payload: dict) -> tuple[dict, dict]
         temperature=0.15,
         timeout=60,
     )
+    if isinstance(syl, dict) and syl.get("includedUnits"):
+        _SYLLABUS_CACHE[cache_key] = (time.monotonic(), json.loads(json.dumps(syl)), dict(grounding))
+    return syl, grounding
 
 
 def format_syllabus_constraints(syllabus_ctx: dict, appearing_year: str) -> str:
@@ -1618,8 +1649,8 @@ def _apply_audit_items(paper: dict, verified_by_num: dict) -> int:
     return patched_count
 
 
-def audit_and_repair_paper(api_key: str, model: str, paper: dict, appearing_year: str) -> dict:
-    """Independently re-solve every question in parallel batches of 8 at T=0, then run integrity repair."""
+def audit_and_repair_paper(api_key: str, model: str, paper: dict, appearing_year: str, job_id: str = "") -> dict:
+    """Independently re-solve every question in parallel batches at T=0, then run integrity repair."""
     paper = enforce_mcq_consistency(paper)
     audit_model = DEFAULT_MODEL if "lite" in str(model).lower() else model
     compact_questions = []
@@ -1643,7 +1674,12 @@ def audit_and_repair_paper(api_key: str, model: str, paper: dict, appearing_year
     if not compact_questions:
         return paper
 
-    batches = [compact_questions[i : i + 11] for i in range(0, len(compact_questions), 11)]
+    batches = [compact_questions[i : i + 17] for i in range(0, len(compact_questions), 17)]
+    _set_job_progress(
+        job_id,
+        "Stage 3/4 · Auditing Math & Keys",
+        f"Independently re-solving {len(compact_questions)} questions across {len(batches)} parallel T=0 batch(es)...",
+    )
     verified_by_num: dict = {}
     batches_ok = 0
 
@@ -1661,10 +1697,10 @@ def audit_and_repair_paper(api_key: str, model: str, paper: dict, appearing_year
             except Exception:
                 if r_try == 1:
                     raise
-                time.sleep(1.0)
+                time.sleep(0.8)
         return []
 
-    with ThreadPoolExecutor(max_workers=min(2, len(batches))) as pool:
+    with ThreadPoolExecutor(max_workers=min(3, len(batches))) as pool:
         futs = [pool.submit(_audit_with_retry, b) for b in batches]
         for fut in as_completed(futs):
             try:
@@ -1680,6 +1716,11 @@ def audit_and_repair_paper(api_key: str, model: str, paper: dict, appearing_year
     paper = enforce_mcq_consistency(paper)
 
     # Final adversarial whole-paper critic pass with 1 retry on transient failure
+    _set_job_progress(
+        job_id,
+        "Stage 4/4 · Final Critic Verification",
+        f"Running whole-paper adversarial critic & consistency check on {len(compact_questions)} questions...",
+    )
     critic_ok = False
     for _ in range(2):
         try:
@@ -1979,9 +2020,11 @@ def generate_multiple_papers(api_key: str, model: str, payload: dict) -> tuple[l
     paper_count = max(1, min(paper_count, 5))
     appearing_year = str(payload.get("appearingYear") or "2026-27 (Appearing 2027)").strip()
 
+    job_id = str(payload.get("jobId") or "").strip()
     syllabus_ctx = payload.get("syllabusContext")
     groundings: list[dict] = []
     if not isinstance(syllabus_ctx, dict) or not syllabus_ctx.get("includedUnits"):
+        _set_job_progress(job_id, "Stage 1/4 · Syncing Syllabus", f"Fetching {appearing_year} official {exam} {subject} syllabus...")
         syllabus_ctx, syl_grounding = fetch_syllabus(api_key, model, payload)
         groundings.append(syl_grounding)
 
@@ -2011,6 +2054,12 @@ def generate_multiple_papers(api_key: str, model: str, payload: dict) -> tuple[l
         last_exc = None
         correction = ""
         for attempt in range(3):
+            set_letter = chr(65 + (effective_set_idx % 26))
+            _set_job_progress(
+                job_id,
+                f"Stage 2/4 · Drafting Set {set_letter}",
+                f"Generating {question_count} {exam} {subject} questions matching official blueprint (attempt {attempt + 1})...",
+            )
             sys_inst, prompt = build_paper_prompt(
                 payload,
                 set_index=effective_set_idx,
@@ -2039,6 +2088,11 @@ def generate_multiple_papers(api_key: str, model: str, payload: dict) -> tuple[l
                     )
                 except ValueError as exc:
                     if is_board_standard and cbse_weightage and "Official CBSE unit marks mismatch" in str(exc):
+                        _set_job_progress(
+                            job_id,
+                            "Stage 2/4 · Balancing Unit Marks",
+                            "Adjusting unit chapter distribution to match official CBSE marks weightage...",
+                        )
                         paper = rebalance_cbse_unit_weightage(
                             api_key=api_key,
                             model=model,
@@ -2058,7 +2112,8 @@ def generate_multiple_papers(api_key: str, model: str, payload: dict) -> tuple[l
                         )
                     else:
                         raise
-                paper = audit_and_repair_paper(api_key, model, paper, appearing_year)
+                paper = audit_and_repair_paper(api_key, model, paper, appearing_year, job_id=job_id)
+                _set_job_progress(job_id, "Complete", "Sample paper verified and ready!")
                 return idx, paper, grounding
             except ValueError as exc:
                 last_exc = exc
@@ -2139,6 +2194,14 @@ class ExampointHandler(BaseHTTPRequestHandler):
 
         if path == "/api/exams":
             self._send_json(200, {"exams": EXAM_CATALOG})
+            return
+
+        if path == "/api/progress":
+            qs = urllib.parse.parse_qs(parsed.query or "")
+            job_id = (qs.get("id") or [""])[0].strip()
+            with _PACE_LOCK:
+                prog = dict(_JOB_PROGRESS.get(job_id) or {})
+            self._send_json(200, prog or {"stage": "", "detail": ""})
             return
 
         self._serve_static(path)

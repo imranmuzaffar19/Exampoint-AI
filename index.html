@@ -10,7 +10,7 @@
   <link
     href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap"
     rel="stylesheet" />
-  <link rel="stylesheet" href="./styles.css?v=20261216v4" />
+  <link rel="stylesheet" href="./styles.css?v=20261216v5" />
 </head>
 
 <body>
@@ -196,8 +196,11 @@
             <span class="reactor-ring r2"></span>
             <span class="reactor-core"></span>
           </div>
-          <div>
-            <h3 id="loadingTitle">Querying Google Search via Gemini API...</h3>
+          <div class="loading-body">
+            <div class="loading-head-row">
+              <h3 id="loadingTitle">Querying Google Search via Gemini API...</h3>
+              <span id="analysisElapsedBadge" class="elapsed-pill">00:00</span>
+            </div>
             <p id="loadingSubtitle">Analyzing 15 years of PYQ weightage, blueprint shifts, and recurring concepts.</p>
           </div>
         </div>
@@ -405,8 +408,14 @@
             <span class="reactor-ring r2"></span>
             <span class="reactor-core"></span>
           </div>
-          <div>
-            <h3 id="paperLoadingTitle">Generating 5 AI Sample Papers from 15-Year Trends...</h3>
+          <div class="loading-body">
+            <div class="loading-head-row">
+              <h3 id="paperLoadingTitle">Generating 5 AI Sample Papers from 15-Year Trends...</h3>
+              <div class="loading-badges">
+                <span id="paperStageBadge" class="stage-pill">Initializing</span>
+                <span id="paperElapsedBadge" class="elapsed-pill">00:00</span>
+              </div>
+            </div>
             <p id="paperLoadingSubtitle">Building selected sets one-by-one using official blueprint, marking scheme, and high-yield chapters.</p>
           </div>
         </div>
@@ -542,9 +551,9 @@
     </div>
   </div>
 
-  <script src="./demo_data.js?v=20261216v4"></script>
-  <script src="./gemini_client.js?v=20261216v4"></script>
-  <script src="./app.js?v=20261216v4"></script>
+  <script src="./demo_data.js?v=20261216v5"></script>
+  <script src="./gemini_client.js?v=20261216v5"></script>
+  <script src="./app.js?v=20261216v5"></script>
 </body>
 
 </html>

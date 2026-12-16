@@ -64,6 +64,7 @@
     historyBadge: document.getElementById("historyBadge"),
 
     analysisLoading: document.getElementById("analysisLoading"),
+    analysisElapsedBadge: document.getElementById("analysisElapsedBadge"),
     loadingTitle: document.getElementById("loadingTitle"),
     loadingSubtitle: document.getElementById("loadingSubtitle"),
     analysisContent: document.getElementById("analysisContent"),
@@ -104,6 +105,8 @@
     exportMdBtn: document.getElementById("exportMdBtn"),
     exportJsonBtn: document.getElementById("exportJsonBtn"),
     paperLoading: document.getElementById("paperLoading"),
+    paperStageBadge: document.getElementById("paperStageBadge"),
+    paperElapsedBadge: document.getElementById("paperElapsedBadge"),
     paperLoadingTitle: document.getElementById("paperLoadingTitle"),
     paperLoadingSubtitle: document.getElementById("paperLoadingSubtitle"),
     paperSyllabusStrip: document.getElementById("paperSyllabusStrip"),
@@ -1271,6 +1274,7 @@
     el.loadingTitle.textContent = `Searching ${years}-year papers & ${appearingYear} syllabus for ${exam} (${subject})...`;
     el.loadingSubtitle.textContent = `Running analysis with ${model}. This typically takes 12–30 seconds.`;
     el.analysisLoading.classList.remove("hidden");
+    const stopClock = startElapsedClock(el.analysisElapsedBadge);
     el.analyzeBtn.disabled = true;
 
     try {
@@ -1329,9 +1333,24 @@
     } catch (err) {
       showBanner(`Analysis failed: ${err.message}`, "error");
     } finally {
+      stopClock();
       el.analysisLoading.classList.add("hidden");
       el.analyzeBtn.disabled = false;
     }
+  }
+
+  function startElapsedClock(badgeEl) {
+    if (!badgeEl) return () => {};
+    const startedAt = Date.now();
+    const renderTick = () => {
+      const totalSec = Math.max(0, Math.floor((Date.now() - startedAt) / 1000));
+      const mm = String(Math.floor(totalSec / 60)).padStart(2, "0");
+      const ss = String(totalSec % 60).padStart(2, "0");
+      badgeEl.textContent = `${mm}:${ss}`;
+    };
+    renderTick();
+    const id = setInterval(renderTick, 1000);
+    return () => clearInterval(id);
   }
 
   async function runGeneratePaper(opts = {}) {
@@ -1362,7 +1381,9 @@
     switchTab("paper");
     el.paperLoadingTitle.textContent = `Fetching ${appearingYear} syllabus & preparing ${appendNextOnly ? "next sample paper" : `${paperCount} selected sample paper${paperCount > 1 ? "s" : ""}`}...`;
     el.paperLoadingSubtitle.textContent = `Grounded in authentic ${years}-year PYQs (${2026 - years + 1}–2026), generating one-by-one (${qDesc}) with T=0 re-solve + adversarial critic.`;
+    if (el.paperStageBadge) el.paperStageBadge.textContent = "Starting";
     el.paperLoading.classList.remove("hidden");
+    const stopClock = startElapsedClock(el.paperElapsedBadge);
     el.generatePaperBtn.disabled = true;
     el.quickGenerateBtn.disabled = true;
 
@@ -1419,11 +1440,16 @@
         const setIdx = chosenSetIndices[pos];
         const setLetter = String.fromCharCode(65 + (setIdx % 26));
         const setTypeName = SET_TYPE_NAMES[setIdx % SET_TYPE_NAMES.length] || `Set ${setLetter}`;
+        const jobId = `job_${Date.now()}_${pos}`;
+        const updateStageUi = (stage, detail) => {
+          if (stage && el.paperStageBadge) el.paperStageBadge.textContent = stage;
+          if (detail) {
+            const prefix = generatedPapers.length > 0 ? `${generatedPapers.length} verified set(s) ready above · ` : "";
+            el.paperLoadingSubtitle.textContent = `${prefix}${detail}`;
+          }
+        };
         el.paperLoadingTitle.textContent = `Generating & Auditing Sample Paper ${pos + 1} of ${chosenSetIndices.length} (Set ${setLetter}: ${setTypeName})...`;
-        el.paperLoadingSubtitle.textContent =
-          generatedPapers.length === 0
-            ? `Running T=0 independent solve + critic verification on Set ${setLetter} (${setTypeName}). It will appear immediately once verified!`
-            : `${generatedPapers.length} verified set(s) ready above to inspect or download. Now auditing Set ${setLetter} (${setTypeName})...`;
+        updateStageUi("Stage 2/4 · Drafting", `Preparing Set ${setLetter} (${setTypeName}) — ${qDesc}...`);
 
         const onePayload = {
           ...baseReq,
@@ -1432,19 +1458,36 @@
           totalPapers: paperCount,
           syllabusContext: syllabusCtx,
           avoidQuestions: avoidQuestions.slice(-20),
+          jobId,
         };
 
         let oneJson;
         if (state.staticHostMode) {
-          oneJson = await window.EXAMPOINT_BROWSER_CLIENT.generateSinglePaperBrowser(onePayload);
-        } else {
-          const resp = await fetch("./api/generate-paper", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(onePayload),
+          oneJson = await window.EXAMPOINT_BROWSER_CLIENT.generateSinglePaperBrowser({
+            ...onePayload,
+            onProgress: updateStageUi,
           });
-          oneJson = await resp.json();
-          if (!resp.ok) throw new Error(oneJson.error || `HTTP ${resp.status}`);
+        } else {
+          const pollTimer = setInterval(async () => {
+            try {
+              const pr = await fetch(`./api/progress?id=${encodeURIComponent(jobId)}`);
+              if (pr.ok) {
+                const pj = await pr.json();
+                if (pj?.stage || pj?.detail) updateStageUi(pj.stage, pj.detail);
+              }
+            } catch (_) {}
+          }, 1200);
+          try {
+            const resp = await fetch("./api/generate-paper", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify(onePayload),
+            });
+            oneJson = await resp.json();
+            if (!resp.ok) throw new Error(oneJson.error || `HTTP ${resp.status}`);
+          } finally {
+            clearInterval(pollTimer);
+          }
         }
 
         const p = oneJson.paper;
@@ -1496,6 +1539,7 @@
         "error"
       );
     } finally {
+      stopClock();
       el.paperLoading.classList.add("hidden");
       el.generatePaperBtn.disabled = false;
       el.quickGenerateBtn.disabled = false;

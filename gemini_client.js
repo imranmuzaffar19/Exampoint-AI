@@ -378,11 +378,21 @@
     let effectiveModel = safeModel;
     let fallbackNote = "";
     const cooldowns = callGeminiWithSearch._cooldowns || (callGeminiWithSearch._cooldowns = new Map());
+    const searchCoolUntil = callGeminiWithSearch._searchCoolUntil || 0;
+    const searchCooled = Date.now() < searchCoolUntil;
+    const activeAttempts = [];
+    if (useSearch && !searchCooled) activeAttempts.push([safeModel, true, Math.min(timeoutMs, 25000)]);
+    activeAttempts.push([safeModel, false, timeoutMs]);
+    if (safeModel !== DEFAULT_MODEL) activeAttempts.push([DEFAULT_MODEL, false, timeoutMs]);
+    if (safeModel !== FALLBACK_MODEL && DEFAULT_MODEL !== FALLBACK_MODEL) activeAttempts.push([FALLBACK_MODEL, false, timeoutMs]);
+    if (![safeModel, DEFAULT_MODEL, FALLBACK_MODEL].includes("gemini-3.5-flash-lite")) {
+      activeAttempts.push(["gemini-3.5-flash-lite", false, timeoutMs]);
+    }
 
-    for (let i = 0; i < attempts.length; i += 1) {
-      const [candModel, candSearch, candTimeout] = attempts[i];
+    for (let i = 0; i < activeAttempts.length; i += 1) {
+      const [candModel, candSearch, candTimeout] = activeAttempts[i];
       const cooledUntil = cooldowns.get(candModel) || 0;
-      const hasAlt = attempts.slice(i + 1).some(([m]) => m !== candModel && Date.now() >= (cooldowns.get(m) || 0));
+      const hasAlt = activeAttempts.slice(i + 1).some(([m]) => m !== candModel && Date.now() >= (cooldowns.get(m) || 0));
       if (Date.now() < cooledUntil && hasAlt) continue;
 
       for (let rateTry = 0; rateTry < 2; rateTry += 1) {
@@ -397,8 +407,8 @@
             timeoutMs: candTimeout,
           });
           effectiveModel = candModel;
-          if (!candSearch && useSearch && lastError) {
-            fallbackNote = `Google Search Grounding unavailable on this API key/tier (${lastError}); generated directly using ${effectiveModel}.`;
+          if (!candSearch && useSearch && (lastError || searchCooled)) {
+            fallbackNote = `Google Search Grounding unavailable on this API key/tier (${lastError || "search quota cooldown active"}); generated directly using ${effectiveModel}.`;
           }
           break;
         } catch (err) {
@@ -408,25 +418,25 @@
           }
           const isRate = lastError.includes("HTTP 429") || lastError.includes("RESOURCE_EXHAUSTED");
           const isTransient = isRate || lastError.includes("HTTP 503") || /UNAVAILABLE|high demand|timed out/i.test(lastError);
-          const isDaily = isRate && /perday|per_day|requests per day|limit:\s*0/i.test(lastError);
-          if (isDaily) {
-            cooldowns.set(candModel, Date.now() + 600000);
-            break;
+          const isDaily = isRate && /free_tier_requests|perday|per_day|requests per day|limit:\s*0/i.test(lastError);
+          if (candSearch && (isRate || /search|google_search/i.test(lastError))) {
+            callGeminiWithSearch._searchCoolUntil = Date.now() + 600000;
           }
-          if (isTransient && !candSearch && rateTry === 0) {
+          if (isRate) {
+            cooldowns.set(candModel, Date.now() + (isDaily ? 600000 : 180000));
+            if (isDaily || hasAlt) break;
+          }
+          if (isTransient && !candSearch && rateTry === 0 && !hasAlt) {
             const m = lastError.match(/retry in (\d+(?:\.\d+)?)s/i);
-            const waitMs = isRate ? Math.min((m ? Number(m[1]) + 1.5 : 12) * 1000, 22000) : 4500;
+            const waitMs = isRate ? Math.min((m ? Number(m[1]) + 1.0 : 8) * 1000, 12000) : 3000;
             await new Promise((r) => setTimeout(r, waitMs));
             continue;
-          }
-          if (isRate && !candSearch) {
-            cooldowns.set(candModel, Date.now() + 180000);
           }
           break;
         }
       }
       if (responseJson) break;
-      if (i === attempts.length - 1) throw new Error(lastError || "Gemini API failed.");
+      if (i === activeAttempts.length - 1) throw new Error(lastError || "Gemini API failed.");
     }
 
     const candidates = responseJson?.candidates || [];
@@ -584,6 +594,16 @@
     const exam = String(payload.exam || "12th CBSE").trim();
     const subject = String(payload.subject || "Physics").trim();
     const appearingYear = String(payload.appearingYear || "2026-27 (Appearing 2027)").trim();
+    const cache = fetchSyllabusBrowser._cache || (fetchSyllabusBrowser._cache = new Map());
+    const cacheKey = `${exam.toLowerCase()}||${subject.toLowerCase()}||${appearingYear.toLowerCase()}`;
+    const cached = cache.get(cacheKey);
+    if (cached && Date.now() - cached.ts < 3600000) {
+      return {
+        syllabus: structuredClone(cached.syllabus),
+        grounding: { ...cached.grounding },
+        model: cached.model,
+      };
+    }
 
     const systemInstruction =
       "You are Exampoint AI, an official curriculum & exam syllabus specialist. " +
@@ -622,7 +642,11 @@ Return ONLY a single valid JSON object:
       temperature: 0.15,
       timeoutMs: 60000,
     });
-    return { syllabus: parsed, grounding, model: grounding.effectiveModel || payload.model || DEFAULT_MODEL };
+    const resolvedModel = grounding.effectiveModel || payload.model || DEFAULT_MODEL;
+    if (parsed && parsed.includedUnits) {
+      cache.set(cacheKey, { ts: Date.now(), syllabus: structuredClone(parsed), grounding: { ...grounding }, model: resolvedModel });
+    }
+    return { syllabus: parsed, grounding, model: resolvedModel };
   }
 
   async function analyzePyqsBrowser(payload) {
@@ -1034,9 +1058,11 @@ Return ONLY valid JSON:
     const paperCount = Math.max(1, Math.min(Number(payload.paperCount || 5), 5));
     const model = payload.model || DEFAULT_MODEL;
 
+    const notify = typeof payload.onProgress === "function" ? payload.onProgress : () => {};
     const groundings = [];
     let syllabusCtx = payload.syllabusContext;
     if (!syllabusCtx || !syllabusCtx.includedUnits) {
+      notify("Stage 1/4 · Syncing Syllabus", `Fetching ${appearingYear} official ${exam} ${subject} syllabus...`);
       const sylRes = await fetchSyllabusBrowser(payload);
       syllabusCtx = sylRes.syllabus;
       groundings.push(sylRes.grounding);
@@ -1172,6 +1198,10 @@ STRICT RULES:
 7. CHAPTER MARKS ALLOCATION: Distribute compulsory question marks across units/chapters so the sum of marks per unit strictly matches the Official CBSE Unit/Chapter Marks Weightage table above (total = ${boardBp.maxMarks} marks).`;
 
         try {
+          notify(
+            `Stage 2/4 · Drafting Set ${setLetter}`,
+            `Generating ${questionCount} ${exam} ${subject} questions matching official blueprint (attempt ${attempt + 1})...`
+          );
           const { parsed, grounding } = await callGeminiWithSearch({
             apiKey: payload.apiKey,
             model,
@@ -1192,6 +1222,10 @@ STRICT RULES:
             );
           } catch (vErr) {
             if (isBoardStandard && cbseWeightage.length && String(vErr.message || "").includes("Official CBSE unit marks mismatch")) {
+              notify(
+                "Stage 2/4 · Balancing Unit Marks",
+                "Adjusting unit chapter distribution to match official CBSE marks weightage..."
+              );
               const rebalanced = await rebalanceCbseUnitWeightageBrowser({
                 apiKey: payload.apiKey,
                 model,
@@ -1214,7 +1248,8 @@ STRICT RULES:
               throw vErr;
             }
           }
-          const audited = await auditAndRepairPaperBrowser({ apiKey: payload.apiKey, model, paper: parsed, appearingYear });
+          const audited = await auditAndRepairPaperBrowser({ apiKey: payload.apiKey, model, paper: parsed, appearingYear, onProgress: notify });
+          notify("Complete", `Set ${setLetter} verified and ready!`);
           return { idx, paper: audited, grounding };
         } catch (err) {
           const msg = err.message || String(err);
@@ -1667,7 +1702,8 @@ Return ONLY valid JSON:
     return patchedCount;
   }
 
-  async function auditAndRepairPaperBrowser({ apiKey, model, paper, appearingYear }) {
+  async function auditAndRepairPaperBrowser({ apiKey, model, paper, appearingYear, onProgress }) {
+    const notify = typeof onProgress === "function" ? onProgress : () => {};
     enforceMcqConsistency(paper);
     const auditModel = String(model || "").toLowerCase().includes("lite") ? DEFAULT_MODEL : model;
     const compact = [];
@@ -1690,42 +1726,47 @@ Return ONLY valid JSON:
     if (!compact.length) return paper;
 
     const batches = [];
-    for (let i = 0; i < compact.length; i += 11) batches.push(compact.slice(i, i + 11));
+    for (let i = 0; i < compact.length; i += 17) batches.push(compact.slice(i, i + 17));
+    notify(
+      "Stage 3/4 · Auditing Math & Keys",
+      `Independently re-solving ${compact.length} questions across ${batches.length} parallel T=0 batch(es)...`
+    );
 
     const verifiedByNum = new Map();
     let batchesOk = 0;
-    for (let bIdx = 0; bIdx < batches.length; bIdx += 2) {
-      const slice = batches.slice(bIdx, bIdx + 2);
-      await Promise.all(
-        slice.map(async (batch) => {
-          for (let rTry = 0; rTry < 2; rTry += 1) {
-            try {
-              const items = await auditBatchBrowser({
-                apiKey,
-                auditModel,
-                exam: paper.exam || "",
-                subject: paper.subject || "",
-                appearingYear,
-                batch,
-              });
-              batchesOk += 1;
-              for (const item of items) {
-                if (item && item.number !== undefined && item.number !== null) {
-                  verifiedByNum.set(item.number, item);
-                }
+    await Promise.all(
+      batches.map(async (batch) => {
+        for (let rTry = 0; rTry < 2; rTry += 1) {
+          try {
+            const items = await auditBatchBrowser({
+              apiKey,
+              auditModel,
+              exam: paper.exam || "",
+              subject: paper.subject || "",
+              appearingYear,
+              batch,
+            });
+            batchesOk += 1;
+            for (const item of items) {
+              if (item && item.number !== undefined && item.number !== null) {
+                verifiedByNum.set(item.number, item);
               }
-              break;
-            } catch (_) {
-              if (rTry === 0) await new Promise((r) => setTimeout(r, 1000));
             }
+            break;
+          } catch (_) {
+            if (rTry === 0) await new Promise((r) => setTimeout(r, 800));
           }
-        })
-      );
-    }
+        }
+      })
+    );
 
     let patchedCount = applyAuditItemsBrowser(paper, verifiedByNum);
     enforceMcqConsistency(paper);
 
+    notify(
+      "Stage 4/4 · Final Critic Verification",
+      `Running whole-paper adversarial critic & consistency check on ${compact.length} questions...`
+    );
     let criticOk = false;
     for (let cTry = 0; cTry < 2; cTry += 1) {
       try {

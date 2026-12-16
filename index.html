@@ -1,14 +1,18 @@
 <!DOCTYPE html>
 <html lang="en" data-theme="dark">
+
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Exampoint AI — 15-Year Authentic PYQ Analyzer &amp; Sample Paper Studio</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./styles.css" />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap"
+    rel="stylesheet" />
+  <link rel="stylesheet" href="./styles.css?v=20261216v3" />
 </head>
+
 <body>
   <div class="app-shell">
     <!-- Top Header -->
@@ -17,7 +21,8 @@
         <div class="brand-logo" aria-hidden="true">
           <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
             <path d="M12 2L20 6.5V17.5L12 22L4 17.5V6.5L12 2Z" stroke="currentColor" stroke-width="2" />
-            <path d="M8.5 11.5L11 14L15.8 8.8" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" />
+            <path d="M8.5 11.5L11 14L15.8 8.8" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"
+              stroke-linejoin="round" />
           </svg>
         </div>
         <div>
@@ -32,10 +37,13 @@
           <span id="apiStatusText">Checking API...</span>
         </button>
 
-        <button id="themeToggleBtn" class="icon-btn" type="button" title="Toggle light/dark theme" aria-label="Toggle theme">
-          <svg id="themeIcon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <button id="themeToggleBtn" class="icon-btn" type="button" title="Toggle light/dark theme"
+          aria-label="Toggle theme">
+          <svg id="themeIcon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+            stroke-width="2">
             <circle cx="12" cy="12" r="5" />
-            <path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42" />
+            <path
+              d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42" />
           </svg>
         </button>
       </div>
@@ -92,11 +100,8 @@
 
       <div class="control-footer">
         <div class="focus-input-wrap">
-          <input
-            id="customFocusInput"
-            type="text"
-            placeholder="Optional focus (e.g. Focus on numericals, NCERT rationalized syllabus, Electrostatics & Optics)"
-          />
+          <input id="customFocusInput" type="text"
+            placeholder="Optional focus (e.g. Focus on numericals, NCERT rationalized syllabus, Electrostatics & Optics)" />
         </div>
 
         <div class="primary-actions">
@@ -112,7 +117,8 @@
             <span>Fetch &amp; Analyze 15-Yr Papers</span>
           </button>
 
-          <select id="quickPaperCountSelect" class="compact-select" aria-label="Choose 1 to 5 sample papers to generate" title="Choose 1, 2, 3, 4, or 5 sample papers to generate">
+          <select id="quickPaperCountSelect" class="compact-select" aria-label="Choose 1 to 5 sample papers to generate"
+            title="Choose 1, 2, 3, 4, or 5 sample papers to generate">
             <option value="1">1 Sample Paper</option>
             <option value="2">2 Sample Papers</option>
             <option value="3">3 Sample Papers</option>
@@ -131,13 +137,19 @@
       </div>
 
       <div id="setTypesPickerRow" class="set-types-row no-print">
-        <span id="setTypesPromptLabel" class="set-types-label">Selected sample paper type(s) to generate (Sets A–E):</span>
+        <span id="setTypesPromptLabel" class="set-types-label">Selected sample paper type(s) to generate (Sets
+          A–E):</span>
         <div id="setTypesChipGroup" class="set-types-chips" role="group" aria-label="Sample Paper Set Types">
-          <button type="button" class="set-type-chip active" data-set-idx="0"><strong>Set A:</strong> High-Yield Core Mock</button>
-          <button type="button" class="set-type-chip active" data-set-idx="1"><strong>Set B:</strong> Most Repeated PYQs</button>
-          <button type="button" class="set-type-chip active" data-set-idx="2"><strong>Set C:</strong> Conceptual &amp; Competency</button>
-          <button type="button" class="set-type-chip active" data-set-idx="3"><strong>Set D:</strong> Numerical &amp; Multi-Step</button>
-          <button type="button" class="set-type-chip active" data-set-idx="4"><strong>Set E:</strong> Rank-Booster Challenge</button>
+          <button type="button" class="set-type-chip active" data-set-idx="0"><strong>Set A:</strong> High-Yield Core
+            Mock</button>
+          <button type="button" class="set-type-chip active" data-set-idx="1"><strong>Set B:</strong> Most Repeated
+            PYQs</button>
+          <button type="button" class="set-type-chip active" data-set-idx="2"><strong>Set C:</strong> Conceptual &amp;
+            Competency</button>
+          <button type="button" class="set-type-chip active" data-set-idx="3"><strong>Set D:</strong> Numerical &amp;
+            Multi-Step</button>
+          <button type="button" class="set-type-chip active" data-set-idx="4"><strong>Set E:</strong> Rank-Booster
+            Challenge</button>
         </div>
       </div>
 
@@ -349,8 +361,11 @@
 
             <div class="export-group">
               <span id="quizScorePill" class="pill hidden">Score: 0 / 0</span>
-              <button id="verifyAllBtn" class="btn btn-secondary" type="button" title="Run independent math &amp; solvability audit across all sets">Verify All Sets</button>
-              <select id="downloadCountSelect" class="compact-select" aria-label="How many papers to include in bundle download" title="Choose 1, 2, 3, 4, or all 5 sets for combined PDF / DOCX">
+              <button id="verifyAllBtn" class="btn btn-secondary" type="button"
+                title="Run independent math &amp; solvability audit across all sets">Verify All Sets</button>
+              <select id="downloadCountSelect" class="compact-select"
+                aria-label="How many papers to include in bundle download"
+                title="Choose 1, 2, 3, 4, or all 5 sets for combined PDF / DOCX">
                 <option value="all" selected>All Generated</option>
                 <option value="1">1 Sample Paper</option>
                 <option value="2">2 Sample Papers</option>
@@ -373,7 +388,8 @@
           <div class="spinner"></div>
           <div>
             <h3 id="paperLoadingTitle">Generating 5 AI Sample Papers from 10-Year Trends...</h3>
-            <p id="paperLoadingSubtitle">Building Sets A–E in parallel using official blueprint, marking scheme, and high-yield chapters.</p>
+            <p id="paperLoadingSubtitle">Building Sets A–E in parallel using official blueprint, marking scheme, and
+              high-yield chapters.</p>
           </div>
         </div>
 
@@ -402,7 +418,8 @@
   </div>
 
   <!-- Gemini API Key Modal -->
-  <div id="apiModal" class="modal-backdrop hidden no-print" role="dialog" aria-modal="true" aria-labelledby="apiModalTitle">
+  <div id="apiModal" class="modal-backdrop hidden no-print" role="dialog" aria-modal="true"
+    aria-labelledby="apiModalTitle">
     <div class="modal-card">
       <div class="modal-head">
         <div>
@@ -414,7 +431,9 @@
 
       <div class="modal-body">
         <div class="info-box">
-          <strong>How it works:</strong> Your Gemini API key is stored locally in your browser's <code>localStorage</code> and used to call Google's <code>generativelanguage.googleapis.com</code> API (directly from the browser on GitHub Pages, or via your local Python server if running locally). Get a key at
+          <strong>How it works:</strong> Your Gemini API key is stored locally in your browser's
+          <code>localStorage</code> and used to call Google's <code>generativelanguage.googleapis.com</code> API
+          (directly from the browser on GitHub Pages, or via your local Python server if running locally). Get a key at
           <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">Google AI Studio</a>.
         </div>
 
@@ -424,7 +443,8 @@
         </div>
 
         <div id="serverKeyNote" class="muted small hidden">
-          A server-side <code>GEMINI_API_KEY</code> is already configured in your environment. Leaving this field blank uses the server key automatically.
+          A server-side <code>GEMINI_API_KEY</code> is already configured in your environment. Leaving this field blank
+          uses the server key automatically.
         </div>
       </div>
 
@@ -435,8 +455,9 @@
     </div>
   </div>
 
-  <script src="./demo_data.js"></script>
-  <script src="./gemini_client.js"></script>
-  <script src="./app.js"></script>
+  <script src="./demo_data.js?v=20261216v3"></script>
+  <script src="./gemini_client.js?v=20261216v3"></script>
+  <script src="./app.js?v=20261216v3"></script>
 </body>
+
 </html>

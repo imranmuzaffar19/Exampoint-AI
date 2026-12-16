@@ -2432,7 +2432,7 @@ ${plainText ? `\nDocument Excerpt:\n${plainText.slice(0, 22000)}` : ""}`;
       const batchBlocks = batchPagesSlice
         .map((rp) =>
           rp.imageDataUrl
-            ? `--- PAGE ${rp.pageNumber} (IMAGE ATTACHED) ---`
+            ? `--- PAGE ${rp.pageNumber} (IMAGE ATTACHED${rp.text ? " + TEXT" : ""}) ---${rp.text ? `\n${String(rp.text).slice(0, 4500)}` : ""}`
             : `--- PAGE ${rp.pageNumber} TEXT ---\n${String(rp.text || "").slice(0, 7500)}`
         )
         .join("\n");
@@ -2923,7 +2923,7 @@ ${batchBlocks}${plainText && !renderedPages.length ? `\nDocument Excerpt:\n${pla
         languageAudit: clean.containsRemainingHindi ? "flagged_hindi_mixed" : "english_only",
         fingerprint: fp,
         clusterId,
-        repetitionKind: sameCluster ? "Modified historical PYQ" : "Exact historical PYQ",
+        repetitionKind: sameConcept ? "Modified historical PYQ" : (sameExact ? "Exact historical PYQ" : "Original historical PYQ"),
       });
       inserted += 1;
     }

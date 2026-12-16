@@ -10,7 +10,7 @@
   <link
     href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap"
     rel="stylesheet" />
-  <link rel="stylesheet" href="./styles.css?v=20261217v15" />
+  <link rel="stylesheet" href="./styles.css?v=20261217v16" />
 </head>
 
 <body>
@@ -472,8 +472,8 @@
         <div class="card no-print">
           <div class="card-head">
             <div>
-              <h2>Verified Historical PYQ Bank &amp; Bilingual English-Only Extractor</h2>
-              <p class="muted">For Hindi+English bilingual PDFs: test representative pages side-by-side first, verify ZERO Hindi text and accurate math/options, then approve into the Verified Historical PYQ Bank.</p>
+              <h2>Verified Historical PYQ Bank &amp; All-Page PDF Extractor</h2>
+              <p class="muted">Upload any 10–100+ page past paper PDF (text or scanned, Hindi+English or English). Click <strong>Extract &amp; Import All PDF Pages</strong> — Exampoint AI detects every page, extracts English-only questions batch-by-batch, and tracks completion automatically.</p>
             </div>
             <div style="display:flex; flex-wrap:wrap; gap:0.5rem;">
               <button id="printPyqReportBtn" class="btn btn-secondary" type="button">Print PYQ Report (PDF)</button>
@@ -506,27 +506,36 @@
                 <option value="unofficial_coaching">Coaching / Model Paper (Exclude from PYQ Freq)</option>
               </select>
             </div>
-            <div class="field">
-              <label for="pyqPagesInput">Preview Pages (blank = all pages)</label>
-              <input id="pyqPagesInput" type="text" placeholder="e.g. 1-2 or 1,3 (blank = all pages)" />
-            </div>
-            <div class="field">
-              <label for="pyqBatchSizeInput">Batch Size (Pages / Gemini Call)</label>
-              <input id="pyqBatchSizeInput" type="number" min="1" max="8" value="4" title="Controls dynamic batch chunking (automatically splits smaller on dense/scanned pages)" />
-            </div>
           </div>
 
-          <div class="field" style="margin-top:0.85rem;">
-            <label for="pyqPasteInput">Or Paste Bilingual / Raw Past Paper Excerpt</label>
-            <textarea id="pyqPasteInput" rows="3" placeholder="Paste numbered bilingual Hindi+English or English questions here for side-by-side English-only testing..."></textarea>
+          <div class="primary-actions" style="margin-top:0.95rem;">
+            <button id="pyqBatchExtractBtn" class="btn btn-primary" type="button">Extract &amp; Import All PDF Pages</button>
+            <span class="muted small">Reads every page of text &amp; scanned PDFs (10–100+ pages) batch-by-batch, removes Hindi text, crops diagrams, checkpoints progress, and lets you resume failed pages.</span>
           </div>
 
-          <div class="primary-actions" style="margin-top:0.85rem;">
-            <button id="pyqBatchExtractBtn" class="btn btn-primary" type="button">Extract All Pages (Dynamic Resumable Batch Job)</button>
-            <button id="pyqPreviewBtn" class="btn btn-accent" type="button">1. Test Extract &amp; Preview Side-by-Side</button>
-            <button id="pyqIngestBtn" class="btn btn-secondary" type="button">Direct Ingest All Pages</button>
-            <span class="muted small">Processes 10–100+ page text &amp; scanned PDFs batch-by-batch, detects truncated responses, checkpoints each batch, and tracks per-page completion.</span>
-          </div>
+          <details class="advanced-drawer" style="margin-top:0.85rem;">
+            <summary>Advanced Options (Batch Size, Paste Text, or Preview Specific Pages)</summary>
+            <div class="advanced-drawer-body">
+              <div class="control-grid">
+                <div class="field">
+                  <label for="pyqBatchSizeInput">Batch Size (Pages / Gemini Call)</label>
+                  <input id="pyqBatchSizeInput" type="number" min="1" max="8" value="4" title="Controls dynamic batch chunking (automatically splits smaller on dense/scanned pages)" />
+                </div>
+                <div class="field">
+                  <label for="pyqPagesInput">Preview Specific Pages Only</label>
+                  <input id="pyqPagesInput" type="text" placeholder="e.g. 1-2 or 1,3 (optional preview only)" />
+                </div>
+              </div>
+              <div class="field" style="margin-top:0.75rem;">
+                <label for="pyqPasteInput">Or Paste Bilingual / Raw Past Paper Excerpt</label>
+                <textarea id="pyqPasteInput" rows="3" placeholder="Paste numbered bilingual Hindi+English or English questions here..."></textarea>
+              </div>
+              <div style="margin-top:0.75rem; display:flex; align-items:center; gap:0.75rem; flex-wrap:wrap;">
+                <button id="pyqPreviewBtn" class="btn btn-secondary" type="button">Preview Selected Pages Side-by-Side</button>
+                <span class="muted small">Optional: test 1–2 pages side-by-side before full extraction.</span>
+              </div>
+            </div>
+          </details>
         </div>
 
         <!-- Live Batch & Page-Level Extraction Coverage Dashboard -->
@@ -790,9 +799,9 @@
   </div>
 
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
-  <script src="./demo_data.js?v=20261217v15"></script>
-  <script src="./gemini_client.js?v=20261217v15"></script>
-  <script src="./app.js?v=20261217v15"></script>
+  <script src="./demo_data.js?v=20261217v16"></script>
+  <script src="./gemini_client.js?v=20261217v16"></script>
+  <script src="./app.js?v=20261217v16"></script>
 </body>
 
 </html>

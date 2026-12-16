@@ -1876,6 +1876,52 @@ class ExampointHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(payload)
 
+    def _prepare_vision_inline_part(self, img_bytes: bytes, mime_type: str = "image/png") -> dict:
+        mtype = (mime_type or "image/png").strip() or "image/png"
+        if len(img_bytes) > 650_000 and (mtype == "image/png" or img_bytes[:4] == b"\x89PNG"):
+            try:
+                import subprocess
+                import tempfile
+                with tempfile.TemporaryDirectory() as td:
+                    src = os.path.join(td, "page.png")
+                    dst = os.path.join(td, "page.jpg")
+                    with open(src, "wb") as fh:
+                        fh.write(img_bytes)
+                    subprocess.run(
+                        ["sips", "-s", "format", "jpeg", "-s", "formatOptions", "86", src, "--out", dst],
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        timeout=12,
+                        check=False,
+                    )
+                    if os.path.exists(dst):
+                        with open(dst, "rb") as fh:
+                            jpg_bytes = fh.read()
+                        if 1024 < len(jpg_bytes) < len(img_bytes):
+                            return {"inlineData": {"mimeType": "image/jpeg", "data": base64.b64encode(jpg_bytes).decode("ascii")}}
+            except Exception:
+                pass
+        return {"inlineData": {"mimeType": mtype, "data": base64.b64encode(img_bytes).decode("ascii")}}
+
+    def _read_binary_job_upload(self, max_bytes: int = 250_000_000) -> tuple[bytes, dict]:
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            raise ValueError("Invalid Content-Length header.")
+        if length <= 0 or length > max_bytes:
+            raise ValueError("Uploaded file is empty or exceeds size limit.")
+        raw_bytes = self.rfile.read(length)
+        meta_hdr = (self.headers.get("X-Exampoint-Meta") or "").strip()
+        meta: dict = {}
+        if meta_hdr:
+            try:
+                meta = json.loads(urllib.parse.unquote(meta_hdr))
+            except Exception:
+                meta = {}
+        if not isinstance(meta, dict):
+            meta = {}
+        return raw_bytes, meta
+
     def _read_json_body(self, max_bytes: int = 20_000_000) -> dict:
         try:
             length = int(self.headers.get("Content-Length") or 0)
@@ -2021,10 +2067,17 @@ class ExampointHandler(BaseHTTPRequestHandler):
             self._send_json(404, {"error": f"Unknown API route: {path}"})
             return
 
+        binary_raw_bytes: bytes | None = None
         try:
-            huge_post = path in ("/api/pyq/job/start", "/api/pyq/ingest")
-            large_post = path in ("/api/pyq/preview-extract", "/api/pyq/commit-batch", "/api/export-docx", "/api/pyq/job/process-batch")
-            payload = self._read_json_body(max_bytes=95_000_000 if huge_post else (45_000_000 if large_post else 8_000_000))
+            ctype = (self.headers.get("Content-Type") or "").lower()
+            if path == "/api/pyq/job/start" and ctype and not ctype.startswith("application/json"):
+                binary_raw_bytes, payload = self._read_binary_job_upload(max_bytes=250_000_000)
+                if not payload.get("mimeType"):
+                    payload["mimeType"] = ctype.split(";", 1)[0].strip()
+            else:
+                huge_post = path in ("/api/pyq/job/start", "/api/pyq/ingest")
+                large_post = path in ("/api/pyq/preview-extract", "/api/pyq/commit-batch", "/api/export-docx", "/api/pyq/job/process-batch")
+                payload = self._read_json_body(max_bytes=95_000_000 if huge_post else (45_000_000 if large_post else 8_000_000))
         except ValueError as exc:
             self._send_json(400, {"error": str(exc)})
             return
@@ -2047,9 +2100,9 @@ class ExampointHandler(BaseHTTPRequestHandler):
                 batch_size = max(1, min(int(payload.get("batchSize") or 4), 8))
             except (TypeError, ValueError):
                 batch_size = 4
-            raw_bytes = None
+            raw_bytes = binary_raw_bytes
             raw_b64 = str(payload.get("fileBase64") or "").strip()
-            if raw_b64:
+            if raw_bytes is None and raw_b64:
                 raw_bytes, parsed_mime = pyq_engine.decode_base64_payload(raw_b64)
                 mime_type = mime_type or parsed_mime
             client_pages = int(payload.get("clientTotalPages") or 0) or None
@@ -2356,7 +2409,7 @@ class ExampointHandler(BaseHTTPRequestHandler):
                         txt = str(pi.get("text") or "").strip()
                         if pi.get("isScanned") and pi.get("imageBytes"):
                             blocks.append(f"--- PAGE {pn} (SCANNED IMAGE ATTACHED) ---")
-                            extra_parts.append({"inlineData": {"mimeType": "image/png", "data": base64.b64encode(pi["imageBytes"]).decode("ascii")}})
+                            extra_parts.append(self._prepare_vision_inline_part(pi["imageBytes"], "image/png"))
                         else:
                             blocks.append(f"--- PAGE {pn} EMBEDDED TEXT ---\n{txt[:7500]}")
                     pr = f"""Extract ONLY original ENGLISH questions from these {len(page_inputs)} page(s) ({page_nums_str}) of {j_exam} {j_subj}.
@@ -2412,7 +2465,7 @@ If this page has zero questions (cover/instructions/blank), return `"questions":
 Return JSON: {{"pages": [{{"pageNumber": {pnum}, "noQuestionsReason": "", "questions": [{{"originalQNo": "Q1", "questionText": "...", "chapter": "...", "topic": "...", "marks": 1, "questionType": "MCQ | Assertion-Reason | VSA | SA | Case Study | LA", "options": [], "extractionConfidence": 0.92, "hasDiagramOrTable": false, "diagramBBox": null, "diagramDescription": "", "englishMissingOrUnreadable": false, "flagReason": ""}}]}}]}}"""
                     if txt.strip():
                         pr += f"\nEmbedded Text Reference:\n{txt[:9000]}"
-                    extra = [{"inlineData": {"mimeType": mtype or "image/png", "data": base64.b64encode(img_bytes).decode("ascii")}}] if img_bytes else None
+                    extra = [self._prepare_vision_inline_part(img_bytes, mtype or "image/png")] if img_bytes else None
                     parsed_res, gr = call_gemini_with_search(
                         api_key=api_key,
                         model=resolve_stage_model(model, "ocr"),
@@ -2565,7 +2618,7 @@ Return JSON:
                     if chunk_text.strip():
                         pr += f"\nEmbedded PDF Text Reference:\n{chunk_text[:12000]}"
                     extra = (
-                        [{"inlineData": {"mimeType": mtype or "image/png", "data": base64.b64encode(page_img_bytes).decode("ascii")}}]
+                        [self._prepare_vision_inline_part(page_img_bytes, mtype or "image/png")]
                         if page_img_bytes
                         else None
                     )

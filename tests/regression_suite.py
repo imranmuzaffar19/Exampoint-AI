@@ -1292,6 +1292,103 @@ class ExampointRegressionSuite(unittest.TestCase):
             self.assertEqual(len(saved100), 100)
             self.assertTrue(any(q["pageRef"] == "Page 100" for q in saved100))
 
+    def test_18_single_button_ui_no_sameCluster_and_binary_pdf_upload(self):
+        import json
+        import urllib.parse
+        from email.message import Message
+        from pypdf import PdfWriter
+        from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
+        import server as srv
+
+        html = (ROOT_DIR / "index.html").read_text(encoding="utf-8")
+        self.assertIn('id="pyqBatchExtractBtn"', html)
+        self.assertIn("Extract &amp; Import All PDF Pages", html)
+        self.assertNotIn('id="pyqIngestBtn"', html)
+        self.assertIn('class="advanced-drawer"', html)
+
+        gc_js = (ROOT_DIR / "gemini_client.js").read_text(encoding="utf-8")
+        self.assertNotIn("sameCluster", gc_js)
+
+        writer = PdfWriter()
+        font_dict = DictionaryObject(
+            {NameObject("/Type"): NameObject("/Font"), NameObject("/Subtype"): NameObject("/Type1"), NameObject("/BaseFont"): NameObject("/Helvetica")}
+        )
+        font_ref = writer._add_object(font_dict)
+        for pno in range(1, 10):
+            pg = writer.add_blank_page(width=595, height=842)
+            pg[NameObject("/Resources")] = DictionaryObject({NameObject("/Font"): DictionaryObject({NameObject("/F1"): font_ref})})
+            stream = DecodedStreamObject()
+            line = (
+                f"BT /F1 12 Tf 50 740 Td (Q{pno}. State Gauss theorem in electrostatics and compute electric flux case {pno} [3 Marks].) Tj ET"
+            ).encode("latin1")
+            stream.set_data(line)
+            pg[NameObject("/Contents")] = writer._add_object(stream)
+        buf = io.BytesIO()
+        writer.write(buf)
+        pdf_bytes = buf.getvalue()
+
+        def _invoke_post(req_path: str, body_bytes: bytes, hdrs: dict[str, str]) -> dict:
+            h = srv.ExampointHandler.__new__(srv.ExampointHandler)
+            h.path = req_path
+            h.rfile = io.BytesIO(body_bytes)
+            h.wfile = io.BytesIO()
+            msg = Message()
+            for k, v in hdrs.items():
+                msg[k] = v
+            msg["Content-Length"] = str(len(body_bytes))
+            h.headers = msg
+            captured = {}
+
+            def _cap_json(status_code: int, payload_obj: dict) -> None:
+                captured["status"] = status_code
+                captured["body"] = payload_obj
+
+            h._send_json = _cap_json
+            h.do_POST()
+            self.assertEqual(captured.get("status"), 200, f"Unexpected status on {req_path}: {captured}")
+            return captured["body"]
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            temp_bank = pyq_engine.PyqBank(Path(tmpdir) / "binary_upload_test.db")
+            orig_bank = srv.PYQ_BANK
+            srv.PYQ_BANK = temp_bank
+            try:
+                meta = urllib.parse.quote(json.dumps({
+                    "filename": "CBSE_Physics_9p_Binary.pdf",
+                    "board": "CBSE",
+                    "examName": "12th CBSE",
+                    "subject": "Physics",
+                    "examYear": 2024,
+                    "paperSetCode": "55/1/1",
+                    "paperCategory": "main_board",
+                    "batchSize": 4,
+                    "resume": True,
+                }))
+                start_res = _invoke_post(
+                    "/api/pyq/job/start",
+                    pdf_bytes,
+                    {"Content-Type": "application/pdf", "X-Exampoint-Meta": meta},
+                )
+                self.assertEqual(start_res["coverage"]["totalPages"], 9)
+                job_id = start_res["job"]["jobId"]
+                last_res = start_res
+                for idx, batch_pages in enumerate(start_res["batches"]):
+                    last_res = _invoke_post(
+                        "/api/pyq/job/process-batch",
+                        json.dumps({
+                            "jobId": job_id,
+                            "pageNumbers": batch_pages,
+                            "batchId": f"bin_b_{idx}",
+                            "deterministicOnly": True,
+                        }).encode("utf-8"),
+                        {"Content-Type": "application/json"},
+                    )
+                self.assertEqual(last_res["coverage"]["completedPages"], 9)
+                self.assertEqual(last_res["coverage"]["coveragePercent"], 100.0)
+                self.assertTrue(last_res["coverage"]["allPagesClean"])
+            finally:
+                srv.PYQ_BANK = orig_bank
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

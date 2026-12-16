@@ -786,6 +786,29 @@
     }
   }
 
+  function renderQuestionDiagramSvg(q) {
+    if (typeof q?.svgDiagram === "string" && q.svgDiagram.trim().startsWith("<svg") && !/<script/i.test(q.svgDiagram)) {
+      return `<div class="q-diagram-box">${q.svgDiagram.trim()}</div>`;
+    }
+    const spec = q?.diagramSpec;
+    if (!spec || !spec.type) return "";
+    const t = String(spec.type).toLowerCase();
+    const lbls = spec.labels || {};
+    let svgInner = "";
+    if (t.includes("wheatstone")) {
+      svgInner = `<svg viewBox="0 0 280 150" width="260" height="140" role="img" aria-label="Wheatstone Bridge"><line x1="30" y1="75" x2="140" y2="20" stroke="currentColor" stroke-width="1.6"/><line x1="140" y1="20" x2="250" y2="75" stroke="currentColor" stroke-width="1.6"/><line x1="30" y1="75" x2="140" y2="130" stroke="currentColor" stroke-width="1.6"/><line x1="140" y1="130" x2="250" y2="75" stroke="currentColor" stroke-width="1.6"/><line x1="140" y1="20" x2="140" y2="130" stroke="currentColor" stroke-width="1.4" stroke-dasharray="4 3"/><circle cx="140" cy="75" r="13" fill="none" stroke="currentColor" stroke-width="1.6"/><text x="135" y="80" font-size="12" fill="currentColor">G</text><text x="68" y="40" font-size="11" fill="currentColor">${escapeHtml(lbls.R1 || "R1")}</text><text x="192" y="40" font-size="11" fill="currentColor">${escapeHtml(lbls.R2 || "R2")}</text><text x="68" y="118" font-size="11" fill="currentColor">${escapeHtml(lbls.R3 || "R3")}</text><text x="192" y="118" font-size="11" fill="currentColor">${escapeHtml(lbls.R4 || "R4")}</text></svg>`;
+    } else if (t.includes("lcr")) {
+      svgInner = `<svg viewBox="0 0 320 110" width="300" height="104" role="img" aria-label="Series LCR Circuit"><polyline points="20,40 50,40 58,28 66,52 74,28 82,52 90,40 120,40" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M120 40 C128 22, 138 22, 144 40 C150 22, 160 22, 166 40 C172 22, 182 22, 188 40" fill="none" stroke="currentColor" stroke-width="1.6"/><line x1="188" y1="40" x2="224" y2="40" stroke="currentColor" stroke-width="1.6"/><line x1="224" y1="24" x2="224" y2="56" stroke="currentColor" stroke-width="2"/><line x1="234" y1="24" x2="234" y2="56" stroke="currentColor" stroke-width="2"/><polyline points="234,40 295,40 295,90 20,90 20,40" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="158" cy="90" r="13" fill="#fff" stroke="currentColor" stroke-width="1.6"/><text x="150" y="94" font-size="12" fill="currentColor">~</text><text x="66" y="22" font-size="11" fill="currentColor">${escapeHtml(lbls.R || "R")}</text><text x="150" y="20" font-size="11" fill="currentColor">${escapeHtml(lbls.L || "L")}</text><text x="223" y="18" font-size="11" fill="currentColor">${escapeHtml(lbls.C || "C")}</text></svg>`;
+    } else if (t.includes("lens") || t.includes("optics")) {
+      svgInner = `<svg viewBox="0 0 300 120" width="280" height="112" role="img" aria-label="Optical Lens Diagram"><line x1="15" y1="60" x2="285" y2="60" stroke="currentColor" stroke-width="1.2" stroke-dasharray="5 3"/><path d="M150 15 Q168 60 150 105 Q132 60 150 15 Z" fill="none" stroke="currentColor" stroke-width="1.8"/><line x1="65" y1="60" x2="65" y2="28" stroke="currentColor" stroke-width="2"/><polyline points="65,28 150,28 245,86" fill="none" stroke="currentColor" stroke-width="1.4"/><line x1="65" y1="28" x2="245" y2="86" stroke="currentColor" stroke-width="1.4"/><text x="145" y="116" font-size="11" fill="currentColor">O</text><text x="192" y="73" font-size="11" fill="currentColor">F</text></svg>`;
+    } else if (t.includes("prism")) {
+      svgInner = `<svg viewBox="0 0 240 130" width="230" height="122" role="img" aria-label="Glass Prism"><polygon points="120,20 55,110 185,110" fill="none" stroke="currentColor" stroke-width="1.8"/><polyline points="20,82 82,72 158,72 220,96" fill="none" stroke="currentColor" stroke-width="1.5"/><text x="115" y="42" font-size="11" fill="currentColor">${escapeHtml(lbls.A || "A")}</text></svg>`;
+    } else if (t.includes("parabola") || t.includes("curve")) {
+      svgInner = `<svg viewBox="0 0 240 140" width="230" height="132" role="img" aria-label="Coordinate Curve"><line x1="20" y1="115" x2="220" y2="115" stroke="currentColor" stroke-width="1.4"/><line x1="60" y1="15" x2="60" y2="130" stroke="currentColor" stroke-width="1.4"/><path d="M60 115 Q125 25 205 22" fill="none" stroke="currentColor" stroke-width="1.8"/><text x="210" y="110" font-size="11" fill="currentColor">X</text><text x="65" y="25" font-size="11" fill="currentColor">Y</text></svg>`;
+    }
+    return svgInner ? `<div class="q-diagram-box">${svgInner}</div>` : "";
+  }
+
   function buildPaperSheetHtml(rawPaper, { interactive = true, paperIndex = state.activePaperIndex } = {}) {
     const paper = window.EXAMPOINT_BROWSER_CLIENT?.normalizePaperMath
       ? window.EXAMPOINT_BROWSER_CLIENT.normalizePaperMath(structuredClone(rawPaper))
@@ -864,6 +887,7 @@
                   </div>
                   ${q.pyqReference ? `<div class="small muted no-print" style="margin-bottom:0.45rem;">Source Trace: ${escapeHtml(q.pyqReference)}</div>` : ""}
                   <div class="q-body">${escapeHtml(q.questionText)}</div>
+                  ${renderQuestionDiagramSvg(q)}
                   ${optionsHtml}
                 </div>
                 ${orQ
@@ -2231,7 +2255,7 @@
           setIndex: setIdx,
           totalPapers: paperCount,
           syllabusContext: syllabusCtx,
-          avoidQuestions: avoidQuestions.slice(-20),
+          avoidQuestions: avoidQuestions.slice(-45),
           jobId,
         };
 

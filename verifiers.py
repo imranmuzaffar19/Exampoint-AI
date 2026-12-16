@@ -91,6 +91,11 @@ def try_parse_sympy(expr_text: str):
             "b": sp.Symbol("b", real=True),
             "c": sp.Symbol("c", real=True),
             "C": sp.Symbol("C"),
+            "I": sp.Symbol("I", real=True),
+            "E": sp.Symbol("E", real=True),
+            "N": sp.Symbol("N", real=True),
+            "Q": sp.Symbol("Q", real=True),
+            "S": sp.Symbol("S", real=True),
             "pi": sp.pi,
             "e": sp.E,
             "sqrt": sp.sqrt,
@@ -162,6 +167,133 @@ def extract_final_expression_from_solution(solution: str) -> str:
     return last.rstrip(".")
 
 
+def _question_has_rendered_diagram(q: dict[str, Any]) -> bool:
+    """Return True if the question includes a concrete rendered SVG or structured diagramSpec."""
+    spec = q.get("diagramSpec")
+    if isinstance(spec, dict) and str(spec.get("type") or "").strip():
+        return True
+    svg = str(q.get("svgDiagram") or "").strip()
+    return svg.startswith("<svg") and "</svg>" in svg
+
+
+def _run_structured_sympy_check(vspec: Any) -> tuple[bool | None, str, str]:
+    """
+    Deterministically execute structured `verificationExpr` specs via SymPy (no eval/exec).
+    Returns (passed_or_None, check_label, error_msg).
+    Supported kinds: eval | diff | integrate | definite_integrate | limit | det | solve_sub | physics_formula.
+    """
+    if not _SYMPY_AVAILABLE or not isinstance(vspec, dict):
+        return None, "", ""
+    kind = str(vspec.get("kind") or "").strip().lower()
+    expr_s = str(vspec.get("expr") or "").strip()
+    exp_s = str(vspec.get("expected") or "").strip()
+    var_name = str(vspec.get("var") or "x").strip() or "x"
+    if not kind or not expr_s or not exp_s:
+        return None, "", ""
+    sym = sp.Symbol(var_name if re.fullmatch(r"[a-zA-Z]", var_name) else "x", real=True)
+
+    try:
+        if kind in ("eval", "physics_formula"):
+            subs_map = {}
+            for k, v in (vspec.get("vars") or {}).items():
+                if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", str(k)):
+                    pv = try_parse_sympy(str(v))
+                    if pv is not None:
+                        subs_map[sp.Symbol(str(k), real=True)] = pv
+            # Parse expr allowing named physics symbols
+            cleaned = _clean_math_for_sympy(expr_s)
+            extra_syms = {s: s for s in subs_map}
+            local_dict = {
+                "pi": sp.pi, "e": sp.E, "sqrt": sp.sqrt, "sin": sp.sin, "cos": sp.cos,
+                "tan": sp.tan, "log": sp.log, "exp": sp.exp, "abs": sp.Abs, "x": sym,
+                **{k.name: k for k in extra_syms},
+            }
+            pa = parse_expr(cleaned, local_dict=local_dict, transformations=_TRANSFORMS, evaluate=True)
+            if subs_map:
+                pa = pa.subs(subs_map)
+            pb = try_parse_sympy(exp_s)
+            if pb is None:
+                return None, "", ""
+            if _is_sympy_number(pa) and _is_sympy_number(pb):
+                v1, v2 = float(pa.evalf()), float(pb.evalf())
+                tol = max(1e-3, 0.025 * max(abs(v1), abs(v2), 1.0))
+                if abs(v1 - v2) <= tol:
+                    return True, f"SymPy Structured {kind}", ""
+                return False, f"SymPy Structured {kind}", f"Structured check failed: {expr_s} evaluates to {v1:.5g}, expected {v2:.5g}."
+            if sp.simplify(pa - pb) == 0:
+                return True, f"SymPy Structured {kind}", ""
+            return False, f"SymPy Structured {kind}", f"Structured check failed: {expr_s} gives {pa}, expected {exp_s}."
+
+        if kind == "diff":
+            fn = try_parse_sympy(expr_s)
+            claimed = try_parse_sympy(exp_s)
+            if fn is None or claimed is None:
+                return None, "", ""
+            deriv = sp.diff(fn, sym)
+            if vspec.get("at") not in (None, ""):
+                pt = try_parse_sympy(str(vspec["at"]))
+                if pt is not None:
+                    deriv = deriv.subs(sym, pt)
+            ok = expressions_equivalent(str(deriv), str(claimed))
+            if ok is True:
+                return True, "SymPy Structured Derivative", ""
+            if ok is False:
+                return False, "SymPy Structured Derivative", f"d/d{sym.name}({expr_s}) = {sp.simplify(deriv)}, not {exp_s}."
+
+        elif kind == "integrate":
+            fn = try_parse_sympy(expr_s)
+            exp_clean = re.sub(r"\+\s*C\b", "", exp_s, flags=re.IGNORECASE).strip()
+            ant = try_parse_sympy(exp_clean)
+            if fn is None or ant is None:
+                return None, "", ""
+            ok = expressions_equivalent(str(sp.diff(ant, sym)), str(fn), tol=1e-3)
+            if ok is True:
+                return True, "SymPy Structured Integral", ""
+            if ok is False:
+                return False, "SymPy Structured Integral", f"Antiderivative check failed for ∫({expr_s})d{sym.name} vs {exp_s}."
+
+        elif kind == "definite_integrate":
+            bounds = vspec.get("bounds") or []
+            if len(bounds) == 2:
+                fn = try_parse_sympy(expr_s)
+                lo = try_parse_sympy(str(bounds[0]))
+                hi = try_parse_sympy(str(bounds[1]))
+                claimed = try_parse_sympy(exp_s)
+                if fn is not None and lo is not None and hi is not None and _is_sympy_number(claimed):
+                    val = sp.integrate(fn, (sym, lo, hi))
+                    if getattr(val, "is_number", False):
+                        if abs(complex(val.evalf()) - complex(claimed.evalf())) <= 1e-2:
+                            return True, "SymPy Structured Definite Integral", ""
+                        return False, "SymPy Structured Definite Integral", f"∫_[{bounds[0]}]^{bounds[1]} ({expr_s}) evaluates to {sp.nsimplify(val)}, not {exp_s}."
+
+        elif kind == "limit":
+            fn = try_parse_sympy(expr_s)
+            pt_raw = str(vspec.get("at") if vspec.get("at") is not None else "0")
+            pt = sp.oo if pt_raw.lower() in ("oo", "inf", "∞") else try_parse_sympy(pt_raw)
+            claimed = try_parse_sympy(exp_s)
+            if fn is not None and pt is not None and claimed is not None:
+                val = sp.limit(fn, sym, pt)
+                ok = expressions_equivalent(str(val), str(claimed))
+                if ok is True:
+                    return True, "SymPy Structured Limit", ""
+                if ok is False:
+                    return False, "SymPy Structured Limit", f"lim({sym.name}→{pt_raw})({expr_s}) = {val}, not {exp_s}."
+
+        elif kind == "det":
+            mat_rows = ast.literal_eval(expr_s) if isinstance(expr_s, str) else expr_s
+            val = sp.Matrix(mat_rows).det()
+            claimed = try_parse_sympy(exp_s)
+            if claimed is not None:
+                ok = expressions_equivalent(str(val), str(claimed))
+                if ok is True:
+                    return True, "SymPy Structured Determinant", ""
+                if ok is False:
+                    return False, "SymPy Structured Determinant", f"det({mat_rows}) = {val}, not {exp_s}."
+    except Exception:
+        return None, "", ""
+    return None, "", ""
+
+
 def _extract_balanced_derivs(text: str) -> list[tuple[str, str]]:
     """Extract (inner_expr, claimed_deriv) from 'd/dx(...) = ...' handling nested parentheses cleanly."""
     out: list[tuple[str, str]] = []
@@ -204,6 +336,15 @@ def verify_math_question_independently(q: dict[str, Any]) -> dict[str, Any]:
     errors: list[str] = []
     warnings: list[str] = []
     verified_indep = False
+
+    # 0. Structured SymPy verification (deterministic proof emitted cleanly by auditor)
+    s_ok, s_lbl, s_err = _run_structured_sympy_check(q.get("verificationExpr"))
+    if s_lbl:
+        checks_run.append(s_lbl)
+        if s_ok is True:
+            verified_indep = True
+        elif s_ok is False:
+            errors.append(s_err)
 
     # 1. Derivative verification: d/dx(...) = result
     for inner_raw, rhs_raw in _extract_balanced_derivs(q_text + "\n" + sol):
@@ -443,6 +584,15 @@ def verify_physics_question_independently(q: dict[str, Any]) -> dict[str, Any]:
     warnings: list[str] = []
     verified_indep = False
 
+    # 0. Structured SymPy Physics verification (formula + numeric/SI check)
+    s_ok, s_lbl, s_err = _run_structured_sympy_check(q.get("verificationExpr"))
+    if s_lbl:
+        checks_run.append(s_lbl)
+        if s_ok is True:
+            verified_indep = True
+        elif s_ok is False:
+            errors.append(s_err)
+
     # 1. Check derivation logical progression
     if re.search(r"\b(?:derive|deduce|obtain an expression|establish)\b", q_low):
         checks_run.append("Derivation Logical Sequence Check")
@@ -483,17 +633,22 @@ def verify_physics_question_independently(q: dict[str, Any]) -> dict[str, Any]:
     for ln in sol.splitlines():
         if "=" in ln and len(ln) < 120:
             segs = [seg.strip() for seg in ln.split("=") if seg.strip()]
-            if len(segs) == 2:
+            if len(segs) == 2 and not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", segs[0]):
                 pa = try_parse_sympy(segs[0])
                 pb = try_parse_sympy(segs[1])
-                if pa is not None and pb is not None and pa.is_number and pb.is_number:
-                    checks_run.append("Numerical Physics Calculation Check")
-                    v1, v2 = float(pa.evalf()), float(pb.evalf())
-                    rel = abs(v1 - v2) / max(1.0, abs(v1), abs(v2))
-                    if rel > 0.03:  # >3% mismatch indicates arithmetic error or rounding issue
-                        errors.append(f"Physics calculation discrepancy: '{segs[0]}' ({v1:.4g}) != '{segs[1]}' ({v2:.4g}).")
-                    else:
-                        verified_indep = True
+                if pa is not None and pb is not None and _is_sympy_number(pa) and _is_sympy_number(pb):
+                    try:
+                        c1, c2 = complex(pa.evalf()), complex(pb.evalf())
+                        if abs(c1.imag) < 1e-9 and abs(c2.imag) < 1e-9:
+                            v1, v2 = c1.real, c2.real
+                            checks_run.append("Numerical Physics Calculation Check")
+                            rel = abs(v1 - v2) / max(1.0, abs(v1), abs(v2))
+                            if rel > 0.03:  # >3% mismatch indicates arithmetic error or rounding issue
+                                errors.append(f"Physics calculation discrepancy: '{segs[0]}' ({v1:.4g}) != '{segs[1]}' ({v2:.4g}).")
+                            else:
+                                verified_indep = True
+                    except Exception:
+                        pass
 
     # 4b. Transformer ratio, Ohm's law, Capacitor Q=CV, and Bohr hydrogen E_n sanity checks when parameterized
     m_tr = re.search(r"N[ₚp]\s*=\s*(\d+(?:\.\d+)?).*?N[ₛs]\s*=\s*(\d+(?:\.\d+)?).*?V[ₚp]\s*=\s*(\d+(?:\.\d+)?)\s*V", q_text, re.IGNORECASE)
@@ -585,8 +740,8 @@ def check_question_lints_and_equivalence(q: dict[str, Any], deleted_patterns: li
             critical.append(f"Q{num}: Contains Devanagari Hindi characters; generated papers and answer keys must be strictly English-only.")
             break
 
-    if UNSOLVABLE_FIGURE_RE.search(q_text):
-        critical.append(f"Q{num}: References an undrawn diagram/figure/graph without complete geometric/circuit description.")
+    if UNSOLVABLE_FIGURE_RE.search(q_text) and not _question_has_rendered_diagram(q):
+        critical.append(f"Q{num}: References an undrawn diagram/figure/graph without complete geometric/circuit description or SVG diagramSpec.")
 
     if CHATTER_RE.search(q_text) or CHATTER_RE.search(ans) or CHATTER_RE.search(sol):
         critical.append(f"Q{num}: Contains meta-commentary or placeholder reference instead of clean solution text.")
@@ -928,3 +1083,32 @@ def recompute_question_answer(q: dict[str, Any], subject: str = "") -> dict[str,
             return {"recomputedAnswer": f"{ant} + C", "method": f"SymPy ∫({m_int.group(1)})dx", "verified": True}
 
     return out
+
+
+def audit_cross_set_uniqueness(papers: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Detect unintended duplicate or structurally identical questions across Sets A–E."""
+    cross_dups: list[dict[str, Any]] = []
+    seen_records: list[tuple[str, Any, str]] = []
+    for idx, p in enumerate(papers or []):
+        lbl = p.get("setLabel") or f"Set {chr(65 + idx)}"
+        for sec in p.get("sections") or []:
+            for q in sec.get("questions") or []:
+                qt = str(q.get("questionText") or "").strip()
+                if len(qt) < 12:
+                    continue
+                qnum = q.get("number")
+                for prev_lbl, prev_num, prev_txt in seen_records:
+                    sim = max(pyq_engine.jaccard_similarity(qt, prev_txt), pyq_engine.structural_similarity(qt, prev_txt))
+                    if sim >= 0.85:
+                        cross_dups.append(
+                            {
+                                "set1": prev_lbl,
+                                "q1": prev_num,
+                                "set2": lbl,
+                                "q2": qnum,
+                                "similarity": round(sim, 3),
+                            }
+                        )
+                        break
+                seen_records.append((lbl, qnum, qt))
+    return cross_dups

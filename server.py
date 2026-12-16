@@ -43,29 +43,37 @@ ALLOWED_STATIC_FILES = {
     "gemini_client.js",
 }
 
-DEFAULT_MODEL = "gemini-3.5-flash"
+DEFAULT_MODEL = "smart-hybrid"
+CORE_FLASH_MODEL = "gemini-3.5-flash"
+AUDIT_REASONING_MODEL = "gemini-3.5-flash-lite"
+FAST_LITE_MODEL = "gemini-3.5-flash-lite"
 FALLBACK_MODEL = "gemini-3.1-flash-lite"
 
 AVAILABLE_MODELS = [
     {
+        "id": "smart-hybrid",
+        "label": "Smart Hybrid AI (3.5-Flash + 3.5-Flash-Lite + SymPy — Recommended)",
+        "description": "Balanced speed & reliability: drafts with 3.5-Flash (auto-fallback to 3.5-Flash-Lite on quota) + fast T=0 audit + SymPy proof",
+    },
+    {
+        "id": "gemini-3.5-flash-lite",
+        "label": "Gemini 3.5 Flash-Lite (Fastest — High Quota)",
+        "description": "Fast, zero-wait model backed by SymPy & Physics deterministic verification",
+    },
+    {
         "id": "gemini-3.5-flash",
-        "label": "Gemini 3.5 Flash (Recommended — High Accuracy)",
-        "description": "Strong mathematical & scientific reasoning for mistake-free sample papers",
+        "label": "Gemini 3.5 Flash (Deep Drafting)",
+        "description": "Strong mathematical reasoning (auto-falls back cleanly if quota-limited)",
     },
     {
         "id": "gemini-3.1-flash-lite",
-        "label": "Gemini 3.1 Flash-Lite (Fast Fallback)",
-        "description": "Ultra-fast lightweight model",
-    },
-    {
-        "id": "gemini-3.8-flash",
-        "label": "Gemini 3.8 Flash",
-        "description": "High-efficiency reasoning model (may require higher quota tier)",
+        "label": "Gemini 3.1 Flash-Lite (Lightweight Fallback)",
+        "description": "Ultra-fast reliable backup model",
     },
     {
         "id": "gemini-3.1-pro-preview",
-        "label": "Gemini 3.1 Pro Preview",
-        "description": "Deep reasoning for complex JEE Advanced & multi-step derivations",
+        "label": "Gemini 3.1 Pro Preview (Pro Reasoning Tier)",
+        "description": "Deep reasoning model (requires paid/Pro quota tier)",
     },
     {
         "id": "gemini-flash-latest",
@@ -73,6 +81,19 @@ AVAILABLE_MODELS = [
         "description": "Rolling latest Gemini Flash alias",
     },
 ]
+
+
+def resolve_stage_model(selected_model: str, stage: str = "draft") -> str:
+    """Resolve optimal Gemini model for the requested pipeline stage under smart-hybrid routing."""
+    cleaned = validate_model_name(selected_model or DEFAULT_MODEL)
+    if cleaned != "smart-hybrid":
+        return cleaned
+    st = (stage or "draft").lower()
+    if st in ("ocr", "extract", "audit", "critic", "repair"):
+        return FAST_LITE_MODEL
+    if st in ("rank-booster", "jee-advanced"):
+        return CORE_FLASH_MODEL
+    return CORE_FLASH_MODEL
 
 EXAM_CATALOG = exam_configs.EXAM_CATALOG
 
@@ -285,7 +306,7 @@ def call_gemini_with_search(
     extra_parts: list[dict] = None,
 ) -> tuple[dict, dict]:
     """Call Gemini generateContent with optional Google Search grounding and rate-limit retry/fallback."""
-    safe_model = validate_model_name(model)
+    safe_model = resolve_stage_model(model, "draft")
     fallback_note = ""
     effective_model = safe_model
     response_json = None
@@ -294,14 +315,14 @@ def call_gemini_with_search(
     attempts = []
     search_cooled = time.monotonic() < _SEARCH_COOLDOWN_UNTIL
     if use_search and not search_cooled:
-        attempts.append((safe_model, True, min(timeout, 25)))
+        attempts.append((safe_model, True, min(timeout, 38)))
     attempts.append((safe_model, False, timeout))
-    if safe_model != DEFAULT_MODEL:
-        attempts.append((DEFAULT_MODEL, False, timeout))
-    if safe_model != FALLBACK_MODEL and DEFAULT_MODEL != FALLBACK_MODEL:
+    if safe_model != CORE_FLASH_MODEL:
+        attempts.append((CORE_FLASH_MODEL, False, timeout))
+    if FAST_LITE_MODEL not in (safe_model, CORE_FLASH_MODEL):
+        attempts.append((FAST_LITE_MODEL, False, timeout))
+    if FALLBACK_MODEL not in (safe_model, CORE_FLASH_MODEL, FAST_LITE_MODEL):
         attempts.append((FALLBACK_MODEL, False, timeout))
-    if "gemini-3.5-flash-lite" not in (safe_model, DEFAULT_MODEL, FALLBACK_MODEL):
-        attempts.append(("gemini-3.5-flash-lite", False, timeout))
 
     last_error = None
     for idx, (cand_model, cand_search, cand_timeout) in enumerate(attempts):
@@ -799,7 +820,7 @@ def build_paper_prompt(
     blueprint_guide = board_bp["sectionsGuide"] if is_board_standard else (
         f"Organize {question_count} questions into official-style sections matching {exam} ({mcq_mode_label})."
     )
-    avoid_questions = [str(x).strip() for x in (payload.get("avoidQuestions") or []) if str(x).strip()][:25]
+    avoid_questions = [str(x).strip() for x in (payload.get("avoidQuestions") or []) if str(x).strip()][:45]
     avoid_block = (
         "- ORIGINALITY RULE — DO NOT REPEAT ANY OF THESE QUESTIONS FROM PREVIOUS SETS IN THIS SERIES:\n  * "
         + "\n  * ".join(avoid_questions)
@@ -976,6 +997,7 @@ For EACH question (and its `orQuestion` if present):
    - For MCQs, MUST copy the exact string from `fixedOptions` (or original `options`).
    - For multi-part / Case Studies with `(i), (ii)...`, list EVERY sub-part's final answer `(i) ...; (ii) ...` (NEVER write `"See stepByStepSolution"`).
 6. `fixedOrQuestion`: If `orQuestion` exists, audit it with the exact same rigor (syllabus, solvability, back-substitution, clean textbook steps, consistent answer) and return `{{"questionText": "...", "stepByStepSolution": "...", "correctAnswer": "..."}}` with all 3 fields non-empty whenever any field is missing, flawed, or imprecise; else `null`.
+7. `verificationExpr` (OPTIONAL DETERMINISTIC PROOF): Whenever a question involves numerical/symbolic calculus, algebra, determinant, matrix, vector, or Physics formula computation, provide `{{"kind": "eval | diff | integrate | definite_integrate | limit | det | physics_formula", "expr": "SymPy-parseable expression e.g. 3*x**2 or V/R", "var": "x", "bounds": [0, 1], "at": null, "vars": {{"V": 12, "R": 4}}, "expected": "exact numeric or algebraic value matching verifiedCorrectAnswer"}}` so SymPy can independently execute & prove it! Use `null` only for purely qualitative/proof questions.
 
 Questions batch:
 {json.dumps(batch, ensure_ascii=False)}
@@ -990,7 +1012,8 @@ Return ONLY valid JSON:
       "fixedOptions": null,
       "verifiedSolution": "clean CBSE textbook Marking Scheme steps (NO meta-chatter)",
       "verifiedCorrectAnswer": "exact final answer matching verifiedSolution and verbatim MCQ option",
-      "fixedOrQuestion": null
+      "fixedOrQuestion": null,
+      "verificationExpr": null
     }}
   ]
 }}
@@ -1009,7 +1032,7 @@ Rules:
         prompt=prompt,
         system_instruction=sys_inst,
         temperature=0.0,
-        timeout=120,
+        timeout=75,
         use_search=False,
     )
     return res.get("results") or []
@@ -1086,7 +1109,7 @@ Return ONLY valid JSON:
         prompt=prompt,
         system_instruction=sys_inst,
         temperature=0.0,
-        timeout=120,
+        timeout=75,
         use_search=False,
     )
     fixes = res.get("fixes") or []
@@ -1206,6 +1229,10 @@ def _apply_audit_items(paper: dict, verified_by_num: dict) -> int:
             new_sol = item.get("verifiedSolution")
             if new_sol and str(new_sol).strip():
                 q["stepByStepSolution"] = new_sol
+            if isinstance(item.get("verificationExpr"), dict) and item["verificationExpr"].get("expr"):
+                q["verificationExpr"] = item["verificationExpr"]
+            if isinstance(item.get("diagramSpec"), dict) and item["diagramSpec"].get("type"):
+                q["diagramSpec"] = item["diagramSpec"]
             if isinstance(item.get("fixedOrQuestion"), dict) and item["fixedOrQuestion"]:
                 existing_or = dict(q.get("orQuestion") or {}) if isinstance(q.get("orQuestion"), dict) else {}
                 for k, v in item["fixedOrQuestion"].items():
@@ -1223,7 +1250,7 @@ def _apply_audit_items(paper: dict, verified_by_num: dict) -> int:
 def audit_and_repair_paper(api_key: str, model: str, paper: dict, appearing_year: str, job_id: str = "") -> dict:
     """Independently re-solve every question in parallel batches at T=0, then run integrity repair."""
     paper = enforce_mcq_consistency(paper)
-    audit_model = DEFAULT_MODEL if "lite" in str(model).lower() else model
+    audit_model = resolve_stage_model(model, "audit")
     compact_questions = []
     for sec in paper.get("sections") or []:
         for q in sec.get("questions") or []:
@@ -1537,6 +1564,16 @@ def verify_papers_bundle(api_key: str, model: str, papers: list[dict], appearing
                 idx = futs[fut]
                 verified_papers[idx] = fut.result()
 
+    # Cross-set structural uniqueness warning/metadata across Sets A–E
+    cross_dups = verifiers.audit_cross_set_uniqueness(verified_papers)
+    if cross_dups:
+        for p in verified_papers:
+            qa = p.get("qualityReport") or {}
+            qa.setdefault("warnings", []).append(
+                f"Cross-set structural similarity noted between {cross_dups[0]['set1']} Q{cross_dups[0]['q1']} and {cross_dups[0]['set2']} Q{cross_dups[0]['q2']}."
+            )
+            p["qualityReport"] = qa
+
     return verified_papers
 
 
@@ -1698,9 +1735,10 @@ def generate_multiple_papers(api_key: str, model: str, payload: dict) -> tuple[l
                 correction_note=correction,
             )
             try:
+                draft_stage = "rank-booster" if (effective_set_idx == 4 or "advanced" in exam.lower()) else "draft"
                 paper, grounding = call_gemini_with_search(
                     api_key=api_key,
-                    model=model,
+                    model=resolve_stage_model(model, draft_stage),
                     prompt=prompt,
                     system_instruction=sys_inst,
                     temperature=0.32 + (effective_set_idx * 0.04),
@@ -2183,7 +2221,7 @@ Return JSON:
   ]
 }}
 Document Page Text:\n{chunk_text[:18000]}"""
-                    parsed_res, _ = call_gemini_with_search(api_key=api_key, model=model, prompt=pr, system_instruction=bilingual_sys, temperature=0.0, timeout=90, use_search=False)
+                    parsed_res, _ = call_gemini_with_search(api_key=api_key, model=resolve_stage_model(model, "ocr"), prompt=pr, system_instruction=bilingual_sys, temperature=0.0, timeout=90, use_search=False)
                     return [q for q in (parsed_res.get("questions") or []) if isinstance(q, dict)]
 
                 def _ocr_bytes(doc_bytes: bytes, mtype: str, page_ref: str) -> list[dict]:
@@ -2191,7 +2229,7 @@ Document Page Text:\n{chunk_text[:18000]}"""
 Extract ONLY the ORIGINAL ENGLISH wording verbatim (exclude all Hindi text, NEVER translate Hindi into English). Flag missing/unreadable English via `englishMissingOrUnreadable: true` + lower `extractionConfidence`.
 Return JSON: {{"questions": [{{"originalQNo": "Q1", "questionText": "...", "chapter": "...", "topic": "...", "marks": 1, "questionType": "MCQ | Assertion-Reason | VSA | SA | Case Study | LA", "options": [], "verifiedAnswer": "", "extractionConfidence": 0.9, "hasDiagramOrTable": false, "englishMissingOrUnreadable": false, "flagReason": "", "hindiCounterpartsExcluded": 1, "pageRef": "{page_ref}"}}]}}"""
                     extra = [{"inlineData": {"mimeType": mtype, "data": base64.b64encode(doc_bytes).decode("ascii")}}]
-                    parsed_res, _ = call_gemini_with_search(api_key=api_key, model=model, prompt=pr, system_instruction=bilingual_sys, temperature=0.0, timeout=120, use_search=False, extra_parts=extra)
+                    parsed_res, _ = call_gemini_with_search(api_key=api_key, model=resolve_stage_model(model, "ocr"), prompt=pr, system_instruction=bilingual_sys, temperature=0.0, timeout=120, use_search=False, extra_parts=extra)
                     return [q for q in (parsed_res.get("questions") or []) if isinstance(q, dict)]
 
                 use_llm = bool(api_key) and not bool(payload.get("deterministicOnly"))

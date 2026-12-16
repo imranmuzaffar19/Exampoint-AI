@@ -774,6 +774,58 @@ class ExampointRegressionSuite(unittest.TestCase):
         self.assertFalse(qa["ready"])
         self.assertTrue(any("Devanagari Hindi" in e for e in qa["criticalErrors"]))
 
+    def test_13_structured_sympy_check_diagram_guard_and_hybrid_routing(self) -> None:
+        # Structured SymPy verificationExpr pass & fail cases (Maths & Physics)
+        good_struct_math = {
+            "number": 5,
+            "chapter": "Integrals",
+            "questionText": "Evaluate definite integral of sin(x) from 0 to pi.",
+            "options": [],
+            "correctAnswer": "2",
+            "stepByStepSolution": "Result = 2",
+            "verificationExpr": {"kind": "definite_integrate", "expr": "sin(x)", "var": "x", "bounds": [0, "pi"], "expected": "2"},
+        }
+        res_m = verifiers.verify_math_question_independently(good_struct_math)
+        self.assertEqual(res_m["status"], "verified")
+        self.assertIn("SymPy Structured Definite Integral", res_m["checksRun"])
+
+        bad_struct_phy = {
+            "number": 6,
+            "chapter": "Current Electricity",
+            "questionText": "Find current for V = 12 V and R = 4 Ω.",
+            "options": [],
+            "correctAnswer": "5 A",
+            "stepByStepSolution": "I = 5 A",
+            "verificationExpr": {"kind": "physics_formula", "expr": "V / R", "vars": {"V": 12, "R": 4}, "expected": "5"},
+        }
+        res_p = verifiers.verify_physics_question_independently(bad_struct_phy)
+        self.assertEqual(res_p["status"], "failed")
+
+        # Diagram guard: mentioning 'shown in the figure' WITHOUT diagramSpec fails; WITH diagramSpec passes
+        crit_no_diag, _ = verifiers.check_question_lints_and_equivalence(
+            {"number": 10, "questionText": "Find net resistance shown in the figure.", "correctAnswer": "2 Ω", "stepByStepSolution": "R=2 Ω"}, []
+        )
+        self.assertTrue(any("diagram" in c.lower() for c in crit_no_diag))
+
+        crit_with_diag, _ = verifiers.check_question_lints_and_equivalence(
+            {
+                "number": 10,
+                "questionText": "Find net resistance of the Wheatstone bridge shown in the figure.",
+                "correctAnswer": "2 Ω",
+                "stepByStepSolution": "Balanced bridge R=2 Ω",
+                "diagramSpec": {"type": "wheatstone_bridge", "labels": {"R1": "2 Ω", "R2": "4 Ω", "R3": "3 Ω", "R4": "6 Ω"}},
+            },
+            [],
+        )
+        self.assertEqual(crit_with_diag, [])
+
+        # Smart-hybrid routing verification
+        import server as srv
+        self.assertEqual(srv.resolve_stage_model("smart-hybrid", "ocr"), srv.FAST_LITE_MODEL)
+        self.assertEqual(srv.resolve_stage_model("smart-hybrid", "draft"), srv.CORE_FLASH_MODEL)
+        self.assertEqual(srv.resolve_stage_model("smart-hybrid", "audit"), srv.FAST_LITE_MODEL)
+        self.assertEqual(srv.resolve_stage_model("gemini-3.1-pro-preview", "draft"), "gemini-3.1-pro-preview")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

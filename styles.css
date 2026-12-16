@@ -2331,6 +2331,18 @@ code {
   content: "▾ ";
 }
 
+.q-diagram-box {
+  margin: 0.65rem 0;
+  padding: 0.55rem;
+  border-radius: 12px;
+  border: 1px dashed var(--border-strong);
+  background: rgba(255, 255, 255, 0.96);
+  color: #0f172a;
+  display: inline-flex;
+  justify-content: center;
+  break-inside: avoid;
+}
+
 .advanced-drawer-body {
   margin-top: 0.7rem;
   padding-top: 0.65rem;

@@ -5,8 +5,19 @@
 (() => {
   "use strict";
 
-  const DEFAULT_MODEL = "gemini-3.5-flash";
+  const DEFAULT_MODEL = "smart-hybrid";
+  const CORE_FLASH_MODEL = "gemini-3.5-flash";
+  const AUDIT_REASONING_MODEL = "gemini-3.5-flash-lite";
+  const FAST_LITE_MODEL = "gemini-3.5-flash-lite";
   const FALLBACK_MODEL = "gemini-3.1-flash-lite";
+
+  function resolveStageModelBrowser(selectedModel, stage = "draft") {
+    const cleaned = validateModelName(selectedModel || DEFAULT_MODEL);
+    if (cleaned !== "smart-hybrid") return cleaned;
+    const st = String(stage || "draft").toLowerCase();
+    if (["ocr", "extract", "audit", "critic", "repair"].includes(st)) return FAST_LITE_MODEL;
+    return CORE_FLASH_MODEL;
+  }
 
   const PAPER_SET_BLUEPRINTS = [
     {
@@ -363,21 +374,8 @@
     }
   }
 
-  async function callGeminiWithSearch({ apiKey, model, prompt, systemInstruction, temperature = 0.25, timeoutMs = 120000, useSearch = true, extraParts = null }) {
-    const safeModel = validateModelName(model);
-    const attempts = [];
-    if (useSearch) attempts.push([safeModel, true, Math.min(timeoutMs, 30000)]);
-    attempts.push([safeModel, false, timeoutMs]);
-    if (safeModel !== DEFAULT_MODEL) {
-      attempts.push([DEFAULT_MODEL, false, timeoutMs]);
-    }
-    if (safeModel !== FALLBACK_MODEL && DEFAULT_MODEL !== FALLBACK_MODEL) {
-      attempts.push([FALLBACK_MODEL, false, timeoutMs]);
-    }
-    if (![safeModel, DEFAULT_MODEL, FALLBACK_MODEL].includes("gemini-3.5-flash-lite")) {
-      attempts.push(["gemini-3.5-flash-lite", false, timeoutMs]);
-    }
-
+  async function callGeminiWithSearch({ apiKey, model, prompt, systemInstruction, temperature = 0.25, timeoutMs = 120000, useSearch = true, extraParts = null, stage = "draft" }) {
+    const safeModel = resolveStageModelBrowser(model, stage);
     let responseJson = null;
     let lastError = null;
     let effectiveModel = safeModel;
@@ -386,13 +384,11 @@
     const searchCoolUntil = callGeminiWithSearch._searchCoolUntil || 0;
     const searchCooled = Date.now() < searchCoolUntil;
     const activeAttempts = [];
-    if (useSearch && !searchCooled) activeAttempts.push([safeModel, true, Math.min(timeoutMs, 25000)]);
+    if (useSearch && !searchCooled) activeAttempts.push([safeModel, true, Math.min(timeoutMs, 38000)]);
     activeAttempts.push([safeModel, false, timeoutMs]);
-    if (safeModel !== DEFAULT_MODEL) activeAttempts.push([DEFAULT_MODEL, false, timeoutMs]);
-    if (safeModel !== FALLBACK_MODEL && DEFAULT_MODEL !== FALLBACK_MODEL) activeAttempts.push([FALLBACK_MODEL, false, timeoutMs]);
-    if (![safeModel, DEFAULT_MODEL, FALLBACK_MODEL].includes("gemini-3.5-flash-lite")) {
-      activeAttempts.push(["gemini-3.5-flash-lite", false, timeoutMs]);
-    }
+    if (safeModel !== CORE_FLASH_MODEL) activeAttempts.push([CORE_FLASH_MODEL, false, timeoutMs]);
+    if (![safeModel, CORE_FLASH_MODEL].includes(FAST_LITE_MODEL)) activeAttempts.push([FAST_LITE_MODEL, false, timeoutMs]);
+    if (![safeModel, CORE_FLASH_MODEL, FAST_LITE_MODEL].includes(FALLBACK_MODEL)) activeAttempts.push([FALLBACK_MODEL, false, timeoutMs]);
 
     for (let i = 0; i < activeAttempts.length; i += 1) {
       const [candModel, candSearch, candTimeout] = activeAttempts[i];
@@ -1595,7 +1591,7 @@ Rules:
   }
 
   async function criticVerifyPaperBrowser({ apiKey, model, paper, appearingYear }) {
-    const auditModel = String(model || "").toLowerCase().includes("lite") ? DEFAULT_MODEL : model;
+    const auditModel = resolveStageModelBrowser(model, "audit");
     const exam = paper.exam || "";
     const subject = paper.subject || "";
     const deletedBlock = formatDeletedTopicsConstraint(exam, subject, appearingYear);
@@ -1772,7 +1768,7 @@ Return ONLY valid JSON:
   async function auditAndRepairPaperBrowser({ apiKey, model, paper, appearingYear, onProgress }) {
     const notify = typeof onProgress === "function" ? onProgress : () => {};
     enforceMcqConsistency(paper);
-    const auditModel = String(model || "").toLowerCase().includes("lite") ? DEFAULT_MODEL : model;
+    const auditModel = resolveStageModelBrowser(model, "audit");
     const compact = [];
     for (const sec of paper?.sections || []) {
       for (const q of sec?.questions || []) {
@@ -2326,6 +2322,7 @@ ${plainText ? `\nDocument Excerpt:\n${plainText.slice(0, 22000)}` : ""}`;
       timeoutMs: 140000,
       useSearch: false,
       extraParts,
+      stage: "ocr",
     });
 
     const pagesIn = Array.isArray(parsed?.pages)

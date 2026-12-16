@@ -1403,6 +1403,12 @@ class PyqBank:
         paper_set_code: str | None = None,
         original_q_no: str | None = None,
         review_reason: str | None = None,
+        options: list[str] | None = None,
+        diagram_image: str | None = None,
+        svg_diagram: str | None = None,
+        diagram_description: str | None = None,
+        has_diagram_or_table: bool | None = None,
+        needs_manual_review: bool | None = None,
     ) -> dict[str, Any] | None:
         """Manually review, edit, approve, or flag an extracted historical question."""
         with self._connect() as conn:
@@ -1422,9 +1428,17 @@ class PyqBank:
                 review_reason = (review_reason or "") + " Cannot mark verified while Devanagari Hindi text remains."
 
             new_status = verification_status or row["verification_status"] or "pending_review"
-            needs_rev = 1 if new_status == "flagged_uncertain" else (0 if new_status == "verified" else row["needs_manual_review"])
+            if needs_manual_review is not None:
+                needs_rev = 1 if needs_manual_review else 0
+            else:
+                needs_rev = 1 if new_status == "flagged_uncertain" else (0 if new_status == "verified" else row["needs_manual_review"])
             fp = compute_fingerprint(new_q_text)
             sig = compute_structural_signature(new_q_text)
+            new_opts_json = row["options_json"] if options is None else json.dumps(options, ensure_ascii=False)
+            new_diag_img = row["diagram_image"] if diagram_image is None else str(diagram_image)[:450000]
+            new_svg = row["svg_diagram"] if svg_diagram is None else str(svg_diagram)[:30000]
+            new_diag_desc = row["diagram_description"] if diagram_description is None else str(diagram_description)[:600]
+            new_has_diag = row["has_diagram_or_table"] if has_diagram_or_table is None else (1 if has_diagram_or_table else 0)
 
             conn.execute(
                 """
@@ -1433,6 +1447,8 @@ class PyqBank:
                     chapter = ?, topic = ?, marks = ?, exam_year = ?,
                     paper_set_code = ?, original_q_no = ?, verification_status = ?,
                     needs_manual_review = ?, review_reason = ?,
+                    options_json = ?, diagram_image = ?, svg_diagram = ?,
+                    diagram_description = ?, has_diagram_or_table = ?,
                     fingerprint = ?, archetype_sig = ?,
                     language_audit = ?
                 WHERE id = ?
@@ -1450,6 +1466,11 @@ class PyqBank:
                     new_status,
                     needs_rev,
                     row["review_reason"] if review_reason is None else review_reason.strip(),
+                    new_opts_json,
+                    new_diag_img,
+                    new_svg,
+                    new_diag_desc,
+                    new_has_diag,
                     fp,
                     sig,
                     "flagged_hindi_mixed" if contains_hindi_text(new_q_text) else "english_only",
@@ -1458,6 +1479,100 @@ class PyqBank:
             )
             updated = conn.execute("SELECT * FROM questions WHERE id = ?", (int(question_id),)).fetchone()
         return self._row_to_dict(updated) if updated else None
+
+    def repair_flagged_questions(
+        self,
+        *,
+        question_ids: list[int] | None = None,
+        exam_name: str = "",
+        subject: str = "",
+        source_pdf: str = "",
+        repair_note: str = "",
+        auto_verify: bool = False,
+        llm_repair_fn: Any = None,
+    ) -> dict[str, Any]:
+        """Re-extract and repair flagged questions (re-cropping diagrams from archived PDF page PNGs & cleaning text)."""
+        targets: list[dict[str, Any]] = []
+        with self._connect() as conn:
+            if question_ids:
+                placeholders = ",".join("?" for _ in question_ids)
+                rows = conn.execute(f"SELECT * FROM questions WHERE id IN ({placeholders})", tuple(int(x) for x in question_ids)).fetchall()
+            else:
+                clauses = ["verification_status = 'flagged_uncertain'"]
+                params: list[Any] = []
+                if exam_name:
+                    clauses.append("LOWER(exam_name) = ?")
+                    params.append(exam_name.lower())
+                if subject:
+                    clauses.append("LOWER(subject) = ?")
+                    params.append(subject.lower())
+                if source_pdf:
+                    clauses.append("source_pdf = ?")
+                    params.append(source_pdf)
+                rows = conn.execute(f"SELECT * FROM questions WHERE {' AND '.join(clauses)} ORDER BY id ASC", tuple(params)).fetchall()
+            targets = [self._row_to_dict(r) for r in rows]
+
+        repaired_items: list[dict[str, Any]] = []
+        skipped_ids: list[int] = []
+        for rec in targets:
+            m_pg = re.search(r"\d+", str(rec.get("pageRef") or ""))
+            pno = int(m_pg.group(0)) if m_pg else 1
+            page_png = self.get_archived_pdf_page_image(
+                source_pdf=rec.get("sourcePdf") or "",
+                page_num=pno,
+                exam_name=rec.get("examName") or "",
+                subject=rec.get("subject") or "",
+                dpi=240,
+            )
+            repaired_raw: dict[str, Any] = {}
+            if callable(llm_repair_fn):
+                repaired_raw = llm_repair_fn(rec, page_png, repair_note) or {}
+            merged = {**rec, **repaired_raw}
+            clean = audit_bilingual_english_only(merged)
+
+            new_diag_img = rec.get("diagramImage") or ""
+            bbox = repaired_raw.get("diagramBBox") or repaired_raw.get("diagram_bbox")
+            if page_png and isinstance(bbox, (list, tuple)) and len(bbox) == 4:
+                cropped = crop_png_normalized(page_png, bbox)
+                if cropped:
+                    new_diag_img = f"data:image/png;base64,{base64.b64encode(cropped).decode('ascii')}"
+            elif isinstance(repaired_raw.get("diagramImage"), str) and repaired_raw["diagramImage"].startswith("data:image/"):
+                new_diag_img = repaired_raw["diagramImage"]
+
+            svg_raw = str(repaired_raw.get("svgDiagram") if repaired_raw.get("svgDiagram") is not None else (rec.get("svgDiagram") or "")).strip()
+            diag_desc = str(repaired_raw.get("diagramDescription") if repaired_raw.get("diagramDescription") is not None else (rec.get("diagramDescription") or "")).strip()
+            has_diag = bool(new_diag_img or (svg_raw and "<svg" in svg_raw.lower()) or merged.get("hasDiagramOrTable"))
+            still_flagged = bool(clean.get("needsManualReview"))
+            next_status = "flagged_uncertain" if still_flagged else ("verified" if auto_verify else "pending_review")
+
+            upd = self.update_question_review(
+                int(rec["id"]),
+                verification_status=next_status,
+                question_text=clean.get("questionText"),
+                verified_answer=clean.get("verifiedAnswer"),
+                solution_text=clean.get("solutionText"),
+                chapter=clean.get("chapter"),
+                topic=clean.get("topic"),
+                marks=clean.get("marks"),
+                options=clean.get("options"),
+                diagram_image=new_diag_img,
+                svg_diagram=svg_raw,
+                diagram_description=diag_desc,
+                has_diagram_or_table=has_diag,
+                needs_manual_review=still_flagged,
+                review_reason="" if not still_flagged else (clean.get("reviewReason") or "Needs manual check after repair"),
+            )
+            if upd:
+                repaired_items.append(upd)
+            else:
+                skipped_ids.append(int(rec["id"]))
+
+        return {
+            "repairedCount": len(repaired_items),
+            "skippedCount": len(skipped_ids),
+            "repaired": repaired_items,
+            "skippedIds": skipped_ids,
+        }
 
     def verify_all_pending(
         self,

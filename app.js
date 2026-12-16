@@ -147,11 +147,13 @@
     pyqSourceFilter: document.getElementById("pyqSourceFilter"),
     pyqDeleteFilteredBtn: document.getElementById("pyqDeleteFilteredBtn"),
     pyqVerifyAllBtn: document.getElementById("pyqVerifyAllBtn"),
+    pyqFixFlaggedBtn: document.getElementById("pyqFixFlaggedBtn"),
     pyqBankReviewBtn: document.getElementById("pyqBankReviewBtn"),
     pyqOpenReviewBtn: document.getElementById("pyqOpenReviewBtn"),
     pyqSideBySideModal: document.getElementById("pyqSideBySideModal"),
     sbsSourceSelect: document.getElementById("sbsSourceSelect"),
     sbsStatsBadge: document.getElementById("sbsStatsBadge"),
+    sbsFixFlaggedBtn: document.getElementById("sbsFixFlaggedBtn"),
     sbsVerifyPdfBtn: document.getElementById("sbsVerifyPdfBtn"),
     sbsCloseBtn: document.getElementById("sbsCloseBtn"),
     sbsPrevPageBtn: document.getElementById("sbsPrevPageBtn"),
@@ -1459,6 +1461,11 @@
       const selectedSource = el.pyqSourceFilter?.value || "";
       const qs = selectedSource ? allQs.filter((q) => String(q.sourcePdf || "") === selectedSource) : allQs;
       if (el.pyqBankBadge) el.pyqBankBadge.textContent = String(ev.verifiedQuestionCount ?? allQs.length);
+      const flaggedInScope = qs.filter((q) => q.verificationStatus === "flagged_uncertain").length;
+      if (el.pyqFixFlaggedBtn) {
+        el.pyqFixFlaggedBtn.textContent = `Fix Flagged Qs (${flaggedInScope})`;
+        el.pyqFixFlaggedBtn.classList.toggle("hidden", flaggedInScope === 0);
+      }
 
       const docsHtml = sourceDocs.length
         ? `<div style="margin-top:0.75rem;"><strong>Traceable Source Documents (${sourceDocs.length}):</strong><div style="display:flex; flex-wrap:wrap; gap:0.45rem; margin-top:0.4rem;">${sourceDocs
@@ -1543,7 +1550,8 @@
                 ${q.reviewReason ? `<div class="small" style="color:#f59e0b; margin-top:0.25rem;">Flag Reason: ${escapeHtml(q.reviewReason)}</div>` : ""}
                 <div class="no-print" style="display:flex; flex-wrap:wrap; gap:0.4rem; margin-top:0.45rem;">
                   <button type="button" class="btn btn-secondary pyq-action-btn" data-qid="${escapeHtml(q.id)}" data-status="verified" style="padding:0.28rem 0.6rem; font-size:0.78rem;">Approve Verified</button>
-                  <button type="button" class="btn btn-ghost pyq-action-btn" data-qid="${escapeHtml(q.id)}" data-status="flagged_uncertain" style="padding:0.28rem 0.6rem; font-size:0.78rem;">Flag Review</button>
+                  <button type="button" class="btn btn-ghost pyq-action-btn" data-qid="${escapeHtml(q.id)}" data-status="flagged_uncertain" style="padding:0.28rem 0.6rem; font-size:0.78rem;">Flag Diagram / Text</button>
+                  <button type="button" class="btn btn-accent pyq-fix-one-btn" data-qid="${escapeHtml(q.id)}" data-src="${escapeHtml(q.sourcePdf || "")}" style="padding:0.28rem 0.6rem; font-size:0.78rem;">Fix Now (AI)</button>
                   <button type="button" class="btn btn-ghost pyq-action-btn" data-qid="${escapeHtml(q.id)}" data-status="rejected" style="padding:0.28rem 0.6rem; font-size:0.78rem;">Reject</button>
                   <button type="button" class="btn btn-danger-ghost pyq-delete-btn" data-qid="${escapeHtml(q.id)}" style="padding:0.28rem 0.6rem; font-size:0.78rem; margin-left:auto;">Delete Q &amp; Traceability</button>
                 </div>
@@ -1554,6 +1562,9 @@
 
       el.pyqQuestionList.querySelectorAll(".pyq-action-btn").forEach((btn) => {
         btn.addEventListener("click", () => verifyPyqRecord(Number(btn.dataset.qid), btn.dataset.status));
+      });
+      el.pyqQuestionList.querySelectorAll(".pyq-fix-one-btn").forEach((btn) => {
+        btn.addEventListener("click", () => repairFlaggedQuestions({ questionIds: [Number(btn.dataset.qid)], sourcePdf: btn.dataset.src || "", autoVerify: true }));
       });
       el.pyqQuestionList.querySelectorAll(".pyq-delete-btn").forEach((btn) => {
         btn.addEventListener("click", () => deletePyqRecord(Number(btn.dataset.qid)));
@@ -1651,9 +1662,10 @@
     }
   }
 
-  async function verifyPyqRecord(qid, nextStatus) {
+  async function verifyPyqRecord(qid, nextStatus, { silentBanner = false } = {}) {
     try {
       let data;
+      const reviewReason = nextStatus === "flagged_uncertain" ? "Flagged by reviewer (incorrect diagram or wording — click Fix Flagged Qs to repair)" : undefined;
       if (state.staticHostMode) {
         data = window.EXAMPOINT_BROWSER_CLIENT.updatePyqRecordBrowser(qid, nextStatus);
         if (!data) throw new Error(`PYQ Record #${qid} not found.`);
@@ -1661,24 +1673,143 @@
         const resp = await fetch("./api/pyq/verify-record", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ questionId: qid, verificationStatus: nextStatus }),
+          body: JSON.stringify({ questionId: qid, verificationStatus: nextStatus, reviewReason }),
         });
         data = await resp.json();
         if (!resp.ok) throw new Error(data.error || `HTTP ${resp.status}`);
       }
       await loadPyqBank();
-      showBanner(`PYQ Record #${qid} updated to '${data.question?.verificationStatus}'.`, "success");
+      if (!silentBanner) {
+        if (nextStatus === "flagged_uncertain") {
+          showBanner(`Flagged Q#${qid}. When ready, click 'Fix Flagged Qs' or 'One-Stop Verify All PDF Qs' to repair its diagram & wording from the PDF.`, "info");
+        } else {
+          showBanner(`PYQ Record #${qid} updated to '${data.question?.verificationStatus}'.`, "success");
+        }
+      }
     } catch (err) {
       showBanner(`Record update failed: ${err.message}`, "error");
     }
   }
 
-  async function verifyAllPendingPyqs() {
+  async function repairFlaggedQuestions({ questionIds = [], sourcePdf = "", autoVerify = false, note = "" } = {}) {
     const examName = getEffectiveExamName();
     const subject = getEffectiveSubjectName();
-    const sourcePdf = el.pyqSourceFilter?.value || "";
+    const effSource = sourcePdf || el.pyqSourceFilter?.value || "";
+    const apiKey = getSavedApiKey();
+    const model = el.modelSelect.value;
+
+    if (state.staticHostMode && !hasLiveKey()) {
+      openApiModal();
+      showBanner("Add your Google Gemini API key in API Settings to repair flagged diagrams/questions.", "error");
+      return { repairedCount: 0 };
+    }
+
+    if (el.pyqFixFlaggedBtn) el.pyqFixFlaggedBtn.disabled = true;
+    if (el.sbsFixFlaggedBtn) el.sbsFixFlaggedBtn.disabled = true;
     if (el.pyqVerifyAllBtn) el.pyqVerifyAllBtn.disabled = true;
+    if (el.sbsVerifyPdfBtn) el.sbsVerifyPdfBtn.disabled = true;
+
     try {
+      showBanner(
+        questionIds.length
+          ? `Repairing ${questionIds.length} selected question(s) & diagram crop(s) from original PDF page...`
+          : `Processing all flagged question(s) & diagrams for ${effSource || subject}...`,
+        "info"
+      );
+
+      let resData;
+      if (state.staticHostMode) {
+        // Pre-render only the exact PDF pages referenced by the flagged questions for crisp Vision diagram repair
+        const idSet = questionIds.length ? new Set(questionIds.map(Number)) : null;
+        const targets = _latestBankAllQuestions.filter((q) => {
+          if (idSet) return idSet.has(Number(q.id));
+          if (q.verificationStatus !== "flagged_uncertain") return false;
+          if (effSource && String(q.sourcePdf || "").trim() !== effSource) return false;
+          return true;
+        });
+        const pageImagesMap = {};
+        const docGroups = new Map();
+        for (const t of targets) {
+          const sName = String(t.sourcePdf || "").trim();
+          const pn = Number(String(t.pageRef || "").match(/\d+/)?.[0] || 1);
+          if (!docGroups.has(sName)) docGroups.set(sName, new Set());
+          docGroups.get(sName).add(pn);
+        }
+        for (const [sName, pSet] of docGroups.entries()) {
+          const doc = _activePdfDocsByName.get(sName);
+          if (doc) {
+            const slice = await renderPdfPageSubset(doc, [...pSet], 2.1, { compactForBatch: true });
+            for (const rp of slice) pageImagesMap[rp.pageNumber] = rp.imageDataUrl;
+          }
+        }
+        resData = await window.EXAMPOINT_BROWSER_CLIENT.repairFlaggedQuestionsBrowser({
+          questionIds,
+          examName,
+          subject,
+          sourcePdf: effSource,
+          pageImagesMap,
+          repairNote: note || "Diagram or question wording flagged as incorrect; re-crop diagram accurately from PDF page and verify clean English text.",
+          autoVerify,
+          model,
+          apiKey,
+        });
+      } else {
+        const resp = await fetch("./api/pyq/repair-flagged", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            questionIds,
+            examName,
+            subject,
+            sourcePdf: effSource,
+            autoVerify,
+            repairNote: note || "Diagram or question wording flagged as incorrect; re-crop diagram accurately from PDF page and verify clean English text.",
+            model,
+            apiKey,
+          }),
+        });
+        resData = await resp.json();
+        if (!resp.ok) throw new Error(resData.error || `HTTP ${resp.status}`);
+      }
+
+      await loadPyqBank();
+      if (el.pyqSideBySideModal && !el.pyqSideBySideModal.classList.contains("hidden")) {
+        await renderSideBySideModal();
+      }
+      showBanner(
+        `Repaired ${resData.repairedCount || 0} flagged question(s) & diagram(s)${autoVerify ? " and marked Verified" : ""}!`,
+        resData.repairedCount ? "success" : "info"
+      );
+      return resData;
+    } catch (err) {
+      showBanner(`Flag repair failed: ${err.message}`, "error");
+      return { repairedCount: 0, error: err.message };
+    } finally {
+      if (el.pyqFixFlaggedBtn) el.pyqFixFlaggedBtn.disabled = false;
+      if (el.sbsFixFlaggedBtn) el.sbsFixFlaggedBtn.disabled = false;
+      if (el.pyqVerifyAllBtn) el.pyqVerifyAllBtn.disabled = false;
+      if (el.sbsVerifyPdfBtn) el.sbsVerifyPdfBtn.disabled = false;
+    }
+  }
+
+  async function verifyAllPendingPyqs({ sourcePdfOverride = null } = {}) {
+    const examName = getEffectiveExamName();
+    const subject = getEffectiveSubjectName();
+    const sourcePdf = sourcePdfOverride !== null ? sourcePdfOverride : (el.pyqSourceFilter?.value || "");
+    if (el.pyqVerifyAllBtn) el.pyqVerifyAllBtn.disabled = true;
+    if (el.sbsVerifyPdfBtn) el.sbsVerifyPdfBtn.disabled = true;
+    try {
+      // One-Stop Step 1: If any flagged items exist in scope, automatically repair them first via Gemini Vision
+      const flaggedInScope = _latestBankAllQuestions.filter(
+        (q) => q.verificationStatus === "flagged_uncertain" && (!sourcePdf || String(q.sourcePdf || "").trim() === sourcePdf)
+      );
+      let repairedCnt = 0;
+      if (flaggedInScope.length) {
+        const rep = await repairFlaggedQuestions({ sourcePdf, autoVerify: true });
+        repairedCnt = Number(rep?.repairedCount || 0);
+      }
+
+      // One-Stop Step 2: Promote all remaining clean pending_review items to verified
       let data;
       if (state.staticHostMode) {
         data = window.EXAMPOINT_BROWSER_CLIENT.verifyAllPendingBrowser({ examName, subject, sourcePdf });
@@ -1692,14 +1823,19 @@
         if (!resp.ok) throw new Error(data.error || `HTTP ${resp.status}`);
       }
       await loadPyqBank();
-      showBanner(`Promoted ${data.verifiedCount || 0} clean pending PYQ(s) to Verified!`, data.verifiedCount ? "success" : "info");
+      const promoted = Number(data.verifiedCount || 0);
+      showBanner(
+        `One-Stop Complete: ${promoted + repairedCnt} question(s) verified (${repairedCnt} flagged item(s) repaired & verified)!`,
+        promoted + repairedCnt ? "success" : "info"
+      );
       if (el.pyqSideBySideModal && !el.pyqSideBySideModal.classList.contains("hidden")) {
         await renderSideBySideModal();
       }
     } catch (err) {
-      showBanner(`Verify all pending failed: ${err.message}`, "error");
+      showBanner(`One-Stop verify failed: ${err.message}`, "error");
     } finally {
       if (el.pyqVerifyAllBtn) el.pyqVerifyAllBtn.disabled = false;
+      if (el.sbsVerifyPdfBtn) el.sbsVerifyPdfBtn.disabled = false;
     }
   }
 
@@ -1764,7 +1900,12 @@
 
     if (el.sbsStatsBadge) {
       const verCnt = qsForPdf.filter((q) => q.verificationStatus === "verified").length;
-      el.sbsStatsBadge.textContent = `${qsForPdf.length} Unique Qs (${verCnt} Verified)`;
+      const flgCnt = qsForPdf.filter((q) => q.verificationStatus === "flagged_uncertain").length;
+      el.sbsStatsBadge.textContent = `${qsForPdf.length} Unique Qs (${verCnt} Verified${flgCnt ? ` · ${flgCnt} Flagged` : ""})`;
+      if (el.sbsFixFlaggedBtn) {
+        el.sbsFixFlaggedBtn.textContent = `Fix Flagged Qs (${flgCnt})`;
+        el.sbsFixFlaggedBtn.classList.toggle("hidden", flgCnt === 0);
+      }
     }
     if (el.sbsPageIndicator) {
       el.sbsPageIndicator.innerHTML = `<strong>Page ${_sbsState.pageNum} / ${_sbsState.totalPages}</strong>`;
@@ -1826,6 +1967,7 @@
                 <div style="margin-top:0.4rem; display:flex; gap:0.4rem; flex-wrap:wrap;">
                   <button type="button" class="btn btn-secondary sbs-act-verify" data-qid="${escapeHtml(q.id)}" style="padding:0.2rem 0.5rem; font-size:0.75rem;">Verify</button>
                   <button type="button" class="btn btn-secondary sbs-act-flag" data-qid="${escapeHtml(q.id)}" style="padding:0.2rem 0.5rem; font-size:0.75rem;">Flag</button>
+                  <button type="button" class="btn btn-accent sbs-act-fix" data-qid="${escapeHtml(q.id)}" style="padding:0.2rem 0.5rem; font-size:0.75rem;">Fix Diagram / AI Repair</button>
                   <button type="button" class="btn btn-danger-ghost sbs-act-del" data-qid="${escapeHtml(q.id)}" style="padding:0.2rem 0.5rem; font-size:0.75rem;">Delete</button>
                 </div>
               </div>`
@@ -1842,6 +1984,11 @@
           b.addEventListener("click", async () => {
             await verifyPyqRecord(Number(b.dataset.qid), "flagged_uncertain");
             await renderSideBySideModal();
+          })
+        );
+        el.sbsQuestionsContainer.querySelectorAll(".sbs-act-fix").forEach((b) =>
+          b.addEventListener("click", async () => {
+            await repairFlaggedQuestions({ questionIds: [Number(b.dataset.qid)], sourcePdf: _sbsState.sourcePdf, autoVerify: true });
           })
         );
         el.sbsQuestionsContainer.querySelectorAll(".sbs-act-del").forEach((b) =>
@@ -3938,13 +4085,15 @@
     el.pyqDiscardStagingBtn?.addEventListener("click", () => renderPyqStagingPreview(null));
     el.pyqStatusFilter?.addEventListener("change", loadPyqBank);
     el.pyqSourceFilter?.addEventListener("change", loadPyqBank);
-    el.pyqVerifyAllBtn?.addEventListener("click", verifyAllPendingPyqs);
+    el.pyqVerifyAllBtn?.addEventListener("click", () => verifyAllPendingPyqs({}));
+    el.pyqFixFlaggedBtn?.addEventListener("click", () => repairFlaggedQuestions({ autoVerify: true }));
     el.pyqBankReviewBtn?.addEventListener("click", () => openSideBySideModal(""));
     el.pyqOpenReviewBtn?.addEventListener("click", () => {
       const firstSrc = _queuedPyqEntries.find((e) => e.file)?.file?.name || _latestBankSources[0] || "";
       openSideBySideModal(firstSrc);
     });
     el.sbsCloseBtn?.addEventListener("click", closeSideBySideModal);
+    el.sbsFixFlaggedBtn?.addEventListener("click", () => repairFlaggedQuestions({ sourcePdf: _sbsState.sourcePdf, autoVerify: true }));
     el.pyqSideBySideModal?.addEventListener("click", (e) => {
       if (e.target === el.pyqSideBySideModal) closeSideBySideModal();
     });
@@ -3968,7 +4117,7 @@
     });
     el.sbsVerifyPdfBtn?.addEventListener("click", async () => {
       if (el.pyqSourceFilter) el.pyqSourceFilter.value = _sbsState.sourcePdf;
-      await verifyAllPendingPyqs();
+      await verifyAllPendingPyqs({ sourcePdfOverride: _sbsState.sourcePdf });
     });
     el.sbsRelinkPdfInput?.addEventListener("change", async () => {
       const f = el.sbsRelinkPdfInput?.files?.[0];

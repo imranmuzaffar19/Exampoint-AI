@@ -3090,6 +3090,131 @@ ${batchBlocks}${plainText && !renderedPages.length ? `\nDocument Excerpt:\n${pla
     return { question: rec, evidence: analyzeEvidenceBrowser({ examName: rec.examName, subject: rec.subject }) };
   }
 
+  async function repairFlaggedQuestionsBrowser({ questionIds = [], examName = "", subject = "", sourcePdf = "", pageImagesMap = {}, repairNote = "Incorrect or misaligned diagram/text; re-extract accurately from PDF page.", autoVerify = false, model = DEFAULT_MODEL, apiKey = "" } = {}) {
+    if (!apiKey) throw new Error("Add your Google Gemini API key in API Settings to repair flagged diagrams/questions.");
+    const db = loadBrowserPyqBank();
+    const idSet = Array.isArray(questionIds) && questionIds.length ? new Set(questionIds.map(Number)) : null;
+    const exLow = String(examName || "").toLowerCase();
+    const subLow = String(subject || "").toLowerCase();
+    const targets = (db.questions || []).filter((q) => {
+      if (idSet) return idSet.has(Number(q.id));
+      if (q.verificationStatus !== "flagged_uncertain") return false;
+      if (exLow && String(q.examName || "").toLowerCase() !== exLow) return false;
+      if (subLow && String(q.subject || "").toLowerCase() !== subLow) return false;
+      if (sourcePdf && String(q.sourcePdf || "").trim() !== sourcePdf) return false;
+      return true;
+    });
+
+    const cropFromUrl = async (pageDataUrl, bbox) => {
+      if (!pageDataUrl || !Array.isArray(bbox) || bbox.length !== 4 || typeof document === "undefined") return "";
+      const [ymin, xmin, ymax, xmax] = bbox.map(Number);
+      if (![ymin, xmin, ymax, xmax].every(Number.isFinite) || ymax <= ymin + 10 || xmax <= xmin + 10) return "";
+      try {
+        const img = await new Promise((resolve, reject) => {
+          const im = new Image();
+          im.onload = () => resolve(im);
+          im.onerror = reject;
+          im.src = pageDataUrl;
+        });
+        const pad = 0.015;
+        const nx0 = Math.max(0, xmin / 1000 - pad);
+        const ny0 = Math.max(0, ymin / 1000 - pad);
+        const nx1 = Math.min(1, xmax / 1000 + pad);
+        const ny1 = Math.min(1, ymax / 1000 + pad);
+        const sx = Math.round(nx0 * img.naturalWidth);
+        const sy = Math.round(ny0 * img.naturalHeight);
+        const sw = Math.max(24, Math.round((nx1 - nx0) * img.naturalWidth));
+        const sh = Math.max(24, Math.round((ny1 - ny0) * img.naturalHeight));
+        const canvas = document.createElement("canvas");
+        canvas.width = sw;
+        canvas.height = sh;
+        const ctx = canvas.getContext("2d");
+        ctx.fillStyle = "#ffffff";
+        ctx.fillRect(0, 0, sw, sh);
+        ctx.drawImage(img, sx, sy, sw, sh, 0, 0, sw, sh);
+        return canvas.toDataURL("image/png");
+      } catch (_) {
+        return "";
+      }
+    };
+
+    const repaired = [];
+    for (const rec of targets) {
+      const pn = Number(String(rec.pageRef || "").match(/\d+/)?.[0] || 1);
+      const pageUrl = pageImagesMap?.[pn] || "";
+      const m = String(pageUrl).match(/^data:([^;]+);base64,(.*)$/s);
+      const extraParts = m ? [{ inlineData: { mimeType: m[1], data: m[2] } }] : null;
+      const sysInst =
+        "You are an expert Indian exam paper visual corrector & archivist. The user flagged ONE question because its diagram crop or wording/options had an error. " +
+        "Inspect the PDF page image (or generate clean diagram SVG if image unavailable). Return ONLY valid JSON fixing this question in English-only (ZERO Hindi), " +
+        "giving exact tight diagramBBox: [ymin, xmin, ymax, xmax] (0-1000) framing ONLY its diagram AND crisp inline svgDiagram (<svg ...>...</svg>).";
+      const prompt = `Repair flagged question ${rec.originalQNo || ""} from ${rec.examName} ${rec.subject} (${rec.pageRef || "Page 1"}).
+User flag note: ${repairNote}
+Current extracted text:
+${rec.questionText || ""}
+Current diagramDescription: ${rec.diagramDescription || "none"}
+
+Return ONLY valid JSON:
+{
+  "questionText": "clean verbatim English question text only (NO Hindi)",
+  "options": ${JSON.stringify(rec.options || [])},
+  "chapter": ${JSON.stringify(rec.chapter || "")},
+  "topic": ${JSON.stringify(rec.topic || "")},
+  "marks": ${Number(rec.marks || 1)},
+  "verifiedAnswer": ${JSON.stringify(rec.verifiedAnswer || "")},
+  "hasDiagramOrTable": true,
+  "diagramBBox": [0, 0, 0, 0],
+  "diagramDescription": "accurate concise description of diagram/circuit/graph",
+  "svgDiagram": "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 320 200'>...</svg> or null",
+  "englishMissingOrUnreadable": false
+}`;
+      const { parsed } = await callGeminiWithSearch({
+        apiKey,
+        model: model || DEFAULT_MODEL,
+        prompt,
+        systemInstruction: sysInst,
+        temperature: 0.0,
+        timeoutMs: 95000,
+        useSearch: false,
+        extraParts,
+        stage: "draft",
+      });
+      const rep = parsed && typeof parsed === "object" ? parsed : {};
+      const clean = auditBilingualEnglishOnlyBrowser({ ...rec, ...rep });
+      let nextDiagImg = rec.diagramImage || "";
+      if (pageUrl && Array.isArray(rep.diagramBBox)) {
+        const cropped = await cropFromUrl(pageUrl, rep.diagramBBox);
+        if (cropped) nextDiagImg = cropped;
+      }
+      const nextSvg = String(rep.svgDiagram != null ? rep.svgDiagram : (rec.svgDiagram || "")).trim();
+      const stillFlagged = Boolean(clean.needsManualReview);
+      rec.questionText = clean.questionText || rec.questionText;
+      rec.options = clean.options || rec.options;
+      rec.chapter = clean.chapter || rec.chapter;
+      rec.topic = clean.topic || rec.topic;
+      rec.marks = Number(clean.marks || rec.marks || 1);
+      rec.verifiedAnswer = clean.verifiedAnswer || rec.verifiedAnswer;
+      rec.diagramImage = String(nextDiagImg || "").length <= 220000 ? nextDiagImg : "";
+      rec.svgDiagram = nextSvg.slice(0, 25000);
+      rec.diagramDescription = String(rep.diagramDescription || rec.diagramDescription || "").slice(0, 500);
+      rec.hasDiagramOrTable = Boolean(rec.diagramImage || (rec.svgDiagram && rec.svgDiagram.includes("<svg")) || rep.hasDiagramOrTable);
+      rec.needsManualReview = stillFlagged;
+      rec.verificationStatus = stillFlagged ? "flagged_uncertain" : (autoVerify ? "verified" : "pending_review");
+      rec.reviewReason = stillFlagged ? (clean.reviewReason || "Needs manual check after repair") : "";
+      rec.languageAudit = clean.containsRemainingHindi ? "flagged_hindi_mixed" : "english_only";
+      rec.fingerprint = fingerprintTextBrowser(rec.questionText);
+      repaired.push(rec);
+    }
+
+    saveBrowserPyqBank(db);
+    return {
+      repairedCount: repaired.length,
+      skippedCount: Math.max(0, targets.length - repaired.length),
+      repaired,
+      evidence: analyzeEvidenceBrowser({ examName, subject }),
+    };
+  }
+
   function verifyAllPendingBrowser({ examName = "", subject = "", sourcePdf = "" } = {}) {
     const db = loadBrowserPyqBank();
     const exLow = String(examName || "").toLowerCase();
@@ -3387,6 +3512,7 @@ Return ONLY JSON: {"questions": [ ... ]}`;
     analyzeEvidenceBrowser,
     commitReviewedQuestionsBrowser,
     updatePyqRecordBrowser,
+    repairFlaggedQuestionsBrowser,
     verifyAllPendingBrowser,
     isDuplicateSourceBrowser,
     deletePyqRecordBrowser,

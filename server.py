@@ -2091,6 +2091,7 @@ class ExampointHandler(BaseHTTPRequestHandler):
             "/api/pyq/commit-batch",
             "/api/pyq/verify-record",
             "/api/pyq/verify-all",
+            "/api/pyq/repair-flagged",
             "/api/pyq/delete",
             "/api/pyq/ingest",
             "/api/pyq/job/start",
@@ -2217,6 +2218,76 @@ class ExampointHandler(BaseHTTPRequestHandler):
             res = PYQ_BANK.verify_all_pending(exam_name=exam_name, subject=subject, source_pdf=source_pdf)
             evidence = PYQ_BANK.analyze_evidence(exam_name=exam_name or "12th CBSE", subject=subject or "Mathematics")
             self._send_json(200, {**res, "evidence": evidence})
+            return
+
+        if path == "/api/pyq/repair-flagged":
+            api_key_r = get_api_key(payload)
+            if not api_key_r and not bool(payload.get("deterministicOnly")):
+                self._send_json(401, {"error": "No Gemini API key provided. Enter your Google Gemini API key in API Settings."})
+                return
+            q_ids_raw = payload.get("questionIds")
+            q_ids = [int(x) for x in q_ids_raw] if isinstance(q_ids_raw, list) and q_ids_raw else ([int(payload["questionId"])] if payload.get("questionId") else None)
+            exam_name = str(payload.get("examName") or "").strip()
+            subject = str(payload.get("subject") or "").strip()
+            source_pdf = str(payload.get("sourcePdf") or "").strip()
+            repair_note = str(payload.get("repairNote") or "Incorrect or misaligned diagram/text; re-extract accurately from PDF page.").strip()
+            auto_verify = bool(payload.get("autoVerify", False))
+            det_only = bool(payload.get("deterministicOnly")) or not bool(api_key_r)
+            model_r = resolve_stage_model(str(payload.get("model") or DEFAULT_MODEL), "audit")
+
+            def _llm_repair(rec: dict, page_png: bytes | None, note: str) -> dict:
+                sys_i = (
+                    "You are an expert Indian exam paper visual corrector & mathematical archivist. "
+                    "The user flagged ONE specific extracted question because its diagram crop or wording/options had an error. "
+                    "Inspect the original PDF page image carefully. Return ONLY valid JSON correcting THIS specific question cleanly in English-only (ZERO Hindi), "
+                    "providing exact tight diagramBBox: [ymin, xmin, ymax, xmax] (integers 0-1000) framing ONLY its diagram on the page, PLUS a clean standalone inline svgDiagram (<svg ...>...</svg>) if helpful."
+                )
+                pr = f"""Repair flagged question {rec.get('originalQNo') or ''} from {rec.get('examName')} {rec.get('subject')} ({rec.get('pageRef') or 'Page 1'}).
+User flag note: {note}
+Current extracted text:
+{rec.get('questionText') or ''}
+Current diagramDescription: {rec.get('diagramDescription') or 'none'}
+
+Return ONLY valid JSON:
+{{
+  "questionText": "clean verbatim English question text only (NO Hindi)",
+  "options": {json.dumps(rec.get('options') or [])},
+  "chapter": "{rec.get('chapter') or ''}",
+  "topic": "{rec.get('topic') or ''}",
+  "marks": {rec.get('marks') or 1},
+  "verifiedAnswer": "{str(rec.get('verifiedAnswer') or '').replace('"', '')}",
+  "hasDiagramOrTable": true,
+  "diagramBBox": [0, 0, 0, 0],
+  "diagramDescription": "accurate concise description of diagram/circuit/graph",
+  "svgDiagram": "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 320 200'>...</svg> or null",
+  "englishMissingOrUnreadable": false
+}}"""
+                extra = [self._prepare_vision_inline_part(page_png, "image/png")] if page_png else None
+                parsed_res, _ = call_gemini_with_search(
+                    api_key=api_key_r,
+                    model=model_r,
+                    prompt=pr,
+                    system_instruction=sys_i,
+                    temperature=0.0,
+                    timeout=90,
+                    use_search=False,
+                    extra_parts=extra,
+                )
+                return parsed_res if isinstance(parsed_res, dict) else {}
+
+            rep_res = PYQ_BANK.repair_flagged_questions(
+                question_ids=q_ids,
+                exam_name=exam_name,
+                subject=subject,
+                source_pdf=source_pdf,
+                repair_note=repair_note,
+                auto_verify=auto_verify,
+                llm_repair_fn=None if det_only else _llm_repair,
+            )
+            eff_exam = exam_name or (rep_res["repaired"][0]["examName"] if rep_res["repaired"] else "12th CBSE")
+            eff_subj = subject or (rep_res["repaired"][0]["subject"] if rep_res["repaired"] else "Mathematics")
+            evidence = PYQ_BANK.analyze_evidence(exam_name=eff_exam, subject=eff_subj)
+            self._send_json(200, {**rep_res, "evidence": evidence})
             return
 
         if path == "/api/pyq/delete":

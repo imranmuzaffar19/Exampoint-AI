@@ -10,7 +10,7 @@
   <link
     href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap"
     rel="stylesheet" />
-  <link rel="stylesheet" href="./styles.css?v=20261217v20" />
+  <link rel="stylesheet" href="./styles.css?v=20261217v21" />
 </head>
 
 <body>
@@ -604,7 +604,8 @@
                 </select>
               </div>
               <button id="pyqBankReviewBtn" class="btn btn-primary" type="button" title="Inspect actual PDF pages side-by-side against extracted questions">Review PDF Side-by-Side</button>
-              <button id="pyqVerifyAllBtn" class="btn btn-secondary" type="button" title="Promote all clean pending-review questions (zero Devanagari, not flagged) to Verified">Verify All Clean Pending</button>
+              <button id="pyqFixFlaggedBtn" class="btn btn-accent hidden" type="button" title="Process all flagged questions/diagrams using original PDF pages + Gemini Vision and repair them">Fix Flagged Qs (0)</button>
+              <button id="pyqVerifyAllBtn" class="btn btn-secondary" type="button" title="One-Stop: auto-repairs any flagged questions/diagrams in this PDF first, then verifies all clean questions">One-Stop Verify All PDF Qs</button>
               <button id="pyqDeleteFilteredBtn" class="btn btn-danger-ghost" type="button" title="Delete only questions (and traceability) matching current Source/Status filter">Delete Filtered</button>
               <button id="pyqClearSubjectBtn" class="btn btn-danger-ghost" type="button" title="Delete ALL stored historical questions &amp; traceability for this Exam + Subject">Clear Subject Bank</button>
             </div>
@@ -811,7 +812,8 @@
           <span id="sbsStatsBadge" class="q-verify-pill verified">0 Questions</span>
         </div>
         <div style="display:flex; align-items:center; gap:0.5rem; flex-wrap:wrap;">
-          <button id="sbsVerifyPdfBtn" class="btn btn-primary small" type="button">Verify All Clean in This PDF</button>
+          <button id="sbsFixFlaggedBtn" class="btn btn-accent small hidden" type="button" title="Re-crop diagrams &amp; repair all flagged questions in this PDF using Gemini Vision">Fix Flagged Qs (0)</button>
+          <button id="sbsVerifyPdfBtn" class="btn btn-primary small" type="button" title="One-Stop: auto-repairs flagged items if any, then marks all clean PDF questions Verified">One-Stop Verify All PDF Qs</button>
           <button id="sbsCloseBtn" class="btn btn-secondary small" type="button">Close (Esc)</button>
         </div>
       </div>
@@ -856,9 +858,9 @@
   </div>
 
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
-  <script src="./demo_data.js?v=20261217v20"></script>
-  <script src="./gemini_client.js?v=20261217v20"></script>
-  <script src="./app.js?v=20261217v20"></script>
+  <script src="./demo_data.js?v=20261217v21"></script>
+  <script src="./gemini_client.js?v=20261217v21"></script>
+  <script src="./app.js?v=20261217v21"></script>
 </body>
 
 </html>

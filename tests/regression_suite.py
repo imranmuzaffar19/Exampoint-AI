@@ -1521,6 +1521,108 @@ class ExampointRegressionSuite(unittest.TestCase):
             self.assertIsNotNone(png_bytes)
             self.assertTrue(png_bytes.startswith(b"\x89PNG"))
 
+    def test_20_flagged_diagram_repair_and_one_stop_verify_all(self):
+        import json
+        from email.message import Message
+        from pypdf import PdfWriter
+        from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
+        import server as srv
+
+        html = (ROOT_DIR / "index.html").read_text(encoding="utf-8")
+        self.assertIn('id="pyqFixFlaggedBtn"', html)
+        self.assertIn('id="sbsFixFlaggedBtn"', html)
+        self.assertIn("One-Stop Verify All PDF Qs", html)
+
+        w = PdfWriter()
+        pg = w.add_blank_page(width=595, height=842)
+        font_ref = w._add_object(DictionaryObject({NameObject("/Type"): NameObject("/Font"), NameObject("/Subtype"): NameObject("/Type1"), NameObject("/BaseFont"): NameObject("/Helvetica")}))
+        pg[NameObject("/Resources")] = DictionaryObject({NameObject("/Font"): DictionaryObject({NameObject("/F1"): font_ref})})
+        st = DecodedStreamObject()
+        st.set_data(b"2 w 80 500 220 140 re S BT /F1 12 Tf 50 720 Td (Q14. Find equivalent resistance across A and B. [3 Marks]) Tj ET")
+        pg[NameObject("/Contents")] = w._add_object(st)
+        pdf_buf = io.BytesIO()
+        w.write(pdf_buf)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            bank = pyq_engine.PyqBank(Path(tmpdir) / "repair_test.db")
+            bank.start_or_resume_extraction_job(
+                filename="CBSE_Circuit_Test.pdf",
+                raw_bytes=pdf_buf.getvalue(),
+                board="CBSE",
+                exam_name="12th CBSE",
+                subject="Physics",
+                exam_year=2024,
+                paper_set_code="55/1/1",
+            )
+            add = bank.add_questions(
+                [
+                    {"originalQNo": "Q1", "questionText": "State Gauss law in electrostatics cleanly.", "marks": 2, "pageRef": "Page 1", "examYear": 2024, "paperSetCode": "55/1/1"},
+                    {"originalQNo": "Q14", "questionText": "Find equivalent resistance across A and B.", "marks": 3, "pageRef": "Page 1", "examYear": 2024, "paperSetCode": "55/1/1"},
+                    {"originalQNo": "Q19", "questionText": "Draw labelled Wheatstone bridge balanced circuit diagram.", "marks": 3, "pageRef": "Page 1", "examYear": 2024, "paperSetCode": "55/1/1"},
+                ],
+                default_board="CBSE",
+                default_exam="12th CBSE",
+                default_subject="Physics",
+                default_source_pdf="CBSE_Circuit_Test.pdf",
+            )
+            q_ids = add["insertedIds"]
+            self.assertEqual(len(q_ids), 3)
+            # User flags Q14 and Q19 because their diagrams were missing/wrong
+            bank.update_question_review(q_ids[1], verification_status="flagged_uncertain", review_reason="Diagram missing")
+            bank.update_question_review(q_ids[2], verification_status="flagged_uncertain", review_reason="Diagram incorrect")
+
+            def _mock_repair_llm(rec, page_png, note):
+                self.assertIsNotNone(page_png)
+                return {
+                    "questionText": rec["questionText"] + " (diagram verified)",
+                    "diagramBBox": [200, 120, 480, 560],
+                    "diagramDescription": f"Repaired circuit diagram for {rec['originalQNo']}",
+                    "svgDiagram": "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 240 120'><rect x='20' y='20' width='200' height='80' fill='none' stroke='#222'/></svg>",
+                    "hasDiagramOrTable": True,
+                }
+
+            rep = bank.repair_flagged_questions(
+                exam_name="12th CBSE",
+                subject="Physics",
+                source_pdf="CBSE_Circuit_Test.pdf",
+                auto_verify=True,
+                llm_repair_fn=_mock_repair_llm,
+            )
+            self.assertEqual(rep["repairedCount"], 2)
+            for r in rep["repaired"]:
+                self.assertEqual(r["verificationStatus"], "verified")
+                self.assertTrue(r["hasDiagramOrTable"])
+                self.assertIn("<svg", r["svgDiagram"])
+
+            # Verify remaining clean pending Q1 promotes in one stop
+            ver = bank.verify_all_pending(exam_name="12th CBSE", subject="Physics", source_pdf="CBSE_Circuit_Test.pdf")
+            self.assertEqual(ver["verifiedCount"], 1)
+            all_qs = bank.list_questions(exam_name="12th CBSE", subject="Physics")
+            self.assertTrue(all(q["verificationStatus"] == "verified" for q in all_qs))
+
+            # Also verify POST /api/pyq/repair-flagged endpoint handler works cleanly
+            orig_bank = srv.PYQ_BANK
+            srv.PYQ_BANK = bank
+            try:
+                bank.update_question_review(q_ids[1], verification_status="flagged_uncertain")
+                h = srv.ExampointHandler.__new__(srv.ExampointHandler)
+                h.path = "/api/pyq/repair-flagged"
+                body_b = json.dumps({"questionIds": [q_ids[1]], "deterministicOnly": True, "autoVerify": True}).encode("utf-8")
+                h.rfile = io.BytesIO(body_b)
+                h.wfile = io.BytesIO()
+                msg = Message()
+                msg["Content-Type"] = "application/json"
+                msg["Content-Length"] = str(len(body_b))
+                h.headers = msg
+                cap = {}
+                h._send_json = lambda sc, po: cap.update({"status": sc, "body": po})
+                h.do_POST()
+                self.assertEqual(cap["status"], 200)
+                self.assertEqual(cap["body"]["repairedCount"], 1)
+                self.assertEqual(cap["body"]["repaired"][0]["verificationStatus"], "verified")
+            finally:
+                srv.PYQ_BANK = orig_bank
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

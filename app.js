@@ -121,7 +121,9 @@
     pyqBankBadge: document.getElementById("pyqBankBadge"),
     researchBadge: document.getElementById("researchBadge"),
     pyqFileInput: document.getElementById("pyqFileInput"),
+    pyqDropzone: document.getElementById("pyqDropzone"),
     pyqFileSelectionList: document.getElementById("pyqFileSelectionList"),
+    pyqSkipDuplicatesToggle: document.getElementById("pyqSkipDuplicatesToggle"),
     pyqYearInput: document.getElementById("pyqYearInput"),
     pyqSetInput: document.getElementById("pyqSetInput"),
     pyqCategorySelect: document.getElementById("pyqCategorySelect"),
@@ -144,6 +146,7 @@
     pyqStatusFilter: document.getElementById("pyqStatusFilter"),
     pyqSourceFilter: document.getElementById("pyqSourceFilter"),
     pyqDeleteFilteredBtn: document.getElementById("pyqDeleteFilteredBtn"),
+    pyqVerifyAllBtn: document.getElementById("pyqVerifyAllBtn"),
     pyqClearSubjectBtn: document.getElementById("pyqClearSubjectBtn"),
     pyqStagingCard: document.getElementById("pyqStagingCard"),
     pyqStagingStats: document.getElementById("pyqStagingStats"),
@@ -1653,6 +1656,33 @@
     }
   }
 
+  async function verifyAllPendingPyqs() {
+    const examName = getEffectiveExamName();
+    const subject = getEffectiveSubjectName();
+    const sourcePdf = el.pyqSourceFilter?.value || "";
+    if (el.pyqVerifyAllBtn) el.pyqVerifyAllBtn.disabled = true;
+    try {
+      let data;
+      if (state.staticHostMode) {
+        data = window.EXAMPOINT_BROWSER_CLIENT.verifyAllPendingBrowser({ examName, subject, sourcePdf });
+      } else {
+        const resp = await fetch("./api/pyq/verify-all", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ examName, subject, sourcePdf }),
+        });
+        data = await resp.json();
+        if (!resp.ok) throw new Error(data.error || `HTTP ${resp.status}`);
+      }
+      await loadPyqBank();
+      showBanner(`Promoted ${data.verifiedCount || 0} clean pending PYQ(s) to Verified!`, data.verifiedCount ? "success" : "info");
+    } catch (err) {
+      showBanner(`Verify all pending failed: ${err.message}`, "error");
+    } finally {
+      if (el.pyqVerifyAllBtn) el.pyqVerifyAllBtn.disabled = false;
+    }
+  }
+
   function renderPyqStagingPreview(preview) {
     _stagedPyqPreview = preview;
     if (!el.pyqStagingCard || !el.pyqStagingBody) return;
@@ -1893,7 +1923,7 @@
       const c = data.commit || {};
       renderPyqStagingPreview(null);
       if (el.pyqFileInput) el.pyqFileInput.value = "";
-      renderSelectedPyqFiles();
+      setQueuedPyqFiles([], { append: false });
       if (el.pyqPasteInput) el.pyqPasteInput.value = "";
       await loadPyqBank();
       showBanner(
@@ -2065,27 +2095,83 @@
     };
   }
 
+  let _queuedPyqEntries = [];
+
+  function setQueuedPyqFiles(filesList, { append = false } = {}) {
+    const incoming = Array.from(filesList || []).filter((f) => f && f.name);
+    if (!append) {
+      _queuedPyqEntries = incoming.map((file, idx) => ({
+        id: `qf_${Date.now()}_${idx}`,
+        file,
+        status: "queued",
+        statusText: "Queued",
+        jobId: "",
+        extractedCount: 0,
+        errorMessage: "",
+      }));
+    } else {
+      for (const file of incoming) {
+        if (_queuedPyqEntries.some((e) => e.file.name === file.name && e.file.size === file.size)) continue;
+        _queuedPyqEntries.push({
+          id: `qf_${Date.now()}_${_queuedPyqEntries.length}`,
+          file,
+          status: "queued",
+          statusText: "Queued",
+          jobId: "",
+          extractedCount: 0,
+          errorMessage: "",
+        });
+      }
+    }
+    renderSelectedPyqFiles();
+  }
+
   function renderSelectedPyqFiles() {
     if (!el.pyqFileSelectionList) return;
-    const files = Array.from(el.pyqFileInput?.files || []);
-    if (!files.length) {
+    if (!_queuedPyqEntries.length && (el.pyqFileInput?.files || []).length) {
+      setQueuedPyqFiles(el.pyqFileInput.files, { append: false });
+      return;
+    }
+    if (!_queuedPyqEntries.length) {
       el.pyqFileSelectionList.innerHTML = "";
       el.pyqFileSelectionList.classList.add("hidden");
       return;
     }
-    const totalMb = (files.reduce((s, f) => s + Number(f.size || 0), 0) / (1024 * 1024)).toFixed(1);
-    const chips = files
-      .map((f, idx) => {
+    const totalMb = (_queuedPyqEntries.reduce((s, e) => s + Number(e.file.size || 0), 0) / (1024 * 1024)).toFixed(1);
+    const chips = _queuedPyqEntries
+      .map((entry, idx) => {
+        const f = entry.file;
         const { inferredYear, inferredCode } = inferPaperMetaFromFilename(f.name);
         const mb = Math.max(0.1, Number(f.size || 0) / (1024 * 1024)).toFixed(1);
-        const tags = [inferredYear ? `Year ${inferredYear}` : "", inferredCode ? `Code ${inferredCode}` : "", `${mb} MB`]
+        const tags = [inferredYear ? `Year ${inferredYear}` : "", inferredCode ? `Code ${inferredCode}` : "", `${mb} MB`, entry.statusText || "Queued"]
           .filter(Boolean)
           .join(" · ");
-        return `<span class="pyq-file-chip"><strong>#${idx + 1}</strong> ${escapeHtml(f.name)} <span class="muted">(${escapeHtml(tags)})</span></span>`;
+        const actionBtn =
+          entry.status === "error"
+            ? `<button type="button" class="pyq-chip-btn pyq-chip-retry" data-qfid="${escapeHtml(entry.id)}" title="Retry this failed PDF">Retry</button>`
+            : entry.status === "queued"
+              ? `<button type="button" class="pyq-chip-btn pyq-chip-remove" data-qfid="${escapeHtml(entry.id)}" title="Remove from queue">&times;</button>`
+              : "";
+        return `<span class="pyq-file-chip ${escapeHtml(entry.status)}" title="${escapeHtml(entry.errorMessage || tags)}"><strong>#${idx + 1}</strong> ${escapeHtml(f.name)} <span class="muted">(${escapeHtml(tags)})</span>${actionBtn}</span>`;
       })
       .join("");
-    el.pyqFileSelectionList.innerHTML = `<div style="width:100%; margin-bottom:0.25rem;"><strong>${files.length} file(s) queued</strong> (${totalMb} MB total) — ready for Overdrive multi-PDF extraction:</div>${chips}`;
+    el.pyqFileSelectionList.innerHTML = `<div style="width:100%; margin-bottom:0.25rem;"><strong>${_queuedPyqEntries.length} file(s) queued</strong> (${totalMb} MB total):</div>${chips}`;
     el.pyqFileSelectionList.classList.remove("hidden");
+
+    el.pyqFileSelectionList.querySelectorAll(".pyq-chip-remove").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const qid = btn.dataset.qfid;
+        _queuedPyqEntries = _queuedPyqEntries.filter((e) => e.id !== qid);
+        renderSelectedPyqFiles();
+      });
+    });
+    el.pyqFileSelectionList.querySelectorAll(".pyq-chip-retry").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const qid = btn.dataset.qfid;
+        const found = _queuedPyqEntries.find((e) => e.id === qid);
+        if (found) runBatchPyqExtraction({ retryEntry: found });
+      });
+    });
   }
 
   async function runWithConcurrency(items, workerFn, concurrency = 2) {
@@ -2100,11 +2186,13 @@
     await Promise.all(workers);
   }
 
-  async function runBatchPyqExtraction({ retryOnly = false } = {}) {
-    const selectedFiles = Array.from(el.pyqFileInput?.files || []);
+  async function runBatchPyqExtraction({ retryOnly = false, retryEntry = null } = {}) {
+    if (!_queuedPyqEntries.length && (el.pyqFileInput?.files || []).length) {
+      setQueuedPyqFiles(el.pyqFileInput.files, { append: false });
+    }
     const plainText = el.pyqPasteInput?.value?.trim() || "";
-    if (!retryOnly && !selectedFiles.length && !plainText) {
-      showBanner("Select one or more PDF/image files (or paste text inside Advanced Options) first.", "error");
+    if (!retryOnly && !retryEntry && !_queuedPyqEntries.length && !plainText) {
+      showBanner("Select or drag & drop one or more PDF/image files first.", "error");
       return;
     }
     if (state.staticHostMode && !hasLiveKey()) {
@@ -2119,6 +2207,7 @@
     const explicitSetCode = el.pyqSetInput?.value?.trim() || "";
     const paperCategory = el.pyqCategorySelect?.value || "";
     const windowYears = Number(el.yearsSelect?.value || 15);
+    const skipDuplicates = Boolean(el.pyqSkipDuplicatesToggle?.checked) && !retryOnly && !retryEntry;
     const model = el.modelSelect.value;
     const apiKey = getSavedApiKey();
 
@@ -2126,13 +2215,17 @@
     if (el.pyqIngestBtn) el.pyqIngestBtn.disabled = true;
     if (el.pyqRetryJobBtn) el.pyqRetryJobBtn.disabled = true;
 
-    const workQueue = retryOnly ? [null] : (selectedFiles.length ? selectedFiles : [null]);
+    const workQueue = retryEntry
+      ? [retryEntry]
+      : retryOnly
+        ? [(_queuedPyqEntries.find((e) => e.jobId === _activePyqJobId) || null)]
+        : (_queuedPyqEntries.length ? _queuedPyqEntries : [null]);
     if (el.pyqJobDashboard) {
       el.pyqJobDashboard.classList.remove("hidden");
       if (el.pyqJobTitle) {
         el.pyqJobTitle.textContent = workQueue.length > 1
           ? `Overdrive Queue (0/${workQueue.length} PDFs) — Initializing...`
-          : `Extracting PDF — ${workQueue[0] ? workQueue[0].name : "Uploaded Paper"}`;
+          : `Extracting PDF — ${workQueue[0]?.file ? workQueue[0].file.name : "Uploaded Paper"}`;
       }
       if (el.pyqJobSubtitle) el.pyqJobSubtitle.textContent = "Inspecting pages and launching parallel Overdrive batch extraction...";
     }
@@ -2151,24 +2244,45 @@
 
     try {
       for (let fIdx = 0; fIdx < workQueue.length; fIdx += 1) {
-        const file = workQueue[fIdx];
+        const entry = workQueue[fIdx];
+        const file = entry?.file || null;
         const filePrefix = workQueue.length > 1 ? `[PDF ${fIdx + 1}/${workQueue.length}] ` : "";
         const { inferredYear, inferredCode } = file ? inferPaperMetaFromFilename(file.name) : { inferredYear: null, inferredCode: "" };
         const examYear = explicitYear || inferredYear || null;
         const paperSetCode = explicitSetCode || inferredCode || "";
 
+        if (entry) {
+          entry.status = "running";
+          entry.statusText = "Extracting...";
+          entry.errorMessage = "";
+          renderSelectedPyqFiles();
+        }
+
         try {
           if (state.staticHostMode) {
+            if (skipDuplicates && file) {
+              const dupRes = window.EXAMPOINT_BROWSER_CLIENT.isDuplicateSourceBrowser({ filename: file.name, examName, subject });
+              if (dupRes.duplicate) {
+                if (entry) {
+                  entry.status = "skipped";
+                  entry.statusText = `Skipped (${dupRes.count} Qs in bank)`;
+                  renderSelectedPyqFiles();
+                }
+                cleanFilesCount += 1;
+                continue;
+              }
+            }
             let doc = null;
             if (file) {
               doc = await openPdfDocWithPdfJs(file);
               _activePdfDocForJob = doc;
             }
             const totalPages = doc ? doc.numPages : 1;
-            const jobId = retryOnly && _activePyqJobId ? _activePyqJobId : `bjob_${Date.now()}_${fIdx}`;
+            const jobId = (retryOnly || retryEntry) && (entry?.jobId || _activePyqJobId) ? (entry?.jobId || _activePyqJobId) : `bjob_${Date.now()}_${fIdx}`;
             _activePyqJobId = jobId;
+            if (entry) entry.jobId = jobId;
             let existingJob = loadBrowserJobs().find((j) => j.job?.jobId === jobId);
-            if (!existingJob || !retryOnly) {
+            if (!existingJob || (!retryOnly && !retryEntry)) {
               const allPageNums = Array.from({ length: totalPages }, (_, i) => i + 1);
               existingJob = {
                 job: {
@@ -2290,16 +2404,34 @@
               2
             );
 
-            totalQsAllFiles += Number(existingJob.coverage?.questionsExtracted || 0);
-            if (existingJob.coverage?.allPagesClean) cleanFilesCount += 1;
-            else fileFailures.push({ name: existingJob.job.filename, error: `${existingJob.coverage?.failedPages || 0} page(s) need retry` });
+            const qExt = Number(existingJob.coverage?.questionsExtracted || 0);
+            totalQsAllFiles += qExt;
+            if (existingJob.coverage?.allPagesClean) {
+              cleanFilesCount += 1;
+              if (entry) {
+                entry.status = "done";
+                entry.extractedCount = qExt;
+                entry.statusText = `Done · ${qExt} Qs`;
+                renderSelectedPyqFiles();
+              }
+            } else {
+              const fErr = `${existingJob.coverage?.failedPages || 0} page(s) failed`;
+              fileFailures.push({ name: existingJob.job.filename, error: fErr });
+              if (entry) {
+                entry.status = "error";
+                entry.statusText = fErr;
+                entry.errorMessage = fErr;
+                renderSelectedPyqFiles();
+              }
+            }
             await loadPyqBank();
             continue;
           }
 
           let startData;
-          if (retryOnly && _activePyqJobId) {
-            const sResp = await fetch(`./api/pyq/job/status?jobId=${encodeURIComponent(_activePyqJobId)}`);
+          const targetJobId = retryEntry?.jobId || (retryOnly ? _activePyqJobId : "");
+          if ((retryOnly || retryEntry) && targetJobId) {
+            const sResp = await fetch(`./api/pyq/job/status?jobId=${encodeURIComponent(targetJobId)}`);
             startData = await sResp.json();
             if (!sResp.ok) throw new Error(startData.error || `HTTP ${sResp.status}`);
             const rem = [...new Set([...(startData.pendingPageNumbers || []), ...(startData.failedPageNumbers || [])])].sort((a, b) => a - b);
@@ -2322,6 +2454,7 @@
               paperCategory,
               batchSize,
               resume: true,
+              skipDuplicates,
               clientTotalPages: doc ? doc.numPages : null,
             };
             const stResp = file
@@ -2344,6 +2477,19 @@
 
           const jobId = startData.job.jobId;
           _activePyqJobId = jobId;
+          if (entry) entry.jobId = jobId;
+
+          if (startData.alreadyCompleted) {
+            if (entry) {
+              entry.status = "skipped";
+              entry.statusText = `Skipped (${startData.coverage?.questionsExtracted || 0} Qs already imported)`;
+              renderSelectedPyqFiles();
+            }
+            renderPyqJobDashboard(startData);
+            cleanFilesCount += 1;
+            continue;
+          }
+
           if (workQueue.length > 1) startData.job.filename = `${filePrefix}${startData.job.filename}`;
           renderPyqJobDashboard(startData);
 
@@ -2381,13 +2527,36 @@
           if (workQueue.length > 1 && finalData.job) finalData.job.filename = `${filePrefix}${finalData.job.filename}`;
           renderPyqJobDashboard(finalData);
           const c = finalData.coverage || {};
-          totalQsAllFiles += Number(c.questionsExtracted || 0);
-          if (c.allPagesClean) cleanFilesCount += 1;
-          else fileFailures.push({ name: file ? file.name : jobId, error: `${c.failedPages || 0} failed / ${c.needsReviewPages || 0} review` });
+          const qExt = Number(c.questionsExtracted || 0);
+          totalQsAllFiles += qExt;
+          if (c.allPagesClean) {
+            cleanFilesCount += 1;
+            if (entry) {
+              entry.status = "done";
+              entry.extractedCount = qExt;
+              entry.statusText = `Done · ${qExt} Qs`;
+              renderSelectedPyqFiles();
+            }
+          } else {
+            const fErr = `${c.failedPages || 0} failed / ${c.needsReviewPages || 0} review`;
+            fileFailures.push({ name: file ? file.name : jobId, error: fErr });
+            if (entry) {
+              entry.status = "error";
+              entry.statusText = fErr;
+              entry.errorMessage = fErr;
+              renderSelectedPyqFiles();
+            }
+          }
           await loadPyqBank();
         } catch (fileErr) {
           const fname = file ? file.name : "Input";
           fileFailures.push({ name: fname, error: fileErr.message || String(fileErr) });
+          if (entry) {
+            entry.status = "error";
+            entry.statusText = "Failed";
+            entry.errorMessage = fileErr.message || String(fileErr);
+            renderSelectedPyqFiles();
+          }
           if (el.pyqJobSubtitle) {
             el.pyqJobSubtitle.textContent = `${filePrefix}Error on ${fname}: ${fileErr.message}`;
           }
@@ -3586,6 +3755,7 @@
     el.pyqDiscardStagingBtn?.addEventListener("click", () => renderPyqStagingPreview(null));
     el.pyqStatusFilter?.addEventListener("change", loadPyqBank);
     el.pyqSourceFilter?.addEventListener("change", loadPyqBank);
+    el.pyqVerifyAllBtn?.addEventListener("click", verifyAllPendingPyqs);
     el.pyqDeleteFilteredBtn?.addEventListener("click", () => deletePyqByScope({}));
     el.pyqClearSubjectBtn?.addEventListener("click", () => deletePyqByScope({ clearAllSubject: true }));
     el.pyqExportBtn?.addEventListener("click", () => {
@@ -3604,7 +3774,19 @@
         window.open(`./api/pyq/export?exam=${encodeURIComponent(ex)}&subject=${encodeURIComponent(sb)}`, "_blank");
       }
     });
-    el.pyqFileInput?.addEventListener("change", renderSelectedPyqFiles);
+    el.pyqFileInput?.addEventListener("change", () => setQueuedPyqFiles(el.pyqFileInput.files, { append: false }));
+    if (el.pyqDropzone) {
+      el.pyqDropzone.addEventListener("dragover", (e) => {
+        e.preventDefault();
+        el.pyqDropzone.classList.add("dragover");
+      });
+      el.pyqDropzone.addEventListener("dragleave", () => el.pyqDropzone.classList.remove("dragover"));
+      el.pyqDropzone.addEventListener("drop", (e) => {
+        e.preventDefault();
+        el.pyqDropzone.classList.remove("dragover");
+        if (e.dataTransfer?.files?.length) setQueuedPyqFiles(e.dataTransfer.files, { append: true });
+      });
+    }
     el.pyqBatchExtractBtn?.addEventListener("click", () => runBatchPyqExtraction({ retryOnly: false }));
     el.pyqRetryJobBtn?.addEventListener("click", () => runBatchPyqExtraction({ retryOnly: true }));
     el.pyqRefreshJobBtn?.addEventListener("click", async () => {

@@ -2973,6 +2973,38 @@ ${batchBlocks}${plainText && !renderedPages.length ? `\nDocument Excerpt:\n${pla
     return { question: rec, evidence: analyzeEvidenceBrowser({ examName: rec.examName, subject: rec.subject }) };
   }
 
+  function verifyAllPendingBrowser({ examName = "", subject = "", sourcePdf = "" } = {}) {
+    const db = loadBrowserPyqBank();
+    const exLow = String(examName || "").toLowerCase();
+    const subLow = String(subject || "").toLowerCase();
+    let verifiedCount = 0;
+    for (const rec of db.questions || []) {
+      if (exLow && String(rec.examName || "").toLowerCase() !== exLow) continue;
+      if (subLow && String(rec.subject || "").toLowerCase() !== subLow) continue;
+      if (sourcePdf && String(rec.sourcePdf || "").trim() !== sourcePdf) continue;
+      if (rec.verificationStatus === "pending_review" && !rec.needsManualReview && !DEVANAGARI_RE.test(rec.questionText || "")) {
+        rec.verificationStatus = "verified";
+        verifiedCount += 1;
+      }
+    }
+    saveBrowserPyqBank(db);
+    return { verifiedCount, evidence: analyzeEvidenceBrowser({ examName, subject }) };
+  }
+
+  function isDuplicateSourceBrowser({ filename = "", examName = "", subject = "" } = {}) {
+    const db = loadBrowserPyqBank();
+    const fn = String(filename || "").trim();
+    const exLow = String(examName || "").toLowerCase();
+    const subLow = String(subject || "").toLowerCase();
+    const matchingQs = (db.questions || []).filter(
+      (q) =>
+        String(q.sourcePdf || "").trim() === fn &&
+        (!exLow || String(q.examName || "").toLowerCase() === exLow) &&
+        (!subLow || String(q.subject || "").toLowerCase() === subLow)
+    );
+    return { duplicate: matchingQs.length > 0, count: matchingQs.length };
+  }
+
   function deletePyqRecordBrowser(qid) {
     const db = loadBrowserPyqBank();
     const idx = db.questions.findIndex((q) => Number(q.id) === Number(qid));
@@ -3238,6 +3270,8 @@ Return ONLY JSON: {"questions": [ ... ]}`;
     analyzeEvidenceBrowser,
     commitReviewedQuestionsBrowser,
     updatePyqRecordBrowser,
+    verifyAllPendingBrowser,
+    isDuplicateSourceBrowser,
     deletePyqRecordBrowser,
     deletePyqBulkBrowser,
     generateResearchReportBrowser,

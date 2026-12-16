@@ -1302,7 +1302,10 @@ class ExampointRegressionSuite(unittest.TestCase):
 
         html = (ROOT_DIR / "index.html").read_text(encoding="utf-8")
         self.assertIn('id="pyqBatchExtractBtn"', html)
+        self.assertIn('id="pyqDropzone"', html)
         self.assertIn('id="pyqFileInput" type="file" multiple', html)
+        self.assertIn('id="pyqSkipDuplicatesToggle"', html)
+        self.assertIn('id="pyqVerifyAllBtn"', html)
         self.assertIn('id="pyqFileSelectionList"', html)
         self.assertIn("Extract &amp; Import Selected PDF(s)", html)
         self.assertNotIn('id="pyqIngestBtn"', html)
@@ -1391,6 +1394,30 @@ class ExampointRegressionSuite(unittest.TestCase):
                 self.assertEqual(last_res["coverage"]["completedPages"], 9)
                 self.assertEqual(last_res["coverage"]["coveragePercent"], 100.0)
                 self.assertTrue(last_res["coverage"]["allPagesClean"])
+
+                # Duplicate upload with skipDuplicates=True skips immediately with alreadyCompleted=True
+                dup_meta = urllib.parse.quote(json.dumps({
+                    "filename": "CBSE_Physics_9p_Binary.pdf",
+                    "board": "CBSE",
+                    "examName": "12th CBSE",
+                    "subject": "Physics",
+                    "skipDuplicates": True,
+                }))
+                dup_res = _invoke_post(
+                    "/api/pyq/job/start",
+                    pdf_bytes,
+                    {"Content-Type": "application/pdf", "X-Exampoint-Meta": dup_meta},
+                )
+                self.assertTrue(dup_res.get("alreadyCompleted"))
+                self.assertEqual(dup_res.get("batches"), [])
+
+                # Batch promote all clean pending PYQs to verified
+                ver_res = _invoke_post(
+                    "/api/pyq/verify-all",
+                    json.dumps({"examName": "12th CBSE", "subject": "Physics"}).encode("utf-8"),
+                    {"Content-Type": "application/json"},
+                )
+                self.assertGreaterEqual(ver_res.get("verifiedCount", 0), 9)
             finally:
                 srv.PYQ_BANK = orig_bank
 

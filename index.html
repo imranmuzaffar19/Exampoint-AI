@@ -10,7 +10,7 @@
   <link
     href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap"
     rel="stylesheet" />
-  <link rel="stylesheet" href="./styles.css?v=20261217v17" />
+  <link rel="stylesheet" href="./styles.css?v=20261217v18" />
 </head>
 
 <body>
@@ -484,8 +484,11 @@
 
           <div class="control-grid">
             <div class="field">
-              <label for="pyqFileInput">Past Paper File(s) — Select 1 or Multiple PDFs / Images</label>
-              <input id="pyqFileInput" type="file" multiple accept=".pdf,image/png,image/jpeg,image/webp,.txt" />
+              <label for="pyqFileInput">Past Paper File(s) — Select or Drag &amp; Drop 1 or Multiple PDFs</label>
+              <div id="pyqDropzone" class="pyq-dropzone">
+                <input id="pyqFileInput" type="file" multiple accept=".pdf,image/png,image/jpeg,image/webp,.txt" />
+                <span class="muted small">Drag &amp; drop multiple yearly PDFs here or click above to browse</span>
+              </div>
             </div>
             <div class="field">
               <label for="pyqYearInput">Examination Year (if known)</label>
@@ -512,7 +515,10 @@
 
           <div class="primary-actions" style="margin-top:0.95rem;">
             <button id="pyqBatchExtractBtn" class="btn btn-primary" type="button">Extract &amp; Import Selected PDF(s)</button>
-            <span class="muted small">Overdrive Mode: select 1 or 15+ PDFs at once — processes every page concurrently in smart batches, strips Hindi text, crops diagrams, and checkpoints each batch.</span>
+            <label class="toggle-chip" style="margin:0;">
+              <input id="pyqSkipDuplicatesToggle" type="checkbox" checked /> Skip already-imported PDFs
+            </label>
+            <span class="muted small">Overdrive Mode: processes every page concurrently, strips Hindi text, crops diagrams, and tracks per-PDF status.</span>
           </div>
 
           <details class="advanced-drawer" style="margin-top:0.85rem;">
@@ -596,6 +602,7 @@
                   <option value="rejected">Rejected</option>
                 </select>
               </div>
+              <button id="pyqVerifyAllBtn" class="btn btn-secondary" type="button" title="Promote all clean pending-review questions (zero Devanagari, not flagged) to Verified">Verify All Clean Pending</button>
               <button id="pyqDeleteFilteredBtn" class="btn btn-danger-ghost" type="button" title="Delete only questions (and traceability) matching current Source/Status filter">Delete Filtered</button>
               <button id="pyqClearSubjectBtn" class="btn btn-danger-ghost" type="button" title="Delete ALL stored historical questions &amp; traceability for this Exam + Subject">Clear Subject Bank</button>
             </div>
@@ -801,9 +808,9 @@
   </div>
 
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
-  <script src="./demo_data.js?v=20261217v17"></script>
-  <script src="./gemini_client.js?v=20261217v17"></script>
-  <script src="./app.js?v=20261217v17"></script>
+  <script src="./demo_data.js?v=20261217v18"></script>
+  <script src="./gemini_client.js?v=20261217v18"></script>
+  <script src="./app.js?v=20261217v18"></script>
 </body>
 
 </html>

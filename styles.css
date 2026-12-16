@@ -2542,6 +2542,22 @@ code {
   border-radius: 6px;
 }
 
+.pyq-dropzone {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  padding: 0.55rem 0.7rem;
+  border-radius: 10px;
+  border: 1.5px dashed rgba(56, 189, 248, 0.38);
+  background: rgba(15, 23, 42, 0.45);
+  transition: border-color 0.2s ease, background 0.2s ease;
+}
+
+.pyq-dropzone.dragover {
+  border-color: #38bdf8;
+  background: rgba(56, 189, 248, 0.14);
+}
+
 .pyq-file-chips {
   display: flex;
   flex-wrap: wrap;
@@ -2549,7 +2565,7 @@ code {
   margin-top: 0.75rem;
   padding: 0.65rem 0.75rem;
   border-radius: 12px;
-  border: 1px solid rgba(56, 189, 248, 0.25);
+  border: 1px solid rgba(56, 189, 248, 0.28);
   background: rgba(15, 23, 42, 0.55);
 }
 
@@ -2557,7 +2573,7 @@ code {
   display: inline-flex;
   align-items: center;
   gap: 0.4rem;
-  padding: 0.28rem 0.65rem;
+  padding: 0.3rem 0.65rem;
   border-radius: 999px;
   font-size: 0.78rem;
   background: rgba(56, 189, 248, 0.14);
@@ -2567,6 +2583,67 @@ code {
 
 .pyq-file-chip strong {
   color: #38bdf8;
+}
+
+.pyq-file-chip.running {
+  background: rgba(59, 130, 246, 0.22);
+  border-color: #60a5fa;
+}
+
+.pyq-file-chip.done {
+  background: rgba(16, 185, 129, 0.16);
+  border-color: rgba(52, 211, 153, 0.45);
+}
+
+.pyq-file-chip.done strong {
+  color: #34d399;
+}
+
+.pyq-file-chip.skipped {
+  background: rgba(245, 158, 11, 0.15);
+  border-color: rgba(251, 191, 36, 0.45);
+}
+
+.pyq-file-chip.error {
+  background: rgba(239, 68, 68, 0.16);
+  border-color: rgba(248, 113, 113, 0.5);
+}
+
+.pyq-chip-btn {
+  border: 0;
+  background: rgba(255, 255, 255, 0.12);
+  color: inherit;
+  border-radius: 999px;
+  padding: 0.1rem 0.42rem;
+  font-size: 0.72rem;
+  cursor: pointer;
+}
+
+.pyq-chip-btn:hover {
+  background: rgba(255, 255, 255, 0.24);
+}
+
+[data-theme="light"] .pyq-dropzone {
+  background: rgba(241, 245, 249, 0.9);
+  border-color: rgba(2, 132, 199, 0.38);
+}
+
+[data-theme="light"] .pyq-file-chips {
+  background: rgba(241, 245, 249, 0.92);
+  border-color: rgba(14, 165, 233, 0.32);
+}
+
+[data-theme="light"] .pyq-file-chip {
+  background: rgba(224, 242, 254, 0.95);
+  border-color: rgba(14, 165, 233, 0.35);
+}
+
+[data-theme="light"] .pyq-file-chip strong {
+  color: #0369a1;
+}
+
+[data-theme="light"] .pyq-chip-btn {
+  background: rgba(15, 23, 42, 0.1);
 }
 
 .advanced-drawer-body {

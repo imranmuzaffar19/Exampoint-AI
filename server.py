@@ -2063,6 +2063,7 @@ class ExampointHandler(BaseHTTPRequestHandler):
             "/api/pyq/preview-extract",
             "/api/pyq/commit-batch",
             "/api/pyq/verify-record",
+            "/api/pyq/verify-all",
             "/api/pyq/delete",
             "/api/pyq/ingest",
             "/api/pyq/job/start",
@@ -2131,6 +2132,7 @@ class ExampointHandler(BaseHTTPRequestHandler):
                 batch_size=batch_size,
                 resume=bool(payload.get("resume", True)),
                 client_total_pages=client_pages,
+                skip_if_completed=bool(payload.get("skipDuplicates", False)),
             )
             self._send_json(200, job_res)
             return
@@ -2179,6 +2181,15 @@ class ExampointHandler(BaseHTTPRequestHandler):
                 return
             evidence = PYQ_BANK.analyze_evidence(exam_name=updated["examName"], subject=updated["subject"])
             self._send_json(200, {"question": updated, "evidence": evidence})
+            return
+
+        if path == "/api/pyq/verify-all":
+            exam_name = str(payload.get("examName") or "").strip()
+            subject = str(payload.get("subject") or "").strip()
+            source_pdf = str(payload.get("sourcePdf") or "").strip()
+            res = PYQ_BANK.verify_all_pending(exam_name=exam_name, subject=subject, source_pdf=source_pdf)
+            evidence = PYQ_BANK.analyze_evidence(exam_name=exam_name or "12th CBSE", subject=subject or "Mathematics")
+            self._send_json(200, {**res, "evidence": evidence})
             return
 
         if path == "/api/pyq/delete":

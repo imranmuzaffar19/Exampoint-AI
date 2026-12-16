@@ -773,12 +773,33 @@ class PyqBank:
         batch_size: int = 4,
         resume: bool = True,
         client_total_pages: int | None = None,
+        skip_if_completed: bool = False,
     ) -> dict[str, Any]:
         """Create or resume a checkpointed SQLite extraction job covering every page dynamically."""
         now = time.time()
         eff_cat = detect_paper_category(filename, plain_text, paper_category)
         raw_for_hash = raw_bytes if raw_bytes else plain_text.encode("utf-8", errors="ignore")
         sha_full = hashlib.sha256(raw_for_hash).hexdigest()
+
+        if skip_if_completed:
+            with self._connect() as conn:
+                done_job = conn.execute(
+                    """
+                    SELECT job_id, filename FROM extraction_jobs
+                    WHERE file_sha256 = ? AND LOWER(exam_name) = ? AND LOWER(subject) = ? AND status = 'completed'
+                    ORDER BY updated_at DESC LIMIT 1
+                    """,
+                    (sha_full, exam_name.lower(), subject.lower()),
+                ).fetchone()
+                if done_job:
+                    q_cnt = conn.execute(
+                        "SELECT COUNT(*) AS cnt FROM questions WHERE (file_sha256 = ? OR source_pdf = ?) AND LOWER(exam_name) = ? AND LOWER(subject) = ?",
+                        (sha_full, str(done_job["filename"] or filename), exam_name.lower(), subject.lower()),
+                    ).fetchone()
+                    if q_cnt and int(q_cnt["cnt"]) > 0:
+                        done_status = self.get_extraction_job_status(done_job["job_id"])
+                        return {**done_status, "resumed": True, "alreadyCompleted": True, "batches": [], "pageMetadata": []}
+
         arch_path, _ = self.archive_source_document(filename, raw_bytes)
 
         insp = self.inspect_pdf_pages(raw_bytes) if (raw_bytes and (filename.lower().endswith(".pdf") or mime_type == "application/pdf")) else {"totalPages": 0, "pages": []}
@@ -1436,6 +1457,33 @@ class PyqBank:
             )
             updated = conn.execute("SELECT * FROM questions WHERE id = ?", (int(question_id),)).fetchone()
         return self._row_to_dict(updated) if updated else None
+
+    def verify_all_pending(
+        self,
+        *,
+        exam_name: str = "",
+        subject: str = "",
+        source_pdf: str = "",
+    ) -> dict[str, int]:
+        """Promote all clean pending_review records (zero Devanagari, zero manual-review flag) to verified."""
+        clauses = ["verification_status = 'pending_review'", "COALESCE(needs_manual_review, 0) = 0", "COALESCE(language_audit, 'english_only') != 'flagged_hindi_mixed'"]
+        params: list[Any] = []
+        if exam_name:
+            clauses.append("LOWER(exam_name) = ?")
+            params.append(exam_name.lower())
+        if subject:
+            clauses.append("LOWER(subject) = ?")
+            params.append(subject.lower())
+        if source_pdf:
+            clauses.append("source_pdf = ?")
+            params.append(source_pdf)
+        with self._connect() as conn:
+            cur = conn.execute(
+                f"UPDATE questions SET verification_status = 'verified' WHERE {' AND '.join(clauses)}",
+                tuple(params),
+            )
+            verified_count = int(cur.rowcount or 0)
+        return {"verifiedCount": verified_count}
 
     def delete_question(self, question_id: int) -> dict[str, Any] | None:
         """Delete one stored PYQ record and prune its ingest_jobs traceability if no questions remain for that source."""
